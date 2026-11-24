@@ -37,6 +37,20 @@ Registering grants nothing on its own. A client gets no token until a signed-in 
 
 Any MCP client that speaks OAuth works — the endpoint is not Claude Code specific. Point it at the same URL.
 
+### Claude web and desktop
+
+Add a custom connector with URL `https://api.dodorouter.com/mcp`. Choose
+**Sign in now** for authentication and **Register automatically** for the OAuth
+client. Leave request headers empty. Claude registers its client, then opens
+DodoRouter's sign-in and consent flow; no manually supplied client ID or proxy
+API key is needed.
+
+DodoRouter supports `client_secret_post` and `client_secret_basic` for hosted
+connectors, and `none` with PKCE for public clients such as Claude Code. The
+server advertises the same methods it accepts at registration and token exchange.
+Claude's **Use Claude's published identity** option requires Client ID Metadata
+Documents (CIMD), which this DodoRouter configuration does not enable.
+
 ## What you are approving
 
 The consent screen lists four permissions. They are ticked by default because the agent asked for them, but you can untick any of them before approving.
@@ -144,6 +158,14 @@ Get this wrong and every OAuth endpoint answers `400` with *"the request must be
 For local development, `mix attesto_phoenix.gen.dev_https` (with [mkcert](https://github.com/FiloSottile/mkcert) installed) generates a locally-trusted certificate and the app serves TLS on port 4443 alongside the plain HTTP dashboard on 4000.
 
 ## Troubleshooting
+
+**Claude says "Couldn't register with dodorouter's sign-in service".** Earlier
+DodoRouter releases advertised `client_secret_post` but rejected that method
+at `/oauth/register`. They also failed to persist issued client secrets in the
+field used for token authentication. Update the server, then remove and re-add
+the connector using **Sign in now** and **Register automatically**. Re-registering
+issues fresh credentials; retrying an old broken registration cannot repair them.
+See [OAuth registration troubleshooting](/docs/troubleshooting/#claude-cannot-register-with-dodorouter-s-sign-in-service).
 
 ### Cache evidence without prompt access
 

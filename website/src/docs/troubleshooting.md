@@ -8,6 +8,22 @@ order: 19
 
 # Troubleshooting & FAQ
 
+### Claude cannot register with DodoRouter's sign-in service
+
+For a Claude custom connector, use `https://api.dodorouter.com/mcp`, **Sign in
+now**, and **Register automatically**, with no request headers.
+
+Earlier server releases advertised the OAuth client authentication method
+`client_secret_post` but returned `400 invalid_client_metadata` when Claude
+registered with it. They also stored issued client-secret hashes outside the
+field used by token authentication, so a registered confidential client could
+receive `invalid_client` during token exchange.
+
+Update DodoRouter, then remove and re-add the connector to get a fresh client
+registration. Changing the sign-in timing alone does not resolve this server
+bug. A router's proxy API key is not an OAuth client ID or secret.
+See [the connection settings](/docs/agent-access/#claude-web-and-desktop).
+
 ### OpenClaw reports an incomplete or malformed tool call through Codex
 
 Earlier DodoRouter versions could return parallel tool calls with empty

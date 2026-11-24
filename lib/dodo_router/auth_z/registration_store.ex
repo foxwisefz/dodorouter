@@ -30,13 +30,18 @@ defmodule DodoRouter.AuthZ.RegistrationStore do
       "client_id" => client_id,
       "client_name" => attrs["client_name"],
       "public" => public?,
+      "client_secret_hash" => attrs["client_secret_hash"],
       "redirect_uris" => attrs["redirect_uris"] || [],
       "grant_types" => attrs["grant_types"] || ["authorization_code", "refresh_token"],
       # Everything the client asserted, minus what we lifted into columns —
       # so a later question about what it claimed is answerable, and nothing
       # is silently dropped on the way in.
-      "metadata" => Map.drop(attrs, ~w(client_id client_name redirect_uris grant_types)),
-      "registration_access_token_hash" => nil
+      "metadata" =>
+        Map.drop(
+          attrs,
+          ~w(client_id client_name redirect_uris grant_types client_secret_hash registration_access_token_hash)
+        ),
+      "registration_access_token_hash" => attrs["registration_access_token_hash"]
     })
     |> Repo.insert()
   end

@@ -88,6 +88,10 @@ defmodule DodoRouter.Application do
   @impl true
   def config_change(changed, _new, removed) do
     DodoRouterWeb.Endpoint.config_change(changed, removed)
+    # OAuth discovery and request handling must pick up the same new policy
+    # after a hot upgrade instead of retaining the boot-time cached config.
+    DodoRouter.AuthZ.reset_config()
+    Application.put_env(:attesto_phoenix, :config, DodoRouter.AuthZ.server_config())
     :ok
   end
 end

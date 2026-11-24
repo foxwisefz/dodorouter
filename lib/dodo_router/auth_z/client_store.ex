@@ -37,7 +37,12 @@ defmodule DodoRouter.AuthZ.ClientStore do
 
   def verify_client_secret(%Client{client_secret_hash: hash}, presented)
       when is_binary(presented) do
-    Plug.Crypto.secure_compare(hash_secret(presented), hash)
+    # DCR supplies Attesto's base64url digest. Keep accepting the padded
+    # Base64 hashes older manually registered clients stored as well.
+    legacy_hash = :crypto.hash(:sha256, presented) |> Base.encode64()
+
+    Plug.Crypto.secure_compare(hash_secret(presented), hash) or
+      Plug.Crypto.secure_compare(legacy_hash, hash)
   end
 
   def verify_client_secret(_client, _presented), do: false
@@ -89,5 +94,5 @@ defmodule DodoRouter.AuthZ.ClientStore do
 
   @doc false
   def hash_secret(secret) when is_binary(secret),
-    do: :crypto.hash(:sha256, secret) |> Base.encode64()
+    do: Attesto.Secret.hash(secret)
 end

@@ -48,6 +48,14 @@ event does not trigger another workflow. Start **Deploy to Production** with
 enable it only when required by an OTP/ERTS change. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
 
+OAuth configuration caches are cleared during the application's hot-upgrade
+configuration callback. After an OAuth policy update, check
+`/.well-known/oauth-authorization-server` for the new advertised methods; they
+must agree with registration and token exchange. For the Claude registration
+fix, the list is `client_secret_basic`, `client_secret_post`, and `none`.
+Previously broken confidential clients need a fresh registration: remove and
+re-add the connector after upgrading.
+
 ## Upgrading to multiple router API keys
 
 For migration `20260925222451_create_router_api_keys`, stop all application instances, run migrations, then start the new release. This transition needs a restart rather than a hot or rolling upgrade: the old release can create or regenerate a key after the migration has copied the existing credentials, leaving the new key out of the new table.
