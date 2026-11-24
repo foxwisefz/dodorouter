@@ -42,7 +42,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "get_guide",
       title: "How to evaluate models",
       description:
-        "Read this first. The full workflow for comparing models on your own traffic — how to pick a source request, write criteria that can fail, choose a judge, and read the scores without fooling yourself. Tool descriptions say what each call does; this says what makes the numbers mean anything.",
+        "Read this first. OAuth connection settings and the full workflow for comparing models on your own traffic — how to pick a source request, write criteria that can fail, choose a judge, and read the scores without fooling yourself. Tool descriptions say what each call does; this says what makes the numbers mean anything.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
     },

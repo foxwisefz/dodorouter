@@ -75,6 +75,10 @@ config :dodo_router, AttestoPhoenix.Config,
   # way it can connect at all. Registering grants nothing on its own: a client
   # gets no token until a signed-in user completes consent.
   registration_enabled: true,
+  # Use one explicit policy for discovery, registration and token exchange.
+  # Attesto's defaults advertise client_secret_post but reject it at DCR;
+  # hosted connectors can use it, while CLI clients use none + PKCE.
+  token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
   register_client: {DodoRouter.AuthZ.RegistrationStore, :register_client},
   unregister_client: {DodoRouter.AuthZ.RegistrationStore, :unregister_client},
   client_registration_access_token_hash:
