@@ -8,7 +8,7 @@ order: 2
 
 # Quickstart (hosted)
 
-This walks through the exact steps on the hosted instance at `api.dodorouter.com`. Everything here also works identically on a [self-hosted](/docs/self-hosting/) instance — just swap the base URL.
+Send a request through your router, then open its trace to see which provider and model answered. You'll need a provider credential and a DodoRouter account. For a local installation, use your instance's address in place of `https://api.dodorouter.com`. [Self-hosting guide](/docs/self-hosting/).
 
 ## 1. Create an account
 
@@ -18,23 +18,43 @@ DodoRouter emails you a one-time login link. Open it and click **Continue to Dod
 
 ## 2. Create a router
 
-On first login you're dropped straight into **New Router**. Give it a name (e.g. `my-agent`) — a URL-safe slug is derived from it automatically. Saving generates your router's API key, shown **once** in a banner. Copy it now; DodoRouter only stores a hash. If you lose the secret, create another named key from the **API Keys** page. Existing keys keep working until you explicitly revoke them.
+If the hosted service takes you to **Billing**, activate your subscription. Open **New Router** and give the router a name such as `my-agent`. Saving generates a URL slug and a **router API key**. Copy the key from the banner now. You can create another from **API Keys** if you lose it.
+
+In Bash or Zsh, set your router URL, run the `read` command, then paste the key and press Enter. The key stays out of shell history.
+
+```bash
+export DODO_ROUTER_URL="https://api.dodorouter.com/r/my-agent"
+read -rs DODO_ROUTER_API_KEY && export DODO_ROUTER_API_KEY
+```
+
+Replace `my-agent` with the slug on your router page.
 
 ## 3. Add a provider API key
 
-Go to **Providers**, pick a provider (e.g. OpenAI or Anthropic), click **Add Key**, and paste in your API key from that provider. DodoRouter verifies it in the background and shows a green check once confirmed valid.
+On your router, choose **Add a provider key**. Pick the service that will run inference, click **Add Key**, and enter the credential issued by that service. Choose **Continue setup** to return to this router. Your app uses the router API key you saved in step 2.
 
 ## 4. Add a routing step
 
-Open your router, and under **Routing Chain** click **Add Step**. Choose the provider, then the model (pick from the list, synced from live provider catalogs, or choose **Custom…** to type an exact model id). Add a second and third step with different providers if you want automatic fallback — that's the whole point.
+Choose **Add a routing step**, select the provider and model, then save. Under **Routing Chain**, confirm that the step has the provider key you intend to use. One step is enough for a first request. Additional steps run in order when a provider fails.
+
+## Check the URL and key
+
+This command calls DodoRouter directly and uses no model tokens. A `200` response with your router slug in `data[0].id` confirms the URL and key work together.
+
+```bash
+curl -i "$DODO_ROUTER_URL/v1/models" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY"
+```
+
+For a `401`, check the slug and use an active key for that router. For a `402`, the router owner can check their subscription under **Billing**. [Troubleshooting](/docs/troubleshooting/).
 
 ## 5. Send your first request
 
-Use the router's API key as a Bearer token. The `model` value you send doesn't matter — DodoRouter always uses whatever model is configured on the routing step — so `"default"` is a fine placeholder.
+Choose **Open request example** on your router. **Connect your app** has cURL, Python and Node.js examples for Chat Completions, Responses and Messages. It supplies the full request URL for cURL or the base URL expected by the selected SDK. You can run this Chat Completions example in the same shell.
 
 ```bash
-curl https://api.dodorouter.com/r/my-agent/v1/chat/completions \
-  -H "Authorization: Bearer sk-dodo-YOUR_KEY" \
+curl "$DODO_ROUTER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "default",
@@ -42,7 +62,7 @@ curl https://api.dodorouter.com/r/my-agent/v1/chat/completions \
   }'
 ```
 
-Verified response shape (this exact request was run against a live DodoRouter instance):
+Look for the assistant's reply in `choices[0].message.content`. The `model` in the response identifies the model that served the request. Your routing chain supplies the model, so the example can send `"default"`.
 
 ```json
 {
@@ -57,4 +77,4 @@ Verified response shape (this exact request was run against a live DodoRouter in
 }
 ```
 
-Every request also gets logged in real time under **Logs**, with full request/response bodies, timing breakdown, token usage, and cost.
+Keep the router page open while you run the example. **First response received → View trace** opens that request's provider attempts, timing, usage and cost. If a provider call fails during setup, choose **Inspect failure** to see its trace. You can return to either request later from **Recent Logs**.

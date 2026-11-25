@@ -11,8 +11,9 @@ DodoRouter is a standard Phoenix 1.8 application backed by PostgreSQL. Source: [
 
 ## Prerequisites
 
-- Elixir 1.15+ and a matching Erlang/OTP
-- PostgreSQL 12+
+- Elixir 1.18 or later in the 1.x series with a matching Erlang/OTP. The project's CI uses Elixir 1.18 and OTP 27.
+- PostgreSQL (CI uses 16).
+- [mkcert](https://github.com/FiloSottile/mkcert) for the local development HTTPS listener.
 - An [Infisical](https://infisical.com) project (free tier is fine) — see the callout below, this is currently required, not optional
 
 <div class="docs-callout docs-callout-warn my-2">
@@ -46,10 +47,13 @@ export INFISICAL_PROJECT_ID="<your infisical project id>"
 export INFISICAL_ENVIRONMENT=dev   # optional, defaults to "prod"
 ```
 
-## 3. Set up the database
+## 3. Set up the database, assets and local certificate
+
+`mix setup` creates and migrates the database and builds the browser assets. On your development machine, generate the locally trusted certificate used by the HTTPS listener on port 4443. The certificate task installs mkcert's local CA and writes the key and certificate into `priv/cert`.
 
 ```bash
-mix ecto.setup
+mix setup
+mix attesto_phoenix.gen.dev_https
 ```
 
 ## 4. Start the server

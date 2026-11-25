@@ -67,7 +67,6 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:resp_headers, resp_headers)
       |> assign(:available_tools, available_tools)
       |> assign(:selected_tool, nil)
-      |> assign(:active_tab, "conversation")
       |> assign(:expanded_messages, MapSet.new())
       |> assign(:truncation_flags, log.truncation_flags || [])
       |> assign(:fidelity_changes, fidelity_changes)
@@ -124,7 +123,8 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    {:noreply, assign(socket, :return_to, params["return_to"])}
+    tab = if params["tab"] == "trace", do: "trace", else: "conversation"
+    {:noreply, assign(socket, return_to: params["return_to"], active_tab: tab)}
   end
 
   @impl true
@@ -134,7 +134,12 @@ defmodule DodoRouterWeb.LogLive.Show do
       <div>
         <!-- Header -->
         <div class="flex items-center gap-4 mb-6">
-          <.link navigate={@return_to || ~p"/logs"} class="btn btn-ghost btn-sm btn-square">
+          <.link
+            id="log-back-link"
+            aria-label="Back"
+            navigate={@return_to || ~p"/logs"}
+            class="btn btn-ghost btn-sm btn-square"
+          >
             <svg
               xmlns="http://www.w3.org/2000/svg"
               class="h-5 w-5"
@@ -663,7 +668,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                   phx-click="set_tab"
                   phx-value-tab="conversation"
                   role="tab"
-                  aria-selected={@active_tab == "conversation"}
+                  aria-selected={to_string(@active_tab == "conversation")}
                   class={[
                     "px-3 py-1.5 text-xs font-medium rounded-t-lg transition",
                     @active_tab == "conversation" &&
@@ -679,7 +684,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                   phx-click="set_tab"
                   phx-value-tab="trace"
                   role="tab"
-                  aria-selected={@active_tab == "trace"}
+                  aria-selected={to_string(@active_tab == "trace")}
                   class={[
                     "px-3 py-1.5 text-xs font-medium rounded-t-lg transition flex items-center gap-1.5",
                     @active_tab == "trace" &&

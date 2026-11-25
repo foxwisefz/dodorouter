@@ -98,7 +98,11 @@ Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are i
 
 ### 401 Invalid API key
 
-You're using a provider key (from the Providers page) where a router API key is expected, or vice versa — see [Provider keys vs. router API keys](/docs/concepts/#provider-keys-vs-router-api-keys). Also check that the key belongs to the router in the URL and hasn't been revoked. Create a new key on the **API Keys** page if you no longer have the secret; other active keys keep working.
+Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **API Keys** if you no longer have the secret. The key entered on **Providers** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
+
+### 404 at `/v1/v1/messages`
+
+Set the Anthropic SDK base URL to the router root, for example `https://api.dodorouter.com/r/my-agent`. The SDK adds `/v1/messages` when you call `messages.create`. For a cURL request, use the complete path. [SDK base URLs](/docs/api/#base-url-authentication).
 
 ### 401 on `/mcp`, even with a valid router key
 
@@ -139,6 +143,10 @@ the original sequence when available.
 ### A routing step shows "invalid" or "out of credits" next to its assigned key
 
 DodoRouter tracks key health from real dispatch outcomes. Fix or replace the key on the Providers page; the warning links straight there.
+
+### "Choose a key for this provider and plan"
+
+Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Providers**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
 
 ### Do I need to send a real model name?
 

@@ -13,6 +13,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   alias DodoRouter.Proxy.Adapter.Registry
   alias DodoRouter.Usage
   alias DodoRouterWeb.Components.Charts
+  alias DodoRouterWeb.RouterLive.Connect
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -33,6 +34,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> Enum.map(&Map.put(&1, :id, &1.request_id))
 
     recent_logs = pending_logs ++ Logs.list_logs(router, limit: 10)
+    has_served_request = Logs.has_served_request?(router)
 
     socket =
       socket
@@ -51,9 +53,11 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:active_request, false)
       |> assign(:has_routing_steps, length(router.routing_steps) > 0)
       |> assign(:has_logs, length(recent_logs) > 0)
+      |> assign(:has_served_request, has_served_request)
+      |> assign(:connection_result, nil)
       |> assign(:api_format, "openai_chat")
       |> assign(:code_language, "curl")
-      |> assign(:connect_collapsed, length(recent_logs) > 0)
+      |> assign(:connect_collapsed, has_served_request)
       |> assign(:provider_keys, provider_keys)
       |> assign(:provider_info, Registry.provider_info())
       |> assign(:steps_list, router.routing_steps)
@@ -127,16 +131,26 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   @impl true
-  def handle_event("set_api_format", %{"format" => format}, socket) do
+  def handle_event("set_api_format", %{"format" => format}, socket)
+      when format in ~w(openai_chat openai_responses anthropic) do
     {:noreply, assign(socket, :api_format, format)}
   end
 
-  def handle_event("set_code_language", %{"language" => language}, socket) do
+  def handle_event("set_code_language", %{"language" => language}, socket)
+      when language in ~w(curl python node) do
     {:noreply, assign(socket, :code_language, language)}
+  end
+
+  def handle_event(event, _params, socket) when event in ~w(set_api_format set_code_language) do
+    {:noreply, socket}
   end
 
   def handle_event("toggle_connect", _params, socket) do
     {:noreply, assign(socket, :connect_collapsed, !socket.assigns.connect_collapsed)}
+  end
+
+  def handle_event("open_connect", _params, socket) do
+    {:noreply, assign(socket, :connect_collapsed, false)}
   end
 
   def handle_event(
@@ -208,16 +222,10 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   def handle_event("add_step", %{"step" => step_params}, socket) do
-    # Filter out empty string values
-    step_params =
-      step_params
-      |> Enum.reject(fn {_k, v} -> v == "" end)
-      |> Map.new()
+    attrs = step_form_attrs(step_params, socket.assigns, nil)
 
-    case Routers.create_routing_step(socket.assigns.router, step_params) do
+    case Routers.create_routing_step(socket.assigns.router, attrs) do
       {:ok, step} ->
-        step = auto_assign_key(step, socket.assigns.provider_keys, socket.assigns.step_key_slug)
-
         {:noreply,
          socket
          |> stream_insert(:routing_steps, step)
@@ -235,20 +243,16 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
   def handle_event("update_step", %{"step" => step_params}, socket) do
     step = Routers.get_routing_step!(socket.assigns.router, socket.assigns.editing_step.id)
+    attrs = step_form_attrs(step_params, socket.assigns, step)
 
-    # Keep empty strings: Ecto casts "" to nil, which is how optional
-    # overrides (reasoning_effort, temperature, max_tokens) get cleared.
-    # Providers without a plan-type selector don't submit the field, so
-    # reset it rather than carrying over a stale "coding" value.
-    step_params = Map.put_new(step_params, "plan_type", "standard")
-
-    case Routers.update_routing_step(step, step_params) do
-      {:ok, updated_step} ->
-        updated_step = DodoRouter.Repo.preload(updated_step, :provider_key)
+    case Routers.update_routing_step(step, attrs) do
+      {:ok, _updated_step} ->
+        steps = Routers.list_routing_steps(socket.assigns.router)
 
         {:noreply,
          socket
-         |> stream_insert(:routing_steps, updated_step)
+         |> assign(:steps_list, steps)
+         |> stream(:routing_steps, steps, reset: true)
          |> put_flash(:info, "Step updated")
          |> push_patch(to: ~p"/routers/#{socket.assigns.router}")}
 
@@ -320,14 +324,19 @@ defmodule DodoRouterWeb.RouterLive.Show do
     step = Routers.get_routing_step!(socket.assigns.router, step_id)
     provider_key_id = if key_id == "", do: nil, else: key_id
 
-    case Routers.update_routing_step(step, %{provider_key_id: provider_key_id}) do
-      {:ok, _updated_step} ->
-        updated_steps = Routers.list_routing_steps(socket.assigns.router)
+    eligible = matching_keys(socket.assigns.provider_keys, step)
 
-        {:noreply,
-         socket
-         |> assign(:steps_list, updated_steps)
-         |> stream(:routing_steps, updated_steps, reset: true)}
+    with true <- is_nil(provider_key_id) or Enum.any?(eligible, &(&1.id == provider_key_id)),
+         {:ok, _step} <- Routers.update_routing_step(step, %{provider_key_id: provider_key_id}) do
+      updated_steps = Routers.list_routing_steps(socket.assigns.router)
+
+      {:noreply,
+       socket
+       |> assign(:steps_list, updated_steps)
+       |> stream(:routing_steps, updated_steps, reset: true)}
+    else
+      false ->
+        {:noreply, put_flash(socket, :error, "Choose a key for this provider and plan.")}
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Failed to assign API key")}
@@ -444,12 +453,26 @@ defmodule DodoRouterWeb.RouterLive.Show do
     {:noreply,
      socket
      |> assign(:has_logs, true)
+     |> track_first_response(log)
      |> assign(
        :pending_by_request,
        Map.delete(socket.assigns.pending_by_request, log.request_id)
      )
      |> stream_insert(:recent_logs, log)}
   end
+
+  defp track_first_response(
+         %{assigns: %{has_served_request: false}} = socket,
+         %{traffic_type: "proxy", replayed_from_id: nil, status: status} = log
+       )
+       when status in ["success", "fallback", "error"] do
+    assign(socket,
+      connection_result: Map.take(log, [:status, :request_id]),
+      has_served_request: status in ["success", "fallback"]
+    )
+  end
+
+  defp track_first_response(socket, _log), do: socket
 
   @impl true
   def render(assigns) do
@@ -493,7 +516,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 </div>
               </div>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <.link
                 patch={~p"/routers/#{@router}/edit"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
@@ -564,59 +587,13 @@ defmodule DodoRouterWeb.RouterLive.Show do
               </div>
             </div>
           </div>
-          
-    <!-- Getting started checklist -->
-          <% setup = setup_state(assigns) %>
-          <div :if={not setup_complete?(setup)} id="setup-checklist" class="card-bordered mb-8 p-5">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="text-sm font-semibold text-base-content">
-                Get this router serving requests
-              </h2>
-              <span class="text-xs text-base-content/50">
-                {Enum.count([setup.keys, setup.steps, setup.assigned, setup.request], & &1)}/4 done
-              </span>
-            </div>
-            <ol class="space-y-1">
-              <.setup_item n={1} done={setup.keys} label="Add a provider API key">
-                <:action>
-                  <.link
-                    navigate={~p"/providers"}
-                    class="text-xs font-medium text-primary hover:underline"
-                  >
-                    Open Providers →
-                  </.link>
-                </:action>
-              </.setup_item>
-              <.setup_item n={2} done={setup.steps} label="Add a routing step (provider + model)">
-                <:action>
-                  <.link
-                    patch={~p"/routers/#{@router}/routing"}
-                    class="text-xs font-medium text-primary hover:underline"
-                  >
-                    Add step →
-                  </.link>
-                </:action>
-              </.setup_item>
-              <.setup_item n={3} done={setup.assigned} label="Assign an API key to every step">
-                <:action>
-                  <a
-                    :if={setup.steps}
-                    href="#routing-chain-container"
-                    class="text-xs font-medium text-primary hover:underline"
-                  >
-                    Go to chain →
-                  </a>
-                </:action>
-              </.setup_item>
-              <.setup_item n={4} done={setup.request} label="Send your first request">
-                <:action>
-                  <a href="#connect" class="text-xs font-medium text-primary hover:underline">
-                    See code snippets →
-                  </a>
-                </:action>
-              </.setup_item>
-            </ol>
-          </div>
+
+          <.router_setup
+            router={@router}
+            steps={@steps_list}
+            provider_keys={@provider_keys}
+            has_served_request={@has_served_request}
+          />
           
     <!-- Stats -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
@@ -645,123 +622,14 @@ defmodule DodoRouterWeb.RouterLive.Show do
               subtext={"p50 #{Charts.format_ms(@latency_percentiles.p50)}"}
             />
           </div>
-          
-    <!-- Connect -->
-          <div id="connect" class="card-bordered mb-8">
-            <div class="flex items-center justify-between mb-0">
-              <button
-                phx-click="toggle_connect"
-                class="flex items-center gap-2 group"
-              >
-                <h2 class="section-title mb-0 group-hover:text-primary transition-colors">Connect</h2>
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class={"h-4 w-4 text-base-content/40 transition-transform duration-200 #{if @connect_collapsed, do: "-rotate-90", else: ""}"}
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M19 9l-7 7-7-7"
-                  />
-                </svg>
-              </button>
-            </div>
 
-            <div :if={!@connect_collapsed} class="mt-3 space-y-4">
-              <!-- Format selector -->
-              <div class="flex bg-base-200 rounded-lg p-1 gap-1">
-                <button
-                  phx-click="set_api_format"
-                  phx-value-format="openai_chat"
-                  class={"px-3 py-1 rounded text-sm transition-colors #{if @api_format == "openai_chat", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                >
-                  OpenAI Chat
-                </button>
-                <button
-                  phx-click="set_api_format"
-                  phx-value-format="openai_responses"
-                  class={"px-3 py-1 rounded text-sm transition-colors #{if @api_format == "openai_responses", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                >
-                  OpenAI Responses
-                </button>
-                <button
-                  phx-click="set_api_format"
-                  phx-value-format="anthropic"
-                  class={"px-3 py-1 rounded text-sm transition-colors #{if @api_format == "anthropic", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                >
-                  Anthropic
-                </button>
-              </div>
-              
-    <!-- Endpoint URL -->
-              <div class="p-3 rounded-lg bg-base-200/50 border border-base-300/30">
-                <div class="flex items-center gap-2 mb-1.5">
-                  <span class={"px-2 py-0.5 rounded text-xs font-medium #{format_badge_class(@api_format)}"}>
-                    {format_label(@api_format)}
-                  </span>
-                  <span class="text-sm font-medium text-base-content/80">
-                    {format_name(@api_format)}
-                  </span>
-                </div>
-                <code class="block p-2.5 bg-base-300 rounded-lg font-mono text-sm text-base-content/70 break-all">
-                  {endpoint_url(@api_format, base_url(), @router.slug)}
-                </code>
-              </div>
-              
-    <!-- Language selector -->
-              <div class="flex items-center justify-between">
-                <div class="flex bg-base-200 rounded-lg p-1 gap-1">
-                  <button
-                    phx-click="set_code_language"
-                    phx-value-language="curl"
-                    class={"px-3 py-1 rounded text-sm transition-colors #{if @code_language == "curl", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                  >
-                    cURL
-                  </button>
-                  <button
-                    phx-click="set_code_language"
-                    phx-value-language="python"
-                    class={"px-3 py-1 rounded text-sm transition-colors #{if @code_language == "python", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                  >
-                    Python
-                  </button>
-                  <button
-                    phx-click="set_code_language"
-                    phx-value-language="node"
-                    class={"px-3 py-1 rounded text-sm transition-colors #{if @code_language == "node", do: "bg-base-100 text-base-content", else: "text-base-content/60 hover:text-base-content"}"}
-                  >
-                    Node.js
-                  </button>
-                </div>
-              </div>
-              
-    <!-- Code snippet -->
-              <div class="code-block relative group/snippet">
-                <button
-                  id="copy-snippet"
-                  phx-hook="CopyButton"
-                  data-copy={snippet(@api_format, @code_language, base_url(), @router.slug)}
-                  class="absolute top-2 right-2 flex items-center gap-1 px-2 py-1 rounded-md bg-base-100/80 border border-base-300/50 text-[11px] text-base-content/60 hover:text-base-content transition-colors"
-                  title="Copy snippet"
-                >
-                  <.icon name="hero-clipboard" class="size-3.5" /> Copy
-                </button>
-                <pre class="text-xs text-base-content/80"><code><%= raw(snippet(@api_format, @code_language, base_url(), @router.slug)) %></code></pre>
-              </div>
-
-              <p class="text-sm text-base-content/50">
-                Replace <code class="text-primary font-medium">YOUR_API_KEY</code>
-                with any active API key for this router.
-                <.link navigate={~p"/api-keys"} class="text-accent hover:underline ml-1">
-                  Manage keys
-                </.link>
-              </p>
-            </div>
-          </div>
+          <Connect.panel
+            router={@router}
+            format={@api_format}
+            language={@code_language}
+            collapsed={@connect_collapsed}
+            result={@connection_result}
+          />
           
     <!-- Routing Chain -->
           <div class="card-bordered mb-8" id="routing-chain-container" phx-hook="RequestFlowAnimation">
@@ -868,17 +736,27 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       traffic={Map.get(@step_traffic, step.id)}
                       total_served={step_traffic_total(@step_traffic)}
                     />
+                    <% eligible_keys = matching_keys(@provider_keys, step) %>
+                    <% assigned? = Enum.any?(eligible_keys, &(&1.id == step.provider_key_id)) %>
                     <div class="mt-2">
-                      <.form for={%{}} phx-change="assign_key">
+                      <.form id={"step-key-form-#{step.id}"} for={%{}} phx-change="assign_key">
                         <input type="hidden" name="step_id" value={step.id} />
                         <select
+                          id={"step-key-#{step.id}"}
+                          aria-label={"Provider key for step #{step.position + 1}, #{step.model}"}
                           name="key_id"
-                          class={"text-sm py-1.5 px-3 rounded-lg border transition-colors appearance-none bg-no-repeat bg-right pr-8 #{if step.provider_key_id, do: "bg-base-200/50 border-base-300/30 text-base-content/70", else: "bg-warning/5 border-warning/30 text-warning"}"}
+                          class={[
+                            "text-sm py-1.5 px-3 rounded-lg border transition-colors appearance-none bg-no-repeat bg-right pr-8",
+                            if(assigned?,
+                              do: "bg-base-200/50 border-base-300/30 text-base-content/70",
+                              else: "bg-warning/5 border-warning/30 text-warning"
+                            )
+                          ]}
                           style="background-image: url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 20 20%22 fill=%22%236b7280%22%3E%3Cpath fill-rule=%22evenodd%22 d=%22M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z%22 clip-rule=%22evenodd%22/%3E%3C/svg%3E');"
                         >
                           <option value="">-- Select API Key --</option>
                           <%!-- Same label as every other provider-key picker. --%>
-                          <%= for key <- matching_keys(@provider_keys, step) do %>
+                          <%= for key <- eligible_keys do %>
                             <option value={key.id} selected={step.provider_key_id == key.id}>
                               {DodoRouterWeb.ProviderComponents.provider_key_option_label(key)}
                             </option>
@@ -886,12 +764,15 @@ defmodule DodoRouterWeb.RouterLive.Show do
                         </select>
                       </.form>
                       <p
-                        :if={selected_key_problem(@provider_keys, step)}
+                        :if={selected_key_problem(eligible_keys, step)}
                         class="mt-1.5 text-xs text-error flex items-center gap-1"
                       >
                         <.icon name="hero-x-circle" class="size-3.5 shrink-0" />
-                        {selected_key_problem(@provider_keys, step)}
+                        {selected_key_problem(eligible_keys, step)}
                         <.link navigate={~p"/providers"} class="underline">Fix in Providers</.link>
+                      </p>
+                      <p :if={step.provider_key_id && !assigned?} class="mt-1.5 text-xs text-warning">
+                        Choose a key that matches this step’s provider and plan.
                       </p>
                     </div>
                   </div>
@@ -1067,7 +948,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
               </.link>
             </div>
             <p :if={!@has_logs} class="empty-state py-8">
-              No requests yet. Expand the Connect section above to see how to make your first request.
+              Requests will appear here as they arrive.
             </p>
           </div>
           
@@ -1132,14 +1013,8 @@ defmodule DodoRouterWeb.RouterLive.Show do
                     </option>
                   <% end %>
                 </select>
-                <input type="hidden" name="step[provider]" value={@step_provider} />
-                <input
-                  type="hidden"
-                  name="step[plan_type]"
-                  value={plan_type_for_slug(@step_key_slug)}
-                />
-                <%= case keys_with_slug(@provider_keys, @step_key_slug) do %>
-                  <% [] -> %>
+                <%= case form_key(@provider_keys, @step_key_slug, @editing_step) do %>
+                  <% nil -> %>
                     <p
                       id="step-provider-no-keys"
                       class="text-xs text-warning mt-1.5 flex items-center gap-1.5"
@@ -1148,7 +1023,9 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       <span>
                         You haven't added an API key for this provider —
                         <.link
-                          navigate={~p"/providers?return_to=/routers/#{@router.id}"}
+                          navigate={
+                            ~p"/providers?#{[provider: @step_key_slug, return_to: ~p"/routers/#{@router}"]}"
+                          }
                           class="underline font-medium"
                         >
                           add one in Providers
@@ -1156,7 +1033,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                         so this step can serve requests.
                       </span>
                     </p>
-                  <% [key | _] -> %>
+                  <% key -> %>
                     <p id="step-key-hint" class="text-xs text-base-content/50 mt-1.5">
                       Will use your key
                       <span class="font-mono">
@@ -1404,183 +1281,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
     end
   end
 
-  defp base_url do
-    DodoRouterWeb.Endpoint.url()
-  end
-
-  defp format_badge_class("openai_chat"), do: "bg-green-500/20 text-green-600"
-  defp format_badge_class("openai_responses"), do: "bg-green-500/20 text-green-600"
-  defp format_badge_class("anthropic"), do: "bg-orange-500/20 text-orange-600"
-  defp format_badge_class(_), do: "bg-base-300 text-base-content/60"
-
-  defp format_label("openai_chat"), do: "OpenAI"
-  defp format_label("openai_responses"), do: "OpenAI"
-  defp format_label("anthropic"), do: "Anthropic"
-  defp format_label(_), do: "Unknown"
-
-  defp format_name("openai_chat"), do: "Chat Completions"
-  defp format_name("openai_responses"), do: "Responses API"
-  defp format_name("anthropic"), do: "Messages"
-  defp format_name(_), do: "Unknown"
-
-  defp endpoint_url("openai_chat", base_url, slug),
-    do: "#{base_url}/r/#{slug}/v1/chat/completions"
-
-  defp endpoint_url("openai_responses", base_url, slug), do: "#{base_url}/r/#{slug}/v1/responses"
-  defp endpoint_url("anthropic", base_url, slug), do: "#{base_url}/r/#{slug}/v1/messages"
-  defp endpoint_url(_, base_url, slug), do: "#{base_url}/r/#{slug}/v1/chat/completions"
-
-  defp snippet(format, language, base_url, slug) do
-    case {format, language} do
-      {"openai_chat", "curl"} -> openai_chat_curl(base_url, slug)
-      {"openai_chat", "python"} -> openai_chat_python(base_url, slug)
-      {"openai_chat", "node"} -> openai_chat_node(base_url, slug)
-      {"openai_responses", "curl"} -> openai_responses_curl(base_url, slug)
-      {"openai_responses", "python"} -> openai_responses_python(base_url, slug)
-      {"openai_responses", "node"} -> openai_responses_node(base_url, slug)
-      {"anthropic", "curl"} -> anthropic_curl(base_url, slug)
-      {"anthropic", "python"} -> anthropic_python(base_url, slug)
-      {"anthropic", "node"} -> anthropic_node(base_url, slug)
-      _ -> openai_chat_curl(base_url, slug)
-    end
-  end
-
-  defp openai_chat_curl(base_url, slug) do
-    """
-    curl #{base_url}/r/#{slug}/v1/chat/completions \\
-      -H "Authorization: Bearer YOUR_API_KEY" \\
-      -H "Content-Type: application/json" \\
-      -d '{"messages": [{"role": "user", "content": "Hello!"}]}'
-    """
-  end
-
-  defp openai_chat_python(base_url, slug) do
-    """
-    from openai import OpenAI
-
-    client = OpenAI(
-        base_url="#{base_url}/r/#{slug}/v1",
-        api_key="YOUR_API_KEY"
-    )
-
-    response = client.chat.completions.create(
-        model="default",  # model is set by routing
-        messages=[{"role": "user", "content": "Hello!"}]
-    )
-    print(response.choices[0].message.content)
-    """
-  end
-
-  defp openai_chat_node(base_url, slug) do
-    """
-    import OpenAI from 'openai';
-
-    const client = new OpenAI({
-      baseURL: '#{base_url}/r/#{slug}/v1',
-      apiKey: 'YOUR_API_KEY'
-    });
-
-    const response = await client.chat.completions.create({
-      model: 'default',  // model is set by routing
-      messages: [{ role: 'user', content: 'Hello!' }]
-    });
-    console.log(response.choices[0].message.content);
-    """
-  end
-
-  defp openai_responses_curl(base_url, slug) do
-    """
-    curl #{base_url}/r/#{slug}/v1/responses \\
-      -H "Authorization: Bearer YOUR_API_KEY" \\
-      -H "Content-Type: application/json" \\
-      -d '{"input": "Hello!"}'
-    """
-  end
-
-  defp openai_responses_python(base_url, slug) do
-    """
-    from openai import OpenAI
-
-    client = OpenAI(
-        base_url="#{base_url}/r/#{slug}/v1",
-        api_key="YOUR_API_KEY"
-    )
-
-    response = client.responses.create(
-        model="default",  # model is set by routing
-        input="Hello!"
-    )
-    print(response.output_text)
-    """
-  end
-
-  defp openai_responses_node(base_url, slug) do
-    """
-    import OpenAI from 'openai';
-
-    const client = new OpenAI({
-      baseURL: '#{base_url}/r/#{slug}/v1',
-      apiKey: 'YOUR_API_KEY'
-    });
-
-    const response = await client.responses.create({
-      model: 'default',  // model is set by routing
-      input: 'Hello!'
-    });
-    console.log(response.output_text);
-    """
-  end
-
-  defp anthropic_curl(base_url, slug) do
-    """
-    curl #{base_url}/r/#{slug}/v1/messages \\
-      -H "x-api-key: YOUR_API_KEY" \\
-      -H "Content-Type: application/json" \\
-      -H "anthropic-version: 2023-06-01" \\
-      -d '{
-        "model": "default",
-        "max_tokens": 1024,
-        "messages": [{"role": "user", "content": "Hello!"}]
-      }'
-    """
-  end
-
-  defp anthropic_python(base_url, slug) do
-    """
-    import anthropic
-
-    client = anthropic.Anthropic(
-        base_url="#{base_url}/r/#{slug}/v1",
-        api_key="YOUR_API_KEY"
-    )
-
-    response = client.messages.create(
-        model="default",  # model is set by routing
-        max_tokens=1024,
-        messages=[{"role": "user", "content": "Hello!"}]
-    )
-    print(response.content[0].text)
-    """
-  end
-
-  defp anthropic_node(base_url, slug) do
-    """
-    import Anthropic from '@anthropic-ai/sdk';
-
-    const client = new Anthropic({
-      baseURL: '#{base_url}/r/#{slug}/v1',
-      apiKey: 'YOUR_API_KEY'
-    });
-
-    const response = await client.messages.create({
-      model: 'default',  // model is set by routing
-      max_tokens: 1024,
-      messages: [{ role: 'user', content: 'Hello!' }]
-    });
-    console.log(response.content[0].text);
-    """
-  end
-
   # New users get the provider they already added a key for preselected.
   defp default_step_key_slug([]), do: "zai_standard"
   defp default_step_key_slug([key | _]), do: key.provider_slug
@@ -1594,7 +1294,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   defp step_key_slug_for(step, provider_keys) do
-    assigned = Enum.find(provider_keys, &(&1.id == step.provider_key_id))
+    assigned = assigned_key(provider_keys, step)
 
     if assigned,
       do: assigned.provider_slug,
@@ -1610,36 +1310,131 @@ defmodule DodoRouterWeb.RouterLive.Show do
     |> Enum.reject(&(&1 == "test_provider"))
   end
 
-  defp keys_with_slug(provider_keys, key_slug) do
-    Enum.filter(provider_keys, &(&1.provider_slug == key_slug))
+  defp form_key(provider_keys, key_slug, step) do
+    keys = Enum.filter(provider_keys, &(&1.provider_slug == key_slug))
+    assigned_id = step && step.provider_key_id
+    Enum.find(keys, List.first(keys), &(&1.id == assigned_id))
   end
 
-  defp auto_assign_key(step, provider_keys, key_slug) do
-    case keys_with_slug(provider_keys, key_slug) do
-      [key | _] ->
-        case Routers.update_routing_step(step, %{provider_key_id: key.id}) do
-          {:ok, updated} -> updated
-          _ -> step
-        end
+  defp step_form_attrs(params, assigns, step) do
+    key_slug = Map.get(params, "key_slug", assigns.step_key_slug)
+    key = form_key(assigns.provider_keys, key_slug, step)
 
-      [] ->
-        step
-    end
+    params
+    |> Map.take(~w(model reasoning_effort temperature max_tokens thinking_enabled))
+    |> Map.merge(%{
+      "provider" => Registry.adapter_provider(key_slug),
+      "plan_type" => plan_type_for_slug(key_slug),
+      "provider_key_id" => key && key.id
+    })
   end
 
-  defp setup_state(assigns) do
-    steps = assigns.steps_list
+  attr :router, :map, required: true
+  attr :provider_keys, :list, required: true
+  attr :steps, :list, required: true
+  attr :has_served_request, :boolean, required: true
 
-    %{
-      keys: assigns.provider_keys != [],
-      steps: steps != [],
-      assigned: steps != [] and Enum.all?(steps, & &1.provider_key_id),
-      request: assigns.has_logs or assigns.stats.total_requests > 0
-    }
+  defp router_setup(assigns) do
+    unassigned = Enum.find(assigns.steps, &is_nil(assigned_key(assigns.provider_keys, &1)))
+
+    milestones = [
+      {:provider, "Provider key", assigns.provider_keys != []},
+      {:routing, "Routing step", assigns.steps != []},
+      {:assignment, "Keys assigned", assigns.steps != [] and is_nil(unassigned)},
+      {:request, "First response", assigns.has_served_request}
+    ]
+
+    next_step = Enum.find_value(milestones, fn {step, _, complete} -> !complete && step end)
+
+    assigns =
+      assigns
+      |> assign(:milestones, milestones)
+      |> assign(:complete_count, Enum.count(milestones, &elem(&1, 2)))
+      |> assign(:next_step, next_step)
+      |> assign(:unassigned, unassigned)
+
+    ~H"""
+    <section
+      :if={@next_step}
+      id="setup-checklist"
+      aria-labelledby="setup-heading"
+      class="card-bordered mb-6"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div>
+          <h2 id="setup-heading" class="text-lg font-semibold tracking-tight">Router setup</h2>
+          <p class="mt-0.5 text-sm text-base-content/65">{@complete_count} of 4 complete</p>
+        </div>
+
+        <%= case @next_step do %>
+          <% :provider -> %>
+            <.link
+              id="setup-action"
+              navigate={setup_providers_path(@router, @unassigned)}
+              class="btn btn-primary"
+            >
+              Add a provider key
+            </.link>
+          <% :routing -> %>
+            <.link id="setup-action" patch={~p"/routers/#{@router}/routing"} class="btn btn-primary">
+              Add a routing step
+            </.link>
+          <% :assignment -> %>
+            <%= if matching_keys(@provider_keys, @unassigned) == [] do %>
+              <.link
+                id="setup-action"
+                navigate={setup_providers_path(@router, @unassigned)}
+                class="btn btn-primary"
+              >
+                Add a key for {@unassigned.provider}
+              </.link>
+            <% else %>
+              <a id="setup-action" href={"#step-key-#{@unassigned.id}"} class="btn btn-primary">
+                Assign a key to step {@unassigned.position + 1}
+              </a>
+            <% end %>
+          <% :request -> %>
+            <a id="setup-action" href="#connect" phx-click="open_connect" class="btn btn-primary">
+              Open request example
+            </a>
+        <% end %>
+      </div>
+
+      <ol aria-label="Setup progress" class="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <li
+          :for={{step, label, complete} <- @milestones}
+          id={"setup-#{step}"}
+          aria-current={step == @next_step && "step"}
+          class={[
+            "flex items-center gap-1.5 border-t-2 pt-2 text-xs",
+            complete && "border-success/60 text-base-content/75",
+            step == @next_step && "border-primary font-semibold text-base-content",
+            !complete && step != @next_step && "border-base-300 text-base-content/60"
+          ]}
+        >
+          <.icon :if={complete} name="hero-check" class="size-3.5 shrink-0 text-success" />
+          <span :if={complete} class="sr-only">Complete</span>
+          {label}
+        </li>
+      </ol>
+    </section>
+    """
   end
 
-  defp setup_complete?(setup) do
-    setup.keys and setup.steps and setup.assigned and setup.request
+  defp setup_providers_path(router, step) do
+    params = [return_to: ~p"/routers/#{router}"]
+
+    params =
+      if step,
+        do:
+          Keyword.put(
+            params,
+            :provider,
+            Registry.to_key_slug(step.provider, step.plan_type || "standard")
+          ),
+        else: params
+
+    ~p"/providers?#{params}"
   end
 
   # A chain where step 1 serves 100% and one where step 1 500s every
@@ -1692,30 +1487,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
     |> Enum.sum()
   end
 
-  attr :n, :integer, required: true
-  attr :done, :boolean, required: true
-  attr :label, :string, required: true
-  slot :action
-
-  defp setup_item(assigns) do
-    ~H"""
-    <li class="flex items-center gap-2.5 text-sm py-1">
-      <span class={[
-        "flex h-5 w-5 items-center justify-center rounded-full shrink-0",
-        @done && "bg-go/15 text-go",
-        !@done && "border border-base-300 text-base-content/40"
-      ]}>
-        <.icon :if={@done} name="hero-check" class="size-3" />
-        <span :if={!@done} class="text-[10px] font-bold">{@n}</span>
-      </span>
-      <span class={[@done && "text-base-content/40 line-through"]}>{@label}</span>
-      <span :if={@action != [] and not @done} class="ml-auto">
-        {render_slot(@action)}
-      </span>
-    </li>
-    """
-  end
-
   # Synced model catalog first, adapter's built-in list as fallback/extras.
   defp model_options(provider) do
     # The adapter's hardcoded list is a fallback for a provider with no
@@ -1742,14 +1513,23 @@ defmodule DodoRouterWeb.RouterLive.Show do
     end
   end
 
-  defp matching_keys(provider_keys, %{provider: provider}) do
+  defp assigned_key(_keys, %{provider_key_id: nil}), do: nil
+
+  defp assigned_key(keys, step) do
+    Enum.find(matching_keys(keys, step), &(&1.id == step.provider_key_id))
+  end
+
+  defp matching_keys(provider_keys, %{provider: provider, plan_type: plan_type}) do
     slugs =
       case Registry.all_adapters()[provider] do
         %{key_slugs: key_slugs} -> key_slugs
         _ -> [provider]
       end
 
-    Enum.filter(provider_keys, &(&1.provider_slug in slugs))
+    Enum.filter(provider_keys, fn key ->
+      key.provider_slug in slugs and
+        plan_type_for_slug(key.provider_slug) == (plan_type || "standard")
+    end)
   end
 
   defp swap_at(list, i, j) do

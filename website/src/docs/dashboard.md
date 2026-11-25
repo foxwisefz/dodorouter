@@ -17,7 +17,13 @@ The end-user spending table shows requests, tokens and spend for the selected ro
 
 ## Routers
 
-Create/rename/delete routers, and open a router's own page — which is where you'll spend most of your setup time. On a router's page you get: a live-updating "Connect" panel with ready-to-copy code snippets (cURL / Python / Node, in whichever of the three API formats you pick), the routing-chain editor (add steps, reorder them with up/down arrows, assign a specific provider key per step, toggle context-overflow behavior), recent logs, and a setup checklist that walks you through the four things a router needs before it can serve a request: a provider key, a routing step, a key assigned to that step, and a first request.
+Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Providers when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Providers.
+
+In **Connect your app**, choose the API format and client. Copy the request URL for cURL or the SDK base URL for Python or Node.js. Set `DODO_ROUTER_API_KEY` to an active key for this router and run the example. **Check your URL and key** gives you a terminal command that verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
+
+Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.
+
+You can add, edit and reorder routing steps here, choose the key for each step, and configure context-overflow behavior. When you change a step's provider or plan, check the key shown for that selection. If you have no matching key, setup points you back to Providers.
 
 ## Providers
 

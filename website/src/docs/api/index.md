@@ -21,6 +21,16 @@ x-api-key: sk-dodo-YOUR_KEY
 
 A missing or invalid key returns `401` with `{"error":{"message":"Invalid API key",…}}` (verified). On the hosted service, a router whose owner has no active subscription returns `402` instead — not applicable to self-hosted instances unless you've enabled billing yourself.
 
+Given a router at `https://api.dodorouter.com/r/my-agent`, use these base URLs with the official SDKs. Each SDK appends the resource path when you call its method.
+
+| Client method | SDK base URL | Resource path the SDK appends |
+|---|---|---|
+| OpenAI `chat.completions.create` | `https://api.dodorouter.com/r/my-agent/v1` | `/chat/completions` |
+| OpenAI `responses.create` | `https://api.dodorouter.com/r/my-agent/v1` | `/responses` |
+| Anthropic `messages.create` | `https://api.dodorouter.com/r/my-agent` | `/v1/messages` |
+
+Your router's **Connect your app** panel provides these URLs with your own host and slug. To verify just the URL and credentials, send an authenticated `GET /r/{slug}/v1/models`. DodoRouter returns the router slug as the model ID and makes no upstream call. [Quickstart](/docs/quickstart/).
+
 ## Track usage by application user
 
 Send a stable customer ID alongside the router API key when your application makes a Chat Completions, Responses or Messages request. The same headers work for streaming requests.
@@ -49,7 +59,11 @@ Set the attribution header in trusted application code when using these figures 
 | `GET /health` | No auth. `{"status":"ok"}`, 503 if DB is unreachable or the instance is draining for a hot upgrade |
 | `GET /api/version` | No auth. Running app version |
 
-Every proxy response also carries `x-request-id`, `x-timing-total-ms`, and `x-timing-provider-ms` response headers.
+## Open the trace for a request
+
+For a logged model request, copy `x-request-id` from the response headers (`curl -i` displays them). While signed in to the dashboard, open `{base_url}/logs/{request_id}?tab=trace` to see the provider attempts for that call. The trace is available once DodoRouter records the completed request. A connected agent can pass the same ID to `get_log`. [Agent access](/docs/agent-access/).
+
+Successful non-streaming calls also return timing information in `x-timing-total-ms` and `x-timing-provider-ms`.
 
 ## Cache diagnostics
 

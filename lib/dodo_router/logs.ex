@@ -111,6 +111,15 @@ defmodule DodoRouter.Logs do
 
   # Queries
 
+  @doc "Whether a client has received a successful response through this router."
+  def has_served_request?(%Router{} = router) do
+    from(l in RequestLog,
+      where: l.router_id == ^router.id and l.traffic_type == "proxy",
+      where: l.status in ["success", "fallback"] and is_nil(l.replayed_from_id)
+    )
+    |> Repo.exists?()
+  end
+
   def list_logs(%Router{} = router, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
     offset = Keyword.get(opts, :offset, 0)

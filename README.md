@@ -1,112 +1,78 @@
 # DodoRouter 🦤
 
-DodoRouter is a fast, reliable, and secure LLM proxy and routing engine built with Elixir and Phoenix. It provides an OpenAI-compatible API endpoint that intelligently routes your AI requests to different model providers (like Moonshot and Zai) based on your custom routing rules, while keeping your provider API keys secure.
+Point your OpenAI or Anthropic client at one router URL. DodoRouter sends each request through the provider and model choices in your routing chain, falls back when a provider fails, and records which model answered, how long it took, and what it cost.
 
-[![DodoRouter Demo](https://img.youtube.com/vi/2MUJZwMC5PA/0.jpg)](https://youtu.be/2MUJZwMC5PA)
+## Send your first request
 
-*Click the image above to watch the demo video!*
+Create a router, save its API key, and add a routing step with your provider credential. Open **Connect your app** on the router for cURL, Python or Node.js examples using your own URL. [Hosted quickstart](https://www.dodorouter.com/docs/quickstart/).
 
-## Features
+For the commands below, replace `my-agent` with your router slug. In Bash or Zsh, run the `read` command, paste the router API key, and press Enter.
 
-- **OpenAI-Compatible Endpoint**: Drop-in replacement for any app already using the OpenAI SDK.
-- **Smart Routing**: Configure fallback chains so if one provider goes down, your request automatically falls back to another.
-- **Provider Key Management**: Securely store and manage your API keys for various LLM providers (supports Infisical integration).
-- **Live Logs & Analytics**: Real-time request logging, latency tracking, and token usage analytics built with Phoenix LiveView.
-- **Blazing Fast**: Built on Elixir/OTP for high concurrency and low latency proxying.
+```bash
+export DODO_ROUTER_URL="https://api.dodorouter.com/r/my-agent"
+read -rs DODO_ROUTER_API_KEY && export DODO_ROUTER_API_KEY
+```
 
-## Prerequisites
+Check your URL and key without spending model tokens. Look for your router slug in `data[0].id`.
 
-- [Elixir](https://elixir-lang.org/install.html) (1.14+)
-- [Erlang/OTP](https://www.erlang.org/downloads) (25+)
-- [PostgreSQL](https://www.postgresql.org/download/) (12+)
+```bash
+curl -i "$DODO_ROUTER_URL/v1/models" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY"
+```
 
-## Getting Started
+Then send a Chat Completions request. Your routing step selects the model.
 
-### 1. Clone the repository
+```bash
+curl "$DODO_ROUTER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"default","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+### Python
+
+Install the client with `python -m pip install openai` and run this example from the same shell.
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["DODO_ROUTER_URL"] + "/v1",
+    api_key=os.environ["DODO_ROUTER_API_KEY"],
+)
+response = client.chat.completions.create(
+    model="default",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(response.choices[0].message.content)
+```
+
+For Anthropic's SDK, pass the router root (`$DODO_ROUTER_URL`) as the base URL. Its client adds `/v1/messages`. [API reference](https://www.dodorouter.com/docs/api/).
+
+Keep the router page open during setup. **View trace** opens the request that delivered your first response. **Inspect failure** opens the provider attempts for a failed call.
+
+## Run locally
+
+The project requires Elixir 1.18 or later in the 1.x series. CI uses Erlang/OTP 27 and PostgreSQL 16. Install mkcert for the local HTTPS listener. Set your database connection and Infisical credentials using the [self-hosting guide](https://www.dodorouter.com/docs/self-hosting/). Infisical stores the provider credentials used for inference.
 
 ```bash
 git clone https://github.com/foxwise-ai/dodorouter.git
 cd dodorouter
-```
-
-### 2. Install dependencies
-
-```bash
-mix deps.get
-```
-
-### 3. Configure the database
-
-Ensure PostgreSQL is running, then setup your database:
-
-```bash
-mix ecto.setup
-```
-
-*Note: By default, the app expects a local PostgreSQL instance with user `postgres` and password `postgres`. You can change this in `config/dev.exs`.*
-
-### 4. Start the Phoenix server
-
-```bash
+mix setup
+mix attesto_phoenix.gen.dev_https
 mix phx.server
 ```
 
-You can now visit [`localhost:4000`](http://localhost:4000) from your browser. Create an account, set up your first router, and you'll receive a DodoRouter API key.
+Visit `http://localhost:4000` and register. Your login email appears at `http://localhost:4000/dev/mailbox`. For local requests, use a router root such as `http://localhost:4000/r/my-agent`.
 
-## Usage
+## Development and deployment
 
-Once you have your DodoRouter API key and have configured your routing steps, you can use it exactly like the OpenAI API:
+Run `mix precommit` before opening a pull request. It compiles the app, checks migration versions, formats the code, and runs the tests. For production, build an Elixir release, configure its environment and run the migrations. [Deployment guide](https://www.dodorouter.com/docs/deployment/).
 
-### cURL
+## Demo
 
-```bash
-curl http://localhost:4000/v1/chat/completions \
-  -H "Authorization: Bearer sk-dodo-YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "default", 
-    "messages": [{"role": "user", "content": "Hello!"}]
-  }'
-```
-
-### Python (OpenAI SDK)
-
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:4000/v1",
-    api_key="sk-dodo-YOUR_API_KEY"
-)
-
-response = client.chat.completions.create(
-    model="default", # The specific model will be chosen by your routing rules
-    messages=[{"role": "user", "content": "Hello!"}]
-)
-
-print(response.choices[0].message.content)
-```
-
-## Deployment
-
-Ready to run in production? DodoRouter includes a `Dockerfile` and `infra/docker-compose.yml` for easy deployment.
-
-### Environment Variables
-
-For production, you'll need to set the following environment variables:
-
-- `DATABASE_URL`: Ecto database URL (e.g., `ecto://user:pass@host/dodo_router_prod`)
-- `SECRET_KEY_BASE`: Generate one with `mix phx.gen.secret`
-- `PHX_HOST`: Your domain name
-- `PORT`: (Optional) Defaults to 4000
-- `RESEND_API_KEY`: (Optional) For transactional emails
-- `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID`: (Optional) If you are using Infisical for external secret storage.
-
-For detailed deployment instructions, [check the official Phoenix deployment guides](https://hexdocs.pm/phoenix/deployment.html).
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
+[![DodoRouter Demo](https://img.youtube.com/vi/2MUJZwMC5PA/0.jpg)](https://youtu.be/2MUJZwMC5PA)
 
 ## License
 

@@ -43,6 +43,11 @@ to check first — `evaluable`. A log whose stored request body was truncated or
 is not a chat request cannot be replayed; `not_evaluable_because` says which.
 Pick an evaluable one.
 
+If you already have a logged model call's `x-request-id` response header,
+pass its value as `id` to `get_log`. This finds the exact call even when
+several clients are sending traffic through the same router. A signed-in
+operator can open `/logs/{request_id}?tab=trace` on the same instance.
+
 Nothing to evaluate yet? Make the product issue one real call through the
 router, then list again. You cannot send that call yourself with these tools —
 the proxy endpoints take the router's **proxy API key**, a different credential

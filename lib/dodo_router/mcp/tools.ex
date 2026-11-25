@@ -252,7 +252,11 @@ defmodule DodoRouter.MCP.Tools do
         "required" => ["id"],
         "properties" => %{
           "router" => @router_arg,
-          "id" => %{"type" => "string", "description" => "Log id, or the request_id."}
+          "id" => %{
+            "type" => "string",
+            "description" =>
+              "Log ID or the x-request-id response header from a logged model call."
+          }
         }
       }
     },
