@@ -1,5 +1,8 @@
 {
-  "name": "Dodo Router",
-  "description": "See real traffic while you build your AI harness — every prompt, token, and dollar, live",
-  "url": "https://www.dodorouter.com"
+  "name": "DodoRouter",
+  "title": "DodoRouter — Route AI requests and compare models",
+  "description": "Route AI requests across providers, trace each attempt, and replay real traffic to compare models on quality, cost and latency.",
+  "url": "https://www.dodorouter.com",
+  "socialImage": "/assets/images/dodorouter-social.jpg",
+  "socialImageAlt": "DodoRouter. Which model fits your traffic? An ivory dodo stands at a fork in a metal track."
 }

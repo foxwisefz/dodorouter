@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import test from "node:test";
+
+const output = new URL("../_site/", import.meta.url);
+const origin = "https://www.dodorouter.com";
+const registration = "https://api.dodorouter.com/users/register";
+const login = "https://api.dodorouter.com/users/log-in";
+const sections = ["how-it-works", "features", "providers", "analytics", "pricing"];
+
+function renderedPage(path) {
+  return readFileSync(new URL(`.${path}index.html`, output), "utf8");
+}
+
+function links(html, path) {
+  return [...html.matchAll(/<a\b[^>]*?\shref="([^"]+)"/gi)]
+    .map(([, href]) => new URL(href, origin + path));
+}
+
+for (const path of ["/", "/v2/"]) {
+  const html = renderedPage(path);
+  const text = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+  test(`${path} has no free-beta hosting claim`, () => {
+    assert.equal(text.match(/free while in beta/i)?.[0], undefined);
+  });
+
+  test(`${path} accurately describes DodoRouter's license`, () => {
+    const badge = html.match(/>\s*(open[- ]source|MIT licensed)\s*(?:<|·|&middot;)/i);
+    const claim = text.match(/\bDodoRouter is (?:an? |also )?(?:open[- ]source|MIT licensed)\b/i);
+    const release = text.match(/\bself-host (?:our|the) open[- ]source release\b/i);
+    assert.equal((badge || claim || release)?.[0], undefined);
+  });
+
+  test(`links published on ${path} resolve to built pages and sections`, () => {
+    for (const link of links(html, path)) {
+      if (link.origin !== origin) continue;
+      const file = new URL("." + link.pathname, output);
+      const isDirectory = statSync(file).isDirectory();
+      if (!isDirectory && !link.hash) continue;
+      const target = isDirectory ? renderedPage(link.pathname.replace(/\/?$/, "/")) : readFileSync(file, "utf8");
+      if (link.hash) assert.ok(target.includes(`id="${decodeURIComponent(link.hash.slice(1))}"`), link.href);
+    }
+  });
+}
+
+const landing = renderedPage("/");
+
+test("/v2/ serves a usable landing page or points readers to the new one", () => {
+  const legacy = renderedPage("/v2/");
+  const urls = links(legacy, "/v2/").map(url => url.href);
+  const hasLanding = /<h1\b/i.test(legacy) && urls.includes(registration);
+  const homeRedirect = /<meta\b[^>]*http-equiv="refresh"[^>]*content="0;\s*url=\/"[^>]*>/i.test(legacy);
+  assert.ok(hasLanding || (homeRedirect && urls.includes(origin + "/")));
+});
+
+test("hero and social images are published and shared URLs identify the correct page", () => {
+  const hero = landing.match(/<section\b[^>]*class="market-hero"[^>]*>([\s\S]*?)<\/section>/i)?.[1];
+  const image = hero?.match(/<img\b[^>]*>/i)?.[0];
+  assert.ok(image);
+  const src = image.match(/\bsrc="([^"]+)"/)?.[1];
+  const srcset = image.match(/\bsrcset="([^"]+)"/)?.[1];
+  assert.ok(src && srcset, "Expected responsive hero image sources");
+  const images = new Set([src, ...srcset.split(",").map(entry => entry.trim().split(/\s+/)[0])]);
+  for (const [path, canonical] of [["/", "/"], ["/v2/", "/"], ["/docs/quickstart/", "/docs/quickstart/"]]) {
+    const html = renderedPage(path);
+    assert.equal(html.match(/<link rel="canonical" href="([^"]+)"/)?.[1], origin + canonical, path);
+    assert.equal(html.match(/<meta property="og:url" content="([^"]+)"/)?.[1], origin + canonical, path);
+    const social = html.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
+    assert.ok(social, `Missing social image on ${path}`);
+    images.add(social);
+  }
+  for (const image of images) {
+    const url = new URL(image, origin);
+    assert.equal(url.origin, origin);
+    const asset = statSync(new URL("." + url.pathname, output));
+    assert.ok(asset.isFile() && asset.size > 0, url.pathname);
+  }
+});
+
+test("the landing page states the monthly hosted price and names the self-hosting license", () => {
+  const text = landing.match(/<section\b[^>]*\bid="pricing"[^>]*>([\s\S]*?)<\/main>/i)?.[1]
+    ?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.ok(text);
+  assert.match(text, /\$19\s*(?:USD\s*)?(?:\/|per|a)\s*mo(?:nth)?\b/i);
+  assert.match(text, /O['’]Saasy/i);
+});
+
+test("the hero links directly to signup and the trace example", () => {
+  const hero = landing.match(/<main\b[^>]*>([\s\S]*?)<\/section>/i)?.[1];
+  assert.ok(hero, "Expected a hero in the main landmark");
+  const urls = links(hero, "/").map(url => url.href);
+  assert.ok(urls.includes(registration), "Hero signup link");
+  assert.ok(urls.includes(origin + "/#features"), "Hero trace link");
+});
+
+test("both trace scenarios have native controls, labels and rendered outcomes", () => {
+  const radios = [...landing.matchAll(/<input\b[^>]*\btype="radio"[^>]*>/gi)]
+    .map(([tag]) => tag).filter(tag => tag.includes('name="mt-scenario"'));
+  assert.equal(radios.length, 2);
+  assert.equal(radios.filter(tag => /\schecked\b/i.test(tag)).length, 1);
+  for (const radio of radios) {
+    const id = radio.match(/\bid="([^"]+)"/)?.[1];
+    const panel = radio.match(/\baria-controls="([^"]+)"/)?.[1];
+    assert.ok(id && panel);
+    assert.ok(landing.includes(`for="${id}"`), `Missing scenario label for ${id}`);
+    assert.ok(landing.includes(`id="${panel}"`), `Missing scenario content for ${id}`);
+  }
+});
+
+test("the landing sections and header destinations are present without JavaScript", () => {
+  for (const section of sections) assert.ok(landing.includes(`id="${section}"`), section);
+  const header = landing.match(/<header\b[^>]*>([\s\S]*?)<\/header>/i)?.[1];
+  assert.ok(header);
+  const urls = links(header, "/").map(url => url.href.replace(/\/$/, ""));
+  for (const href of [origin + "/docs", origin + "/#pricing", registration, login]) {
+    assert.ok(urls.includes(href), `Missing header link to ${href}`);
+  }
+});
+
+test("the compact navigation opens natively and includes the desktop destinations", () => {
+  const header = landing.match(/<header\b[^>]*>([\s\S]*?)<\/header>/i)?.[1];
+  const menu = header?.match(/<details\b[^>]*>([\s\S]*?)<\/details>/i)?.[1];
+  assert.ok(menu && /<summary\b/i.test(menu), "Expected a native menu disclosure in the header");
+  const urls = links(menu, "/").map(url => url.href.replace(/\/$/, ""));
+  for (const href of ["/#features", "/#providers", "/#pricing", "/docs"]) {
+    assert.ok(urls.includes(origin + href), `Missing mobile destination ${href}`);
+  }
+  assert.ok(urls.includes(login), "Mobile login link");
+});

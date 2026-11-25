@@ -1,0 +1,118 @@
+<div class="market">
+  <section class="market-hero" aria-labelledby="market-title">
+    <div class="market-wrap market-hero-grid">
+      <div class="market-intro">
+        <p class="market-kicker"><span class="market-route-mark" aria-hidden="true"></span>AI routing &amp; evaluation</p>
+        <h1 id="market-title">Which model <em>fits your traffic?</em></h1>
+        <p class="market-deck">Connect your app to one router. See which model answered each request, then replay it on other models to compare quality, latency, and cost.</p>
+        <div class="market-actions">
+          <a class="market-button market-button-solid" href="https://api.dodorouter.com/users/register">Create a router</a>
+          <a class="market-button market-button-line" href="#features">Explore a request</a>
+        </div>
+        <p class="market-host-note"><a href="#pricing">Hosted for $19/month</a><span aria-hidden="true">·</span><a href="/docs/self-hosting/">Self-hosting available</a></p>
+      </div>
+      <div class="market-art">
+        <img src="/assets/images/dodo-routing-studio.webp"
+             srcset="/assets/images/dodo-routing-studio-small.webp 600w, /assets/images/dodo-routing-studio.webp 1200w"
+             sizes="(min-width: 77rem) 590px, (min-width: 56rem) 49vw, (min-width: 42rem) 40vw, 94vw"
+             width="1200" height="960" fetchpriority="high" decoding="async"
+             alt="An ivory dodo at the fork of a metal track, with a yellow ball on one route.">
+      </div>
+    </div>
+  </section>
+
+  <section id="providers" class="market-clients" aria-labelledby="market-clients-title">
+    <div class="market-wrap market-client-row">
+      <h2 id="market-clients-title">Connect a coding client</h2>
+      <ul>
+        <li><a href="/docs/integrations/claude-code/">Claude Code</a></li>
+        <li><a href="/docs/integrations/codex-cli/">Codex CLI</a></li>
+        <li><a href="/docs/integrations/opencode/">OpenCode</a></li>
+        <li><a href="/docs/integrations/forge/">Forge</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="features" class="market-trace-section" aria-labelledby="market-trace-title">
+    <div class="market-wrap">
+      <div class="market-section-lead">
+        <div>
+          <p class="market-kicker">Request traces</p>
+          <h2 id="market-trace-title">Follow a request <em>through a fallback.</em></h2>
+        </div>
+        <p>Your app makes one call. If the first provider hits a rate limit, the next step in your chain can answer. The trace shows each attempt and the response your app received.</p>
+      </div>
+      {% include "marketing-trace.njk" %}
+    </div>
+  </section>
+
+  <section id="analytics" class="market-evals" aria-labelledby="market-evals-title">
+    <div class="market-wrap market-split">
+      <div class="market-section-copy">
+        <p class="market-kicker">Model evaluations</p>
+        <h2 id="market-evals-title">Try another model <em>on the same work.</em></h2>
+        <p>Take a support reply your app already handled. Give the same request to a candidate model and judge both answers against your refund policy. Compare the scores, cost, and latency before changing your route.</p>
+        <a class="market-text-link" href="/docs/evaluations/">Walk through a model comparison</a>
+      </div>
+      <figure class="market-eval-sheet">
+        <figcaption>Example evaluation</figcaption>
+        <h3>A customer was charged twice.</h3>
+        <p class="market-rubric"><strong>Rubric</strong> Ask for the invoice number and verify the charge before promising a refund.</p>
+        <div class="market-answer">
+          <h4>Current model</h4>
+          <blockquote>“I’ll refund the extra charge right away.”</blockquote>
+          <p class="market-verdict"><span class="market-flag market-flag-review" aria-hidden="true">!</span> Promises a refund before verification</p>
+        </div>
+        <div class="market-answer">
+          <h4>Candidate model</h4>
+          <blockquote>“Could you share the invoice number so I can check both charges?”</blockquote>
+          <p class="market-verdict"><span class="market-flag market-flag-pass" aria-hidden="true">✓</span> Follows the refund policy</p>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how-it-works" class="market-connect" aria-labelledby="market-connect-title">
+    <div class="market-wrap market-split">
+      <div class="market-section-copy">
+        <p class="market-kicker">API compatibility</p>
+        <h2 id="market-connect-title">Keep the SDK <em>you already use.</em></h2>
+        <p>Set your client’s base URL and router key. Choose your providers and their fallback order in DodoRouter. You can change that order as your app grows.</p>
+        <div class="market-text-links">
+          <a class="market-text-link" href="/docs/api/sdks/">Python and Node.js examples</a>
+          <a class="market-text-link" href="/docs/providers/">Supported providers</a>
+        </div>
+      </div>
+      <div class="market-formats">
+        <p class="market-formats-label">Paths under <code>/r/{router_slug}</code></p>
+        <a href="/docs/api/chat-completions/"><span>OpenAI Chat Completions</span><code>/v1/chat/completions</code></a>
+        <a href="/docs/api/messages/"><span>Anthropic Messages</span><code>/v1/messages</code></a>
+        <a href="/docs/api/responses/"><span>OpenAI Responses</span><code>/v1/responses</code></a>
+        <p>Want a coding agent to inspect your traffic and run evaluations? <a class="market-text-link" href="/docs/agent-access/">Connect it over MCP.</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing" class="market-pricing" aria-labelledby="market-pricing-title">
+    <div class="market-wrap">
+      <div class="market-price-heading">
+        <p class="market-kicker">Pricing</p>
+        <h2 id="market-pricing-title">Where will your <em>router run?</em></h2>
+      </div>
+      <div class="market-plans">
+        <section class="market-plan" aria-labelledby="market-hosted">
+          <h3 id="market-hosted">Hosted</h3>
+          <p class="market-price"><strong>$19</strong><span>USD per month</span></p>
+          <p>We run DodoRouter. Bring your provider keys for routing, traces, and evaluations. Your providers bill model usage separately.</p>
+          <a class="market-button market-button-solid" href="https://api.dodorouter.com/users/register">Create a hosted account</a>
+        </section>
+        <section class="market-plan" aria-labelledby="market-self-host">
+          <h3 id="market-self-host">Self-hosted</h3>
+          <p class="market-license">Your infrastructure</p>
+          <p>Run DodoRouter yourself under the O’Saasy License. You manage the deployment and cover infrastructure and provider costs.</p>
+          <a class="market-button market-button-line" href="/docs/self-hosting/">Read the self-hosting guide</a>
+        </section>
+      </div>
+    </div>
+  </section>
+</div>
