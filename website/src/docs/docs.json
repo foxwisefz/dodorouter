@@ -1,3 +1,4 @@
 {
-  "layout": "docs-layout.njk"
+  "layout": "docs-layout.njk",
+  "tags": ["docs"]
 }

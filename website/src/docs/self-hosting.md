@@ -64,7 +64,9 @@ mix phx.server
 
 Visit `http://localhost:4000`. Register an account, confirm via the magic-link email — in dev, DodoRouter uses Swoosh's local mailbox instead of sending real email, so open `http://localhost:4000/dev/mailbox` to read it. From there, follow the same steps as the [Quickstart](/docs/quickstart/).
 
-Verified: `GET /health` returns `{"status":"ok"}` once the DB connection is healthy, and `GET /api/version` returns the running app version, e.g. `{"version":"0.1.75"}` — handy for confirming the app booted and for health-check probes.
+Call `GET /health` to check the database connection. A healthy instance returns `200` with `{"status":"ok"}`. Call `GET /api/version` to identify the version running on that instance.
+
+<span id="environment-variables"></span>
 
 ## Production environment variables
 

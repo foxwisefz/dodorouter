@@ -7,7 +7,7 @@ order: 11
 
 # Dashboard guide
 
-Everything below lives in the left sidebar once you're logged in.
+Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a request. Open a router to reach its sessions, recordings, routing chain and connection examples.
 
 ## Dashboard
 
@@ -57,33 +57,15 @@ The log page also shows a **Context breakdown**: input tokens bucketed by what t
 
 ## Sessions & Recordings
 
-New request logs also show **Cache evidence**: for example, “User message 12 changed,” “Tools changed at item 3,” or “Shared prefix unchanged; provider reported zero cache reads.” The session cache warning includes the same explanation for its first diverging turn. These observations use keyed structural signatures of the final provider payload, computed before truncation, so they remain useful even when request bodies are unavailable. Appending conversation messages is normal growth, not a prefix change.
+Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
-Comparison uses the latest earlier-starting successful request already recorded in the same router and session, even when requests finish out of order. The explanation includes how many previous messages match, whether tools and the system prompt stayed the same, whether the provider key changed, and the time since the previous attempt completed. Model/provider/key/endpoint changes make that baseline incompatible. An observed change can explain lost reuse, but does not prove which tokens the provider could cache. A uniform explicit requested TTL and overlapping request times support **likely expiry** and **possible race** explanations only when the baseline reported cache reads or writes; provider shard and actual expiry are unavailable. Missing usage is shown as unreported, not a zero-read miss. Old logs have no signatures and cannot be backfilled without the original full outbound payload.
+Use **Recordings** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
 
-Reached from a router's page. [Sessions](/docs/concepts/#sessions) group requests by your `x-session-id` header; [Recordings](/docs/concepts/#recordings) are explicit start/stop capture windows started from the dashboard or the [recordings API](/docs/api/#endpoints). Both give you a scoped log list with their own stat tiles (requests, tokens, avg latency, success rate).
-
-A recording's page also carries **Benchmark this recording**: one click turns the capture into an [evaluation](#evaluations) whose source set is the recording's replayable requests — evenly sampled across the capture when more than 20 qualify, so the sample isn't biased toward how a session starts. Benchmarks created this way are listed back on the recording's page, so the capture and the verdicts measured on it stay together.
+If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
 ## Evaluations
 
-**Evaluations** (in the sidebar) benchmarks candidate models against requests your router actually served: each candidate model re-answers the source request(s), a judge model you pick scores every answer against your rubric, and the results page ranks candidates by average score, consistency (std dev), latency and cost — including a quality-versus-price scatter with the Pareto frontier marked.
-
-Start one from any log page ("Evaluate"), from a recording ("Benchmark this recording" — the strongest basis, since the sample is production traffic nobody hand-picked), or let a connected coding agent drive the whole loop over [agent access](/docs/agent-access/). A benchmark built on several source logs aggregates its ranking across all of them, so the score answers "on my traffic", not "on this one request" — and each ranking row expands into a per-request breakdown, worst first, because an average can hide a model that is fine on 18 of 20 requests and catastrophic on 2.
-
-The builder's **Prompt variants** step holds the model constant and varies the request instead: name a variant and give it a system prompt, and every candidate answers every variant against the same rubric and judge, ranked one row per model × variant. A variant left without a system prompt replays the request exactly as served, so your current prompt sits in the comparison under its own name. Variants multiply the run count, and the run plan says so before you start.
-
-You author a variant against the request, not from memory. **Request as served** lists every message of the source request, numbered; **Start from served prompt** drops the real system prompt into the variant so you edit it rather than retype it; and as you type, a diff under the box shows exactly what your version changes. **Message patches** work the same way: pick the message you want to replace from a list of the request's own messages, its text opens for editing, and the diff shows the transform — compress a tool result, hold everything else frozen, and the benchmark answers whether the reasoning survived. On a recording, the picker shows the first sampled request and the same position is patched in all of them, so an index that a shorter sampled request doesn't have is refused when you save, not minutes into the spend.
-
-For recorded agent traffic, the judge framing **Next action** (in the evaluation builder) asks a sharper question than answer quality: at each captured decision point, the candidate proposes one next move against the same frozen history — every real tool result included, nothing simulated — and the judge states whether it beats what production actually did. The rankings then carry a **Vs production** column: "better-or-equal move in N% of decisions".
-
-A recording-based benchmark also projects each candidate's cost onto the capture's real request rate: "as served, this traffic projects to $B/month; this candidate would be $X/month" — at API list prices, judge spend excluded. The projection only appears when the capture spans at least 10 minutes; a rate measured more briefly says more about when you clicked stop than about your traffic.
-
-Evaluations are immutable — a changed rubric or candidate list is a new evaluation (use **Duplicate**), so past scores always mean what they meant. Failed runs can be retried without re-paying for answers already generated, and a running benchmark can be cancelled mid-flight.
-
-When a verdict holds, **Route here** on a ranking row applies it: the routing step that served the benchmark's incumbent is updated to the winning candidate (provider, key and model change; temperature, token limits and reasoning effort stay as you set them — the benchmark didn't measure changing those). Every applied change is recorded against the benchmark batch that justified it and listed on the evaluation page, where one click reverts it. If routing has been edited since the benchmark ran and no step unambiguously serves the incumbent anymore, the apply refuses and tells you to edit the step directly rather than guessing.
-
-A downgrade decision is only valid for the traffic it was measured on, so an applied change offers **Keep honest**: the same rubric and judge score a few live answers a day (judge cost only — the answers were already served), and when the rolling live average sits below the benchmark baseline for two sweeps in a row the evaluation raises a *below baseline* alert. The alert clears on its own when scores recover, and monitoring can be paused any time.
+Open a request's **Evaluations** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 
 ## Playground
 

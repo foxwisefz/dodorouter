@@ -8,24 +8,9 @@ order: 9
 
 # Supported providers
 
-Responses provider usage preserves both input/cache details and output/reasoning
-details through normalization. Responses clients receive those details back,
-not just the three headline token counts.
+In **Providers**, add a credential for the service you want to use. Then open the router's **Routing Chain**, select a provider and model, and assign the matching key. A pay-as-you-go API and a coding subscription can use different endpoints and credentials even when they serve the same model. [Set up a router](/docs/quickstart/).
 
-Responses-format adapters preserve the client's full `reasoning` object and
-explicit `parallel_tool_calls` setting. This includes Codex Responses-Lite's
-`context` setting; provider-default routing does not remove client choices.
-
-The OpenAI Codex adapter preserves non-message [Responses input items](/docs/api/responses/#typed-input-items), including `additional_tools` and tool history. This same-format preservation does not imply support for those items on other providers' API formats.
-
-Codex can deliver parallel function-call arguments in completion events instead
-of incremental deltas. The Responses adapter preserves these arguments in both
-streamed and accumulated responses, without repeating arguments when the
-provider sends them again in a completed item or response.
-
-When supplied, OpenAI-compatible nested cache-write counts are normalized alongside cache reads. For the Codex Responses format, `input_tokens_details.cache_write_tokens` becomes the logged cache-write count; an explicit zero stays zero, while an absent count remains unknown. These figures feed [cache evidence](/docs/agent-access/#cache-evidence-without-prompt-access) and cost accounting.
-
-Each row is a distinct adapter. Where a provider offers both a pay-as-you-go API and a flat-rate coding subscription, they're listed as separate key types since they use different base URLs and pricing.
+## Provider credentials
 
 | Provider | Key type(s) | Auth | Notes |
 |---|---|---|---|
@@ -45,4 +30,12 @@ Each row is a distinct adapter. Where a provider offers both a pay-as-you-go API
 | z.ai (GLM) | `zai_standard` | Bearer | Pay-as-you-go API |
 | z.ai Coding Plan | `zai_coding` | Bearer | Flat-rate coding subscription plan, $0 marginal cost |
 
-Every adapter normalizes provider-specific quirks so the fallback chain "just works": each provider signals a context-window overflow differently (Anthropic returns a 400 with "prompt is too long" in the message; z.ai returns HTTP 200 with `finish_reason: "model_context_window_exceeded"`; OpenAI uses an explicit error code) and DodoRouter detects all of these and treats them the same way — as a fallback-eligible error, unless you've turned on ["Skip fallback on context overflow"](/docs/concepts/#routing-steps-fallback). One known exception: Wafer reports an overflow with the same generic 400 it uses for any invalid request, so DodoRouter can't tell them apart — an oversized request on a Wafer step still falls back to the next step, but it isn't recognized as an overflow specifically, so the skip-fallback option doesn't apply to it. Cache-token reporting (for cost and cache-hit-rate tracking) is likewise normalized across each provider's own field names.
+## Choose a provider for Responses clients
+
+For Codex sessions that use native Responses input items such as `additional_tools`, choose a routing step that supports that format. The OpenAI Codex adapter preserves native tool history, the client's `reasoning` object and explicit `parallel_tool_calls` setting. It also collects arguments when the provider sends them in a completion event. Some native items require a Responses-format step. [Typed input items](/docs/api/responses/#typed-input-items).
+
+## Context limits and usage
+
+A recognized context overflow can send a request to the next step. For example, Anthropic reports an oversized prompt with a 400 error and z.ai can report it as a finish reason inside a 200 response. Wafer's generic 400 also covers other invalid requests, so DodoRouter cannot apply its overflow-specific setting to that response. [Routing and fallback](/docs/concepts/#routing-steps-fallback).
+
+When the provider reports cache reads, cache writes or reasoning tokens, DodoRouter records the available values. For example, a Codex `input_tokens_details.cache_write_tokens` count contributes to the logged cache writes. A reported zero and a missing count carry different information. [Models and pricing](/docs/models/).

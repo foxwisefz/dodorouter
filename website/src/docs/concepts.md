@@ -13,16 +13,21 @@ A router is the unit a client connects to. Each has a unique slug (used in the U
 
 ## Routing steps & fallback
 
-Each router has an ordered list of steps. A step is: provider + model, optionally a temperature/max_tokens override, a reasoning-effort level, and which of your provider keys to use. DodoRouter tries step 1 first. If it fails with an error class that's safe to retry — rate limited, server error, timeout, auth error, model unavailable, or context overflow — it moves to the next step, carrying over any partial content a streaming provider had already produced so the next provider continues rather than starting over. It gives up and returns an error only once every step has failed.
+Each routing step specifies a provider, a model and the provider key to use. A step can also set temperature, maximum output tokens and reasoning effort. The router selects the model for each attempt from that chain. Send `"model": "default"` when a client requires a model name.
 
-There's one router-level toggle that changes this: **"Skip fallback on context overflow"**. Off by default (a request too big for step 1 tries step 2, which might have a bigger context window). Turn it on if you'd rather fail fast on oversized requests than silently burn quota retrying them against every provider in the chain.
+For example, if the first provider returns a rate limit and the second answers, the client receives a successful response. Logs marks the request **Recovered** and its Trace shows both attempts. An error eligible for fallback advances to the next configured step. An error that stops the chain, or exhaustion of its steps, ends the request.
+
+By default a recognized context overflow can fall back to a model with a larger context window. Enable **Skip fallback on context overflow** on the router to stop at that error instead. [Inspect request outcomes](/docs/dashboard/#dashboard).
 
 ## Provider keys vs. router API keys
 
-These are two different kinds of key and it's easy to mix them up:
+| Credential | Where it is used | What it grants |
+| --- | --- | --- |
+| Router API key | Your client sends it to the router URL. Create or revoke keys under **API Keys**. | Send requests through that router and manage its recording window. |
+| Provider key | Add the credential from the inference provider under **Providers** and assign it to a routing step. | DodoRouter can call that provider on your behalf. |
+| MCP OAuth authorization | Approve a connected agent at `/mcp` in the browser. | The agent can use the tools permitted by the scopes you approved. [Agent access](/docs/agent-access/). |
 
-- **Provider keys** (Providers page) — your upstream credentials: an OpenAI key, an Anthropic key, a z.ai key, etc. DodoRouter uses these to call the actual LLM provider. You attach one to each routing step.
-- **Router API keys** (API Keys page) — the key *your* client uses to call DodoRouter itself, in the form `sk-dodo-…`. A router can have multiple named keys, so each client can have its own credential. Creating a key leaves existing keys working; revoking one disables only that key.
+A router can have a named key for each client. To rotate one, create a replacement, update the client, verify the connection, then revoke the old key. [Check a router URL and key](/docs/quickstart/#check-the-url-and-key).
 
 ## Plan types: standard vs. coding subscriptions
 
@@ -34,12 +39,16 @@ Reasoning models expose "how hard to think" differently per provider — a strin
 
 ## Sessions
 
-Sessions group related requests (e.g. every call in one coding-agent conversation) under a shared id, purely for the Logs UI — DodoRouter doesn't use sessions for routing decisions. Send an `X-Session-Id` header (and optionally `X-Session-Name` for a human-readable label) with each request, and they'll show up grouped under **Sessions** on that router. The header name is configurable per router (Router → Edit → "Session header", default `x-session-id`) — useful if a client library already sends its own conversation-id header under a different name and you'd rather reuse that than add a new one.
+Give related calls the same `X-Session-Id` to see their combined cost, tokens, latency and request history. For example, use one ID for the turns of a support conversation or the steps in a batch job. Add `X-Session-Name` to give the session a readable name.
+
+If your client already sends a conversation ID, configure the router's session header to match. With a custom header such as `x-job-id`, send the display name in `x-job-id-name`. [Session and recording views](/docs/dashboard/#sessions-recordings).
 
 ## Recordings
 
-A recording is an explicit start/stop capture window, separate from sessions — useful for bracketing "everything that happened during this one debugging run" or a scripted test, regardless of session id. Start one from the dashboard or via `POST /recordings/start`, make your requests, stop it, then review exactly that batch under Recordings. A recording is also the strongest input to an [evaluation](/docs/dashboard/#evaluations): **Benchmark this recording** on the recording page replays its captured requests against candidate models and ranks them on quality, latency and cost — a verdict measured on real traffic nobody hand-picked.
+A recording groups a router's requests by a start and stop time. Use a session to follow one conversation across time. Use a recording to capture a whole workload, including calls from different sessions. Start and stop a capture on the router's **Recordings** page or through its [Recordings API](/docs/api/recordings/).
+
+An evaluation can replay a sample from a recording against candidate models. [Compare models on real requests](/docs/evaluations/).
 
 ## Logs & replay
 
-Every proxied request is logged with full request/response bodies (large payloads are truncated for storage, flagged as such), token usage, cost, latency breakdown (total / provider time / TTFB / upload), and the full fallback trace if more than one step was attempted. From any log you can **Replay** the same conversation against a different provider/model/reasoning-effort and get a side-by-side diff — handy for "would a cheaper model have handled this the same way?" comparisons.
+Open a request in **Logs** to see its outcome, provider attempts, timing and any recorded usage or bodies. Large bodies can be truncated, and the detail page indicates when data is unavailable. If the stored request is replayable, **Replay** lets another model answer it and compares the responses. A replay makes a new provider call.

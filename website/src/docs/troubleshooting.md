@@ -8,9 +8,81 @@ order: 19
 
 # Troubleshooting & FAQ
 
+Start with the HTTP status and the endpoint your client called. If the request reached a provider, open its Trace to find the first failing attempt. The same status can have different causes on the proxy and on the MCP endpoint.
+
+## Connection and authentication
+
+### 401 Invalid API key
+
+Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **API Keys** if you no longer have the secret. The key entered on **Providers** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
+
+### 404 at `/v1/v1/messages`
+
+Set the Anthropic SDK base URL to the router root, for example `https://api.dodorouter.com/r/my-agent`. The SDK adds `/v1/messages` when you call `messages.create`. For a cURL request, use the complete path. [SDK base URLs](/docs/api/#base-url-authentication).
+
+### 402 Payment Required
+
+Hosted service only: the account owning this router doesn't have an active subscription. Visit Billing to subscribe. Doesn't apply to self-hosted instances unless you've configured Stripe billing yourself.
+
+### "No routing configured for router '…'"
+
+The router has zero routing steps. Add at least one on the router's page under Routing Chain.
+
+### "Choose a key for this provider and plan"
+
+Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Providers**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
+
+### "Failed to store API key securely" when adding a provider key
+
+Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are invalid. See the callout in [Self-hosting](/docs/self-hosting/).
+
+## Request and provider errors
+
 ### How do I find the request behind a failure on the dashboard?
 
 In **Router overview**, choose the router and time window, then select **Failed** under **Request outcomes**. Open a request to see its **Trace** and inspect the response from each attempted provider. Choose **Recovered by fallback** to investigate requests that reached the client after an earlier attempt failed. **Back** restores the filtered list. [Dashboard guide](/docs/dashboard/#dashboard).
+
+### 502 "All providers failed"
+
+The router could not return a successful response. Open the request's **Trace** in **Logs** and read the error on each attempted step. A provider authentication error points to the key on that step. A rate limit points to that provider's quota. If streaming has already begun, the client may receive an error event inside an HTTP 200 response. [API errors](/docs/api/#error-responses).
+
+### 400 "Input exceeds context window of this model"
+
+A provider reported that the request exceeded its model's context window. Open the request's **Trace** to see which steps ran. Shorten the input or choose a model with a larger window. To let a larger model handle an overflow automatically, add it as a fallback and turn off **Skip fallback on context overflow**. [Routing and fallback](/docs/concepts/#routing-steps-fallback).
+
+### 400 when tagging an application user
+
+Send a single `X-Dodo-User-Id` header containing a nonblank UTF-8 ID of at most 255 bytes without control characters. [End-user attribution](/docs/api/#track-usage-by-application-user).
+
+### A routing step shows "invalid" or "out of credits" next to its assigned key
+
+DodoRouter tracks key health from real dispatch outcomes. Fix or replace the key on the Providers page; the warning links straight there.
+
+### Internal proxy exception in a fallback step
+
+An **Internal proxy exception** means DodoRouter crashed while executing that
+step; it is not an error response from the provider. The Trace keeps earlier
+attempts and their errors, then identifies the provider and model of the step
+that crashed. For example, an OpenAI authentication failure followed by an
+Anthropic conversion exception appears as two separate attempts.
+
+If no outbound body was recorded, the log cannot establish whether that step
+sent a request. It does not claim the request passed through unchanged.
+
+Older crash logs may show only one attempt labeled with the first provider,
+even when a later step crashed. Those records lost the earlier attempt history;
+the fix cannot reconstruct it. Use server logs and the request ID to recover
+the original sequence when available.
+
+### Do I need to send a real model name?
+
+No — see [The model field is ignored](/docs/api/#the-model-field-is-ignored). DodoRouter always uses the model configured on the routing step it's attempting.
+
+## Agent access and OAuth
+
+### 401 on `/mcp`, even with a valid router key
+
+The MCP endpoint doesn't take a router API key at all — that key sends traffic, and reading traffic back is a separate grant. Connect the agent over OAuth instead: `claude mcp add --transport http dodorouter {base_url}/mcp`, then approve it in the browser. See [Agent access](/docs/agent-access/).
 
 ### Claude cannot register with DodoRouter's sign-in service
 
@@ -27,6 +99,25 @@ Update DodoRouter, then remove and re-add the connector to get a fresh client
 registration. Changing the sign-in timing alone does not resolve this server
 bug. A router's proxy API key is not an OAuth client ID or secret.
 See [the connection settings](/docs/agent-access/#claude-web-and-desktop).
+
+## Cache usage
+
+### Why did my prompt cache stop hitting?
+
+Open the diverging request's **Cache evidence** or read `get_log.cache_diagnosis` through MCP. `prefix_changed` names the first changed component and one-based item index (tools, system prompt, or conversation message); breakpoint changes are reported separately. The signatures contain no prompt text or tool names and survive body truncation/removal. They identify a structural change, not a proven provider cache invalidation.
+
+With an unchanged shared prefix, `cache_expired` means the gap exceeded a uniform, explicitly requested TTL (likely); `parallel_race` means the compared request overlapped this one (possible). `provider_no_hit` means zero reported cache-read tokens with no structural difference found, not a confirmed provider defect. `unknown` covers missing baselines, routing changes, and parameter changes whose cache effects are unknown. Missing cache usage is `unreported`, never an assumed zero.
+
+The comparison sees only completed logs available when this row was written. It cannot see provider shards, exact expiry, all concurrent requests, or external traffic; it does not invent a `different_shard` diagnosis. Mixed or omitted TTLs do not establish an expiry. Concurrent or forked traffic sharing a session may compare unrelated turns; diagnostics use only the session ID the client already supplies. Sessionless global prefix lookup and exact token-offset localization are not included.
+
+### Codex shows zero cache reads while Dodo's logs show hits
+
+Earlier Responses egress returned only input/output/total tokens, dropping
+`input_tokens_details.cached_tokens`. It also omitted output reasoning details.
+The formatter now restores both detail objects. Update DodoRouter if the final
+`response.completed` usage omits details present in the provider's usage.
+
+## Coding client and tool history errors
 
 ### OpenClaw reports an incomplete or malformed tool call through Codex
 
@@ -57,13 +148,6 @@ no provider request is sent for that attempt. Configure a Responses-format
 provider for reasoning items, built-in tools, `additional_tools` or non-text
 tool outputs. Do not remove required history to suppress the error.
 
-### Codex shows zero cache reads while Dodo's logs show hits
-
-Earlier Responses egress returned only input/output/total tokens, dropping
-`input_tokens_details.cached_tokens`. It also omitted output reasoning details.
-The formatter now restores both detail objects. Update DodoRouter if the final
-`response.completed` usage omits details present in the provider's usage.
-
 ### Codex resume: `content[0].text` received an array
 
 Earlier Responses conversion wrapped structured assistant output blocks inside
@@ -91,75 +175,3 @@ Inspect each attempt in the request's Trace: the last fallback's error can be
 different from the initial provider's rejection. A final `developer`-role error
 does not explain an earlier Responses `invalid_type` error. A fallback to a
 different API format may still be incompatible with native Responses items.
-
-### "No routing configured for router '…'"
-
-The router has zero routing steps. Add at least one on the router's page under Routing Chain.
-
-### "Failed to store API key securely" when adding a provider key
-
-Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are invalid. See the callout in [Self-hosting](/docs/self-hosting/).
-
-### 401 Invalid API key
-
-Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **API Keys** if you no longer have the secret. The key entered on **Providers** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
-
-### 404 at `/v1/v1/messages`
-
-Set the Anthropic SDK base URL to the router root, for example `https://api.dodorouter.com/r/my-agent`. The SDK adds `/v1/messages` when you call `messages.create`. For a cURL request, use the complete path. [SDK base URLs](/docs/api/#base-url-authentication).
-
-### 401 on `/mcp`, even with a valid router key
-
-The MCP endpoint doesn't take a router API key at all — that key sends traffic, and reading traffic back is a separate grant. Connect the agent over OAuth instead: `claude mcp add --transport http dodorouter {base_url}/mcp`, then approve it in the browser. See [Agent access](/docs/agent-access/).
-
-### 400 when tagging an application user
-
-Send a single `X-Dodo-User-Id` header containing a nonblank UTF-8 ID of at most 255 bytes without control characters. [End-user attribution](/docs/api/#track-usage-by-application-user).
-
-### 402 Payment Required
-
-Hosted service only: the account owning this router doesn't have an active subscription. Visit Billing to subscribe. Doesn't apply to self-hosted instances unless you've configured Stripe billing yourself.
-
-### 400 "Input exceeds context window of this model"
-
-Every routing step failed with a context-overflow error — either you only have one step and its model's context window is too small, or you've enabled ["Skip fallback on context overflow"](/docs/concepts/#routing-steps-fallback) and the first step alone couldn't fit the request. Add a step with a larger context window, or disable that toggle so DodoRouter tries the rest of the chain.
-
-### 502 "All providers failed"
-
-Every step in the chain returned a non-recoverable error. Open the request in Logs → it shows the per-step error for each attempt, which is almost always more specific than the top-level message.
-
-### Internal proxy exception in a fallback step
-
-An **Internal proxy exception** means DodoRouter crashed while executing that
-step; it is not an error response from the provider. The Trace keeps earlier
-attempts and their errors, then identifies the provider and model of the step
-that crashed. For example, an OpenAI authentication failure followed by an
-Anthropic conversion exception appears as two separate attempts.
-
-If no outbound body was recorded, the log cannot establish whether that step
-sent a request. It does not claim the request passed through unchanged.
-
-Older crash logs may show only one attempt labeled with the first provider,
-even when a later step crashed. Those records lost the earlier attempt history;
-the fix cannot reconstruct it. Use server logs and the request ID to recover
-the original sequence when available.
-
-### A routing step shows "invalid" or "out of credits" next to its assigned key
-
-DodoRouter tracks key health from real dispatch outcomes. Fix or replace the key on the Providers page; the warning links straight there.
-
-### "Choose a key for this provider and plan"
-
-Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Providers**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
-
-### Do I need to send a real model name?
-
-No — see [The model field is ignored](/docs/api/#the-model-field-is-ignored). DodoRouter always uses the model configured on the routing step it's attempting.
-
-### Why did my prompt cache stop hitting?
-
-Open the diverging request's **Cache evidence** or read `get_log.cache_diagnosis` through MCP. `prefix_changed` names the first changed component and one-based item index (tools, system prompt, or conversation message); breakpoint changes are reported separately. The signatures contain no prompt text or tool names and survive body truncation/removal. They identify a structural change, not a proven provider cache invalidation.
-
-With an unchanged shared prefix, `cache_expired` means the gap exceeded a uniform, explicitly requested TTL (likely); `parallel_race` means the compared request overlapped this one (possible). `provider_no_hit` means zero reported cache-read tokens with no structural difference found, not a confirmed provider defect. `unknown` covers missing baselines, routing changes, and parameter changes whose cache effects are unknown. Missing cache usage is `unreported`, never an assumed zero.
-
-The comparison sees only completed logs available when this row was written. It cannot see provider shards, exact expiry, all concurrent requests, or external traffic; it does not invent a `different_shard` diagnosis. Mixed or omitted TTLs do not establish an expiry. Concurrent or forked traffic sharing a session may compare unrelated turns; diagnostics use only the session ID the client already supplies. Sessionless global prefix lookup and exact token-offset localization are not included.

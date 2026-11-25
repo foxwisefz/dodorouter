@@ -7,21 +7,30 @@ order: 18
 
 # Deployment
 
-DodoRouter ships as an Elixir release (`mix release`) with full ERTS included, so a deployed instance doesn't need Elixir/Erlang installed on the target machine — just PostgreSQL reachable and the environment variables from [Self-hosting](/docs/self-hosting/#production-environment-variables) set.
+## Build the release
 
-A minimal production boot looks like:
+On a build machine compatible with the target operating system and architecture, run the following from the repository root. The release includes Erlang's runtime.
 
 ```bash
-MIX_ENV=prod mix release
-DATABASE_URL=ecto://user:pass@host/dodo_router_prod \
-SECRET_KEY_BASE=$(mix phx.gen.secret) \
-PHX_HOST=your-domain.com \
-PHX_SERVER=true \
-INFISICAL_TOKEN=… INFISICAL_PROJECT_ID=… \
-_build/prod/rel/dodo_router/bin/dodo_router start
+export MIX_ENV=prod
+mix deps.get --only prod
+mix compile
+mix assets.deploy
+mix release
 ```
 
-Run database migrations before starting a new version: `bin/dodo_router eval DodoRouter.Release.migrate`. Health-check your deployment against `GET /health`, which returns 503 both when the database is unreachable and while the instance is intentionally draining connections during a graceful shutdown — point your load balancer's health check at it so it stops sending traffic during a rolling deploy.
+## Start a new installation
+
+Place the unpacked release on the target host and make PostgreSQL reachable. Set the runtime environment for the migration process and the application service. Generate `SECRET_KEY_BASE` once with `mix phx.gen.secret` on the build machine, store it with the service's secrets, and reuse it across restarts. Set `PHX_SERVER=true` to start the HTTP listener. [Production environment variables](/docs/self-hosting/#production-environment-variables).
+
+From the unpacked release directory, migrate the database before starting the server.
+
+```bash
+bin/dodo_router eval 'DodoRouter.Release.migrate()'
+bin/dodo_router start
+```
+
+Check `GET /api/version` for the running version and `GET /health` for readiness. A healthy instance returns `200` with `{"status":"ok"}`. The endpoint returns `503` while the application is draining or the database is unavailable.
 
 ## GitHub Actions and Tailscale
 

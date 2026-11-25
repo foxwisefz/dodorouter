@@ -1,7 +1,7 @@
 ---
-title: API Reference
+title: API reference
 navTitle: Overview & Auth
-description: Base URL, authentication, the full endpoint list, why the model field is ignored, and the error format.
+description: Authenticate a proxy client, verify a router, choose an API format, retry a request, and find its trace.
 order: 5
 ---
 
@@ -9,103 +9,114 @@ order: 5
 
 ## Base URL & authentication
 
-All proxy endpoints are scoped per router: `{base_url}/r/{router_slug}/v1/…`. In every example in this reference, `{base_url}` is `https://api.dodorouter.com` for the hosted service (or your own domain if self-hosted), and `{router}` is your router's slug — swap both in before running any command.
+Set the **router root** and an active **router API key** in your shell. Replace `my-agent` with the slug on your router page. For self-hosting, use your instance's host. In Bash or Zsh, run the second command, paste the key, and press Enter.
 
-Authenticate with any active API key belonging to the router in the URL, either as a Bearer token or, if your client library doesn't support custom bearer tokens, as `x-api-key`:
-
-```http
-Authorization: Bearer sk-dodo-YOUR_KEY
-# or:
-x-api-key: sk-dodo-YOUR_KEY
+```bash
+export DODO_ROUTER_URL="https://api.dodorouter.com/r/my-agent"
+read -rs DODO_ROUTER_API_KEY && export DODO_ROUTER_API_KEY
 ```
 
-A missing or invalid key returns `401` with `{"error":{"message":"Invalid API key",…}}` (verified). On the hosted service, a router whose owner has no active subscription returns `402` instead — not applicable to self-hosted instances unless you've enabled billing yourself.
+Send the router key as `Authorization: Bearer …` or `x-api-key: …`. The key must belong to the router named in the URL. Configure the upstream provider credential on the routing step. [Create a router and provider key](/docs/quickstart/).
 
-Given a router at `https://api.dodorouter.com/r/my-agent`, use these base URLs with the official SDKs. Each SDK appends the resource path when you call its method.
-
-| Client method | SDK base URL | Resource path the SDK appends |
+| Client | SDK base URL | Path appended by the SDK |
 |---|---|---|
-| OpenAI `chat.completions.create` | `https://api.dodorouter.com/r/my-agent/v1` | `/chat/completions` |
-| OpenAI `responses.create` | `https://api.dodorouter.com/r/my-agent/v1` | `/responses` |
-| Anthropic `messages.create` | `https://api.dodorouter.com/r/my-agent` | `/v1/messages` |
+| OpenAI Chat Completions | `$DODO_ROUTER_URL/v1` | `/chat/completions` |
+| OpenAI Responses | `$DODO_ROUTER_URL/v1` | `/responses` |
+| Anthropic Messages | `$DODO_ROUTER_URL` | `/v1/messages` |
 
-Your router's **Connect your app** panel provides these URLs with your own host and slug. To verify just the URL and credentials, send an authenticated `GET /r/{slug}/v1/models`. DodoRouter returns the router slug as the model ID and makes no upstream call. [Quickstart](/docs/quickstart/).
+The dashboard's **Connect your app** panel supplies the complete URL for your client and router. [Run a Python or Node.js example](/docs/api/sdks/).
 
-## Track usage by application user
+## Verify your connection with the models list
 
-Send a stable customer ID alongside the router API key when your application makes a Chat Completions, Responses or Messages request. The same headers work for streaming requests.
-
-```http
-Authorization: Bearer sk-dodo-YOUR_KEY
-X-Dodo-User-Id: customer-42
+```bash
+curl -i "$DODO_ROUTER_URL/v1/models" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY"
 ```
 
-Use your application's customer ID or a stable random UUID. DodoRouter records the ID locally and strips the header before forwarding the request.
+A `200` verifies the URL, router key and billing access without calling a provider. The OpenAI-compatible list contains one entry. Its `id` is the router slug and `created` is the router creation time in Unix seconds. To check the routing chain itself, send a generation request. [Chat Completions example](/docs/api/chat-completions/).
 
-Set the attribution header in trusted application code when using these figures for customer accounting. Each request still requires the router's normal authentication.
+```json
+{"object":"list","data":[{"id":"my-agent","object":"model","created":1775808000,"owned_by":"dodo"}]}
+```
 
 ## Endpoints
 
-| Method & path | Purpose |
-|---|---|
-| `POST /r/{slug}/v1/chat/completions` | [OpenAI Chat Completions](/docs/api/chat-completions/) format, sync or streaming |
-| `POST /r/{slug}/v1/messages` | [Anthropic Messages](/docs/api/messages/) format, sync or streaming |
-| `POST /r/{slug}/v1/responses` | [OpenAI Responses API](/docs/api/responses/) format, sync or streaming |
-| `GET /r/{slug}/v1/models` | Returns a single synthetic model entry named after the router slug (for clients that require a models list before use) |
-| `POST /r/{slug}/recordings/start` | Start a recording, optional `{"name":"…"}` body |
-| `GET /r/{slug}/recordings/active` | Currently active recording, or 404 |
-| `POST /r/{slug}/recordings/active/stop` | Stop the active recording |
-| `POST /v1/chat/completions` | Legacy endpoint, identical behavior to the router-scoped chat/completions route above, kept for backwards compatibility |
-| `GET /health` | No auth. `{"status":"ok"}`, 503 if DB is unreachable or the instance is draining for a hot upgrade |
-| `GET /api/version` | No auth. Running app version |
+Append these paths to `DODO_ROUTER_URL`. Each uses the router API key.
 
-## Open the trace for a request
+| Method | Path | Use |
+|---|---|---|
+| POST | `/v1/chat/completions` | Send a conversation in OpenAI format. [Chat Completions](/docs/api/chat-completions/) |
+| POST | `/v1/messages` | Send Anthropic messages and content blocks. [Messages](/docs/api/messages/) |
+| POST | `/v1/messages/count_tokens` | Size an Anthropic prompt. [Count input tokens](/docs/api/messages/#count-input-tokens) |
+| POST | `/v1/responses` | Send text or typed input items. [Responses](/docs/api/responses/) |
+| GET | `/v1/models` | List this router's model entry. |
+| POST | `/recordings/start` | Start a capture window. [Recordings API](/docs/api/recordings/) |
+| GET | `/recordings/active` | Read the active capture window. |
+| POST | `/recordings/active/stop` | Finish the active capture window. |
 
-For a logged model request, copy `x-request-id` from the response headers (`curl -i` displays them). While signed in to the dashboard, open `{base_url}/logs/{request_id}?tab=trace` to see the provider attempts for that call. The trace is available once DodoRouter records the completed request. A connected agent can pass the same ID to `get_log`. [Agent access](/docs/agent-access/).
-
-Successful non-streaming calls also return timing information in `x-timing-total-ms` and `x-timing-provider-ms`.
-
-## Cache diagnostics
-
-Cache diagnostics group requests using your router's existing session header (default `x-session-id`). No additional client headers are needed. DodoRouter does not infer a client's internal branch or turn identifiers.
-
-Diagnostics use router-scoped HMAC-SHA256 derived from the deployment's `secret_key_base`. Rotating that secret makes comparisons across the rotation unavailable. Signatures and diagnosis metadata live and expire with the request log; body removal alone does not remove them. Component byte sizes and bounded item signatures are retained, not exact token counts or token offsets. Requests over 4,096 combined message/tool/system items have no fingerprint. Provider cache-read/write token totals remain the provider's reported usage.
-
-For diagnosis, DodoRouter records the final outbound `prompt_cache_key` as a keyed hash when present, explicit `prompt_cache_retention`/`prompt_cache_options` settings, and cache breakpoints at native request/tool/message/content-block positions. It does not add caching parameters or assume that a client-supplied field survived format conversion. Routing identity and attempt timing are exposed in [MCP cache evidence](/docs/agent-access/#cache-evidence-without-prompt-access); prompt text and raw component hashes remain private.
-
-## Idempotency
-
-All three proxy endpoints accept an `Idempotency-Key` request header ([Stripe semantics](https://stripe.com/docs/idempotency), the [IETF `Idempotency-Key` draft](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)). Send a unique key per logical request — a row ID, a question ID — and a retry with the same key returns the stored response **without calling the provider or billing you again**. Built for batch work: an interrupted 8,000-row backfill resumes at zero cost, and "the provider answered but my own DB write failed" stops meaning paying twice for the same answer.
-
-```bash
-curl https://api.dodorouter.com/r/{slug}/v1/chat/completions \
-  -H "Authorization: Bearer $DODO_KEY" \
-  -H "Idempotency-Key: backfill-row-3821" \
-  -d '{"model":"default","messages":[{"role":"user","content":"…"}]}'
-```
-
-The exact contract:
-
-- **Keys are scoped per router** and expire after **24 hours**; after that the same key executes fresh.
-- Replayed responses carry an **`Idempotent-Replayed: true`** header, so you can tell a re-served answer from a fresh one.
-- Reusing a key with a **different request body is a `409`** (`idempotency_key_reused`) — never served-anyway, because a silently wrong answer is worse than a loud error.
-- A retry that arrives **while the original is still executing** gets a `409` (`idempotency_in_progress`); retry after it completes.
-- Only **successful** responses are stored: an error outcome releases the key so the retry executes fresh, and a response too large to store in full is also re-executed rather than replayed truncated.
-- **Streaming requests are refused** (`400`) when they carry the header — stored responses replay as JSON, and silently dropping the guarantee would be worse than saying no. Retries of a stored answer work in either non-streaming format: the response is stored provider-agnostically and re-rendered in whichever endpoint's format you retry against.
-- Replays appear in your logs as **zero-cost, zero-token rows** linked to the original, so spend analytics count each answer exactly once. The header itself is consumed by DodoRouter and never forwarded upstream (recorded in the request's fidelity trace).
+At the **host root**, `POST /v1/chat/completions` is the legacy Chat Completions route. Its router key identifies the router. Two unauthenticated host routes are available for operations. `GET /health` returns `{"status":"ok"}` or HTTP `503` when the database is unavailable or the instance is draining. `GET /api/version` returns the running `version`.
 
 ## The `model` field is ignored
 
-This trips people up, so it's worth stating plainly: whatever `model` you put in the request body is discarded. DodoRouter always substitutes the model configured on the routing step it's currently attempting. Send `"default"`, your router's slug, or anything else — it makes no functional difference. To control which model actually answers, edit the router's [routing chain](/docs/concepts/#routing-steps-fallback), not the request.
+Your **routing chain** selects the provider and model to try. Use `"model":"default"` where the SDK requires a model name. To change which model serves calls, edit the routing step. Read `model` on a completed generation response to see which model answered. [Routing steps and fallback](/docs/concepts/#routing-steps-fallback).
+
+## Track usage by application user
+
+To attribute a Chat Completions, Messages or Responses request, set `X-Dodo-User-Id` in trusted application code. Use one header containing a stable customer ID or random UUID. After trimming, the ID must be valid UTF-8, nonempty, at most 255 bytes and free of control characters. Invalid values return HTTP `400` before dispatch.
+
+```http
+X-Dodo-User-Id: customer-42
+X-Session-Id: conversation-18
+X-Session-Name: Support ticket 104
+```
+
+DodoRouter records the user ID locally and removes its header before forwarding. The optional session headers group related calls in Logs. If you configure a custom session header such as `x-thread-id`, its name header becomes `x-thread-id-name`. Both attribution and sessions work on streaming requests. [Sessions](/docs/concepts/#sessions).
+
+## Open the trace for a request
+
+Use `curl -i` to include response headers. On a logged request, copy `x-request-id` and open `/logs/{request_id}?tab=trace` on the dashboard host while signed in. The trace shows the sequence of attempts, including a fallback that recovered from an earlier failure. It becomes available once the request log is stored. A connected agent can pass the same ID to `get_log`. [Agent access](/docs/agent-access/).
+
+Successful non-streaming generation calls return `x-timing-total-ms` and `x-timing-provider-ms`. Chat Completions also returns `x-timing-overhead-ms`.
+
+## Idempotency
+
+For a non-streaming generation request, choose one `Idempotency-Key` per logical operation. Keep the same key, endpoint and payload when retrying. The example uses a batch row ID so rerunning the command can recover its previous answer.
+
+```bash
+curl -i "$DODO_ROUTER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $DODO_ROUTER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: example-batch-row-42" \
+  -d '{"model":"default","messages":[{"role":"user","content":"Reply with pong."}]}'
+```
+
+| Result | How to handle it |
+|---|---|
+| `200` with `Idempotent-Replayed: true` | Use the stored answer. The replay has its own zero-cost, zero-token log entry linked to the original. |
+| `409` while the original is running | Wait for the first call to finish, then retry with the same key. OpenAI-format responses use `error.code: idempotency_in_progress`. |
+| `409` because the normalized request changed | Use a fresh key for a different operation. OpenAI-format responses use `error.code: idempotency_key_reused`. Messages returns `error.type: idempotency_error` with an explanation for either conflict. |
+| `400` when `stream` is `true` | Use a non-streaming request for stored-response replay, or remove the header to stream. |
+
+Keys belong to a router and expire 24 hours after reservation. DodoRouter consumes the header locally. It can replay a successful answer only while the full response is available in storage. A failed generation releases its key. An expired key or a missing or truncated stored answer can cause a fresh provider call and charge.
+
+<a id="error-responses"></a>
 
 ## Error format
 
-| Status | When |
-|---|---|
-| `400` | No routing steps configured on the router, or every attempted step failed with a context-overflow error (request too big for every configured model) |
-| `401` | Missing/invalid router API key |
-| `402` | Hosted service only: router's owner has no active subscription |
-| `502` | Every routing step was attempted and every one failed (non-context-overflow reasons) |
-| `200` + SSE error event | Streaming request where at least one chunk was already sent to the client before every step failed — can't change the HTTP status mid-stream, so the error arrives as an SSE event in the format matching the endpoint (OpenAI/Anthropic/Responses) |
+Read the HTTP status and the JSON `error.message`. After streaming starts, also read the endpoint's error event. Provider limits and supported input types vary by routing step.
 
-Verified: a bad API key against a running instance returns HTTP `401`.
+| Status | What to check |
+|---|---|
+| `400` | Inspect the message. Common causes include an empty routing chain, a final context-overflow error, invalid user attribution or a streaming request with an idempotency key. |
+| `401` | Use an active router key for the slug in the URL. Missing, invalid, revoked and mismatched keys return `Invalid API key`. |
+| `402` | Billing is enabled and the router owner needs an active subscription. Open **Billing**. |
+| `409` | Check the idempotency key and whether its first request has completed. |
+| `502` | The routing chain could not serve the request. Open the trace to inspect the last provider error and preceding attempts. |
+
+A stream with HTTP `200` can still end in a provider error. The Chat Completions and Messages endpoints can return an HTTP error before opening their streams. Responses opens its stream before dispatch on a configured router, so a provider failure can arrive as an SSE error before any output text. [Troubleshooting](/docs/troubleshooting/).
+
+## Cache diagnostics
+
+DodoRouter groups cache comparisons by router and session. It records keyed signatures of the final provider payload and any outbound `prompt_cache_key`, together with explicit retention options and cache breakpoints. Provider-supplied cache-read and cache-write tokens remain the usage measurements.
+
+Signatures use a router-scoped HMAC derived from the deployment's `secret_key_base`. Secret rotation interrupts comparisons across the rotation. The signatures and diagnostic metadata follow log retention, including when stored bodies are removed. Diagnostics retain component byte sizes and bounded item signatures. Requests with more than 4,096 combined message, tool and system items omit the fingerprint. [Read cache evidence through MCP](/docs/agent-access/#cache-evidence-without-prompt-access).

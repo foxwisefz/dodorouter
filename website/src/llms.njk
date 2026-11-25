@@ -4,9 +4,9 @@ permalink: "/llms.txt"
 ---
 # DodoRouter
 
-> DodoRouter is an OpenAI- and Anthropic-compatible LLM proxy with automatic provider fallback. Point any client at it once; it retries the next configured provider automatically on rate limits, outages, or context overflows, converts the response back to your client's format, and logs every request.
+> DodoRouter routes Chat Completions, Messages and Responses requests through an ordered chain of providers. Use the proxy API to send traffic and the OAuth-authorized MCP tools to inspect it or compare candidate models.
 
-This file follows the [llms.txt](https://llmstxt.org) convention: a condensed, link-based index for AI agents and LLMs. For the complete documentation concatenated as plain Markdown in one file (no need to follow links), fetch [{{ site.url | safe }}/llms-full.txt]({{ site.url | safe }}/llms-full.txt) instead. Every page linked below also has its own raw-Markdown twin at the same URL with `.md` appended (e.g. `{{ site.url | safe }}/docs/quickstart.md`).
+Fetch the [complete Markdown documentation]({{ site.url | safe }}/llms-full.txt) or read one guide at a time. For a guide's Markdown source, replace the final slash with `.md`, as in [Quickstart Markdown]({{ site.url | safe }}/docs/quickstart.md).
 
 {% for section in docsSectionOrder %}
 ## {{ section | safe }}
@@ -18,4 +18,4 @@ This file follows the [llms.txt](https://llmstxt.org) convention: a condensed, l
 
 - [Full documentation, one file]({{ site.url | safe }}/llms-full.txt): every page above, concatenated as plain Markdown.
 - [Source code](https://github.com/foxwise-ai/dodorouter): the Elixir/Phoenix implementation — the ground truth when this file and the code disagree.
-- [Hosted service]({{ site.url | safe }}): register, subscribe, and manage routers without self-hosting.
+- [Hosted dashboard](https://api.dodorouter.com): register and manage routers.

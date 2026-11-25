@@ -1,12 +1,14 @@
 ---
 title: OpenCode
-description: Add DodoRouter as a custom OpenAI-compatible provider in opencode.jsonc.
+description: Configure an OpenAI-compatible provider in OpenCode and route a test prompt through DodoRouter.
 order: 14
 ---
 
 # OpenCode
 
-OpenCode's provider system supports any OpenAI-compatible endpoint via the `@ai-sdk/openai-compatible` package. Add a custom provider to `opencode.jsonc` (either project-local or `~/.config/opencode/opencode.jsonc` for all projects):
+Start OpenCode in a shell with `DODO_ROUTER_URL` and `DODO_ROUTER_API_KEY` set. [Verify your router URL and key](/docs/quickstart/#check-the-url-and-key).
+
+Add this provider to your project's `opencode.jsonc`. The `{env:NAME}` references are resolved by OpenCode, so you can share the configuration without saving the key in the project.
 
 ```json
 {
@@ -15,8 +17,8 @@ OpenCode's provider system supports any OpenAI-compatible endpoint via the `@ai-
     "dodorouter": {
       "npm": "@ai-sdk/openai-compatible",
       "options": {
-        "baseURL": "{base_url}/r/{router}/v1",
-        "apiKey": "sk-dodo-YOUR_KEY"
+        "baseURL": "{env:DODO_ROUTER_URL}/v1",
+        "apiKey": "{env:DODO_ROUTER_API_KEY}"
       },
       "models": {
         "default": { "name": "DodoRouter" }
@@ -26,10 +28,12 @@ OpenCode's provider system supports any OpenAI-compatible endpoint via the `@ai-
 }
 ```
 
-Then run it against that provider/model:
+Run a single prompt from that project. The `-m` flag selects the provider and model entry defined above.
 
 ```bash
-opencode run -m dodorouter/default "Reply with exactly the single word: pong"
+opencode run -m dodorouter/default "Reply with the word pong."
 ```
 
-Verified: returned `pong`. The model key (`default` above) can be any label — it isn't sent upstream as a real model id, since DodoRouter substitutes whatever the routing chain resolves to. Add more entries under `"models"` if you want several OpenCode-visible "models" that all point at the same DodoRouter provider but happen to carry different display names.
+In **Logs**, select the router and open the request containing your prompt to inspect the model and response. If OpenCode cannot find the model, run `opencode models dodorouter` from the same project and look for `dodorouter/default`.
+
+This example uses the OpenCode 1 configuration format. OpenCode also documents how to migrate providers into its native version 2 format. [OpenCode configuration migration](https://opencode.ai/docs/migrate-v1/).

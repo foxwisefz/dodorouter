@@ -1,29 +1,29 @@
 ---
 title: Messages (Anthropic format)
 navTitle: Messages (Anthropic)
-description: The Anthropic-compatible messages endpoint — request, verified response, and how it powers Claude Code with non-Anthropic models.
+description: Send Anthropic Messages requests, consume streaming events, and count or estimate input tokens for a router.
 order: 7
 ---
 
 # Messages (Anthropic format)
 
-Full bidirectional conversion, including tool_use / tool_result blocks, system prompts (string or block array, with `cache_control` preserved), and multi-block content.
+`POST /r/{router_slug}/v1/messages`
 
-Images and PDFs (`image` and `document` content blocks, base64 or URL source) are forwarded to the provider that serves the request. On an Anthropic-format step they arrive byte-identical to what you sent; on OpenAI-family steps they travel as `image_url` / `file` content parts, and on Gemini as inline data.
+Send `messages`, a `model` placeholder, and `max_tokens` for the output limit. The Anthropic SDK uses the router root as its base URL and appends `/v1/messages`. The following cURL example uses the full endpoint and the router key in `x-api-key`. [Set the URL and key](/docs/api/#base-url-authentication) · [Python and Node.js examples](/docs/api/sdks/).
 
 ```bash
-curl {base_url}/r/{router}/v1/messages \
-  -H "Authorization: Bearer sk-dodo-YOUR_KEY" \
-  -H "Content-Type: application/json" \
+curl "$DODO_ROUTER_URL/v1/messages" \
+  -H "x-api-key: $DODO_ROUTER_API_KEY" \
   -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
   -d '{
-    "model": "claude-sonnet-4-5",
+    "model": "default",
     "max_tokens": 100,
-    "messages": [{"role": "user", "content": "Reply with exactly the word: pong"}]
+    "messages": [{"role": "user", "content": "Reply with pong."}]
   }'
 ```
 
-Verified live response:
+Read the response's `content` array by block type. A text block contains `text`. A `tool_use` block contains a tool ID, name and input. Send the result in a user message with a `tool_result` block referencing that ID. A completed text response has fields like these.
 
 ```json
 {
@@ -34,4 +34,26 @@ Verified live response:
 }
 ```
 
-Note the `model` in the response is whatever the winning routing step actually used (`gpt-5.5` here) — not the `claude-sonnet-4-5` requested, consistent with [the model field being ignored](/docs/api/#the-model-field-is-ignored). This is exactly how you'd point [Claude Code](/docs/integrations/claude-code/) at non-Anthropic models through DodoRouter.
+The completed response identifies the serving model, which can be from a different provider. DodoRouter translates system prompts, multi-block messages, and tool history for the selected step. Base64 image and PDF blocks have `image_url` and `file` representations for OpenAI-family routes. Support for other document sources and cache breakpoints depends on the upstream format. Open the request trace to see which fields a particular attempt translated or dropped. [Use Messages with Claude Code](/docs/integrations/claude-code/).
+
+## Streaming
+
+Add `"stream":true` to the JSON body and pass `-N` to cURL. Read the Anthropic SSE lifecycle beginning with `message_start`. Join `content_block_delta` events by block index, then read `message_delta` and `message_stop`. Anthropic rate-limit response headers are forwarded when available.
+
+Before the stream opens, configuration or provider failures can return JSON with HTTP `400` or `502`. After it opens, handle `event: error` even if a `message_stop` follows. For stored-response retries, use a non-streaming request. [Idempotency](/docs/api/#idempotency).
+
+## Count input tokens
+
+`POST /r/{router_slug}/v1/messages/count_tokens`
+
+Use this endpoint to size a Messages prompt before sending it. Include the same messages, system prompt and tools you intend to send.
+
+```bash
+curl "$DODO_ROUTER_URL/v1/messages/count_tokens" \
+  -H "x-api-key: $DODO_ROUTER_API_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"default","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+The result contains an integer `input_tokens`. DodoRouter asks the **first Anthropic step** to count using its configured model when its key is available. If that lookup or provider request fails, or the chain has no Anthropic step, DodoRouter estimates from the byte size of the messages, system prompt and tools. Both paths return the same JSON shape, so use the count for sizing and read the generation response's `usage` for actual usage.

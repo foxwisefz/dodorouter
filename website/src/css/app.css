@@ -484,10 +484,47 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
    embedded in markdown body text.
    ────────────────────────────────────────────────────────────── */
 
+.docs-reader {
+  --color-muted-foreground: hsl(212, 9%, 38%);
+  --color-accent: hsl(239, 60%, 46%);
+}
+.docs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 46rem);
+  justify-content: center;
+  align-items: start;
+}
+@media (min-width: 64rem) {
+  .docs-grid { grid-template-columns: 12rem minmax(0, 46rem); column-gap: 2.5rem; }
+}
+@media (min-width: 80rem) {
+  .docs-grid { grid-template-columns: 12rem minmax(0, 46rem) 12rem; }
+}
+.docs-reader :is(a, button, summary, pre):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.docs-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 .8rem;
+  border: 1px solid var(--color-border);
+  border-radius: .55rem;
+  font-size: .8125rem;
+  font-weight: 500;
+}
+.docs-action[hidden] { display: none; }
+.docs-action:hover { background: var(--color-secondary); }
+button.docs-action, .docs-code-toolbar button { cursor: pointer; }
+.docs-copy-status { color: var(--color-muted-foreground); font-size: .8125rem; }
+.docs-copy-status:not(:empty) { margin-top: .4rem; }
+
 .docs-prose {
+  overflow-wrap: anywhere;
   color: var(--color-foreground);
-  font-size: 0.9375rem;
-  line-height: 1.75;
+  font-size: 1rem;
+  line-height: 1.7;
 }
 .docs-prose > * + * { margin-top: 1.15em; }
 
@@ -515,6 +552,7 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   border-top: none;
   padding-top: 0;
 }
+.docs-prose h1 + h2 { margin-top: 1.35em !important; }
 .docs-prose h3 {
   font-family: var(--font-body);
   font-weight: 600;
@@ -557,7 +595,7 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   font-size: 0.85em;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   color: var(--color-foreground);
-  white-space: nowrap;
+  white-space: normal;
 }
 .docs-prose pre {
   background: hsl(220, 14%, 10%);
@@ -569,6 +607,32 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   color: hsl(0, 0%, 85%);
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 }
+.docs-example {
+  min-width: 0;
+  border-radius: .75rem;
+  background: hsl(220, 14%, 10%);
+}
+.docs-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0 .75rem;
+  border-bottom: 1px solid hsl(218, 12%, 24%);
+  padding: 0 .8rem;
+  color: hsl(220, 10%, 82%);
+  font-size: .75rem;
+}
+.docs-code-toolbar [role="status"] { flex: 1; }
+.docs-code-toolbar button {
+  min-height: 2.75rem;
+  padding: 0 .45rem;
+  font-weight: 600;
+  color: white;
+}
+.docs-code-toolbar button:hover { text-decoration: underline; }
+.docs-code-toolbar button:focus-visible { outline-color: white; outline-offset: -3px; }
+.docs-example pre { border-radius: 0 0 .75rem .75rem; }
 .docs-prose pre code { background: none; padding: 0; color: inherit; font-size: inherit; white-space: pre; }
 .docs-prose blockquote {
   border-left: 3px solid var(--color-accent);
@@ -609,7 +673,10 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   transition: opacity 0.15s ease;
   font-weight: 400;
 }
-.docs-prose h2:hover > a.header-anchor, .docs-prose h3:hover > a.header-anchor { opacity: 1; }
+.docs-prose :is(h2, h3):is(:hover, :focus-within) > a.header-anchor { opacity: 1; }
+@media (max-width: 40rem) {
+  .docs-prose :is(h2, h3) > a.header-anchor { position: static; float: right; margin-left: .3rem; }
+}
 
 /* Callouts — hand-authored as raw HTML inside markdown source (blank-line
    delimited so markdown-it treats them as HTML blocks and leaves their
@@ -656,7 +723,7 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .docs-nav-link:hover { color: var(--color-foreground); background: hsl(0, 0%, 96%); }
-.docs-nav-link[data-active="true"] {
+.docs-nav-link[aria-current="page"] {
   color: var(--color-foreground);
   background: hsl(239, 84%, 67%, 0.08);
   font-weight: 600;
@@ -666,15 +733,49 @@ html.js [data-reveal]:not(.revealed) .reveal-rise {
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: hsl(184, 5%, 62%);
+  color: var(--color-muted-foreground);
   padding: 0 0.6rem;
 }
 
-/* Mobile docs nav disclosure (zero-JS via <details>) */
-.docs-mobile-nav[open] > summary .docs-mobile-chevron { transform: rotate(180deg); }
-.docs-mobile-chevron { transition: transform 0.2s ease; }
-
-/* Copy-page button feedback state, toggled by a tiny inline script */
-.docs-copy-btn[data-copied="true"] .docs-copy-label-default { display: none; }
-.docs-copy-btn[data-copied="true"] .docs-copy-label-copied { display: inline; }
-.docs-copy-label-copied { display: none; }
+.docs-mobile-nav {
+  flex: 1 1 8rem;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: .6rem;
+}
+.docs-mobile-nav[open] { flex-basis: 100%; }
+.docs-mobile-nav summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.75rem;
+  padding: .5rem .85rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.docs-mobile-nav summary::-webkit-details-marker { display: none; }
+.docs-mobile-nav summary::after {
+  content: "";
+  width: .45rem;
+  height: .45rem;
+  margin-right: .2rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.docs-mobile-nav[open] summary::after { transform: rotate(225deg); }
+.docs-sections { border-left: 1px solid var(--color-border); }
+.docs-sections a {
+  display: block;
+  padding: .3rem .75rem;
+  color: var(--color-muted-foreground);
+  font-size: .8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.docs-sections a:hover { color: var(--color-foreground); text-decoration: underline; }
+.docs-sections a.docs-subsection { padding-left: 1.5rem; }
+.docs-mobile-nav :is(.docs-nav-link, .docs-sections a) { padding-block: .6rem; }
