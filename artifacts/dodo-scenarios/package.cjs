@@ -1,0 +1,13 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = path.join(__dirname, 'dist');
+let html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
+const js = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+const logo = `data:image/png;base64,${fs.readFileSync(path.join(dir, 'dodo.png')).toString('base64')}`;
+html = html.replace('<link rel="stylesheet" href="style.css">', () => `<style>${css}</style>`);
+html = html.replace('<script src="app.js"></script>', () => `<script>${js}</script>`);
+html = html.replaceAll('href="dodo.png"', `href="${logo}"`).replaceAll('src="dodo.png"', `src="${logo}"`);
+const destination = path.join(__dirname, 'DodoRouter-presentation.html');
+fs.writeFileSync(destination, html);
+process.stdout.write(`${destination}\n`);
