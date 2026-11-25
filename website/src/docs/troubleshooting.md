@@ -8,6 +8,10 @@ order: 19
 
 # Troubleshooting & FAQ
 
+### How do I find the request behind a failure on the dashboard?
+
+In **Router overview**, choose the router and time window, then select **Failed** under **Request outcomes**. Open a request to see its **Trace** and inspect the response from each attempted provider. Choose **Recovered by fallback** to investigate requests that reached the client after an earlier attempt failed. **Back** restores the filtered list. [Dashboard guide](/docs/dashboard/#dashboard).
+
 ### Claude cannot register with DodoRouter's sign-in service
 
 For a Claude custom connector, use `https://api.dodorouter.com/mcp`, **Sign in

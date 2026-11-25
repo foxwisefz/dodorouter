@@ -3,34 +3,26 @@ defmodule DodoRouterWeb.DashboardLivePubSubTest do
 
   import Phoenix.LiveViewTest
 
-  alias DodoRouter.RoutersFixtures
-  alias DodoRouter.Logs
+  alias DodoRouter.{LogsFixtures, RoutersFixtures}
 
   setup :register_and_log_in_user
 
   describe "live updates" do
-    test "dashboard refreshes stats periodically", %{conn: conn, user: user} do
+    test "a quiet dashboard shows its first completed request on refresh", %{
+      conn: conn,
+      user: user
+    } do
       {router, _api_key} = RoutersFixtures.router_fixture(user)
+      {:ok, view, _} = live(conn, ~p"/dashboard")
+      assert has_element?(view, "#request-outcomes-empty")
 
-      # Create initial log
-      {:ok, _log} =
-        Logs.create_log(%{
-          router_id: router.id,
-          request_id: Ecto.UUID.generate(),
-          status: "success",
-          final_provider: "test",
-          final_model: "test-model",
-          total_tokens: 100
-        })
+      failed = LogsFixtures.log_fixture(router, %{status: "error"})
+      send(view.pid, :refresh)
 
-      {:ok, live, html} = live(conn, ~p"/dashboard")
-      assert html =~ "Total Spend"
-
-      # Send refresh message (simulating the timer)
-      send(live.pid, :refresh)
-
-      # Should still render without error
-      assert render(live) =~ "Router Overview"
+      assert has_element?(view, "#delivery-rate", "0%")
+      assert has_element?(view, "#kpi-requests", "0 of 1 request delivered")
+      assert has_element?(view, "#recent-request-#{failed.id}")
+      refute has_element?(view, "#request-outcomes-empty")
     end
   end
 end

@@ -39,6 +39,19 @@ defmodule DodoRouter.ProxyTest do
       assert {:error, :no_routing_configured} = Proxy.dispatch(ctx.router, ctx.request)
     end
 
+    test "pending rows carry the same traffic type as the stored completion", ctx do
+      Logs.subscribe_to_logs(ctx.router.id)
+
+      assert {:ok, _, %{log: %{traffic_type: "playground"}}} =
+               Proxy.dispatch(ctx.router, ctx.request,
+                 steps: [ctx.step],
+                 log_mode: :sync,
+                 traffic_type: "playground"
+               )
+
+      assert_receive {:log_pending, %{traffic_type: "playground"}}
+    end
+
     test "dispatches through the provided steps instead of the router chain", ctx do
       assert {:ok, response, _meta} =
                Proxy.dispatch(ctx.router, ctx.request, steps: [ctx.step])

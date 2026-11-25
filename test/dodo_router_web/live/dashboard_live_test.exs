@@ -44,7 +44,7 @@ defmodule DodoRouterWeb.DashboardLiveTest do
       {:ok, live, html} = live(conn, ~p"/dashboard")
 
       assert html =~ "Total Spend"
-      assert html =~ "Success Rate"
+      assert has_element?(live, "#request-outcomes h2", "Request outcomes")
       assert has_element?(live, "#kpi-requests")
       assert has_element?(live, "#spend-chart")
       assert has_element?(live, "#requests-chart")
@@ -61,10 +61,112 @@ defmodule DodoRouterWeb.DashboardLiveTest do
       assert render(live) =~ router1.name
 
       live
-      |> element("button[phx-value-router_id='#{router2.id}']")
-      |> render_click()
+      |> form("#dashboard-router-form", router_id: router2.id)
+      |> render_change()
 
       assert_patch(live, ~p"/dashboard?router_id=#{router2.id}&range=24h")
+      assert has_element?(live, "#dashboard-router option[selected][value='#{router2.id}']")
+    end
+
+    test "outcomes count recovered responses as delivered and open the matching requests", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      {other, _} = RoutersFixtures.router_fixture(user)
+
+      for status <- ~w(success success fallback error) do
+        LogsFixtures.log_fixture(router, %{status: status})
+      end
+
+      LogsFixtures.log_fixture(other, %{status: "error"})
+      LogsFixtures.log_fixture(router, %{status: "error"}) |> backdate(2)
+      LogsFixtures.log_fixture(router, %{status: "success", traffic_type: "playground"})
+
+      {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+      assert has_element?(view, "#delivery-rate", "75%")
+      assert has_element?(view, "#kpi-requests", "3 of 4 requests delivered")
+
+      for {status, count} <- [{"success", 2}, {"fallback", 1}, {"error", 1}] do
+        path = ~p"/logs?#{[router_id: router.id, range: "1h", status: status]}"
+        assert has_element?(view, "a#outcome-#{status}[href='#{path}'] [data-count]", "#{count}")
+      end
+    end
+
+    test "latest requests respect the selected window and link back from a trace", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      old = LogsFixtures.log_fixture(router, %{status: "error"}) |> backdate(2)
+      recovered = LogsFixtures.log_fixture(router, %{status: "fallback"})
+      dashboard_path = ~p"/dashboard?router_id=#{router.id}&range=1h"
+      logs_path = ~p"/logs?#{[router_id: router.id, range: "1h"]}"
+      {:ok, view, _} = live(conn, dashboard_path)
+
+      refute has_element?(view, "#recent-request-#{old.id}")
+      assert has_element?(view, "#dashboard-recent-requests a[href='#{logs_path}']")
+      assert has_element?(view, "#recent-request-#{recovered.id}", recovered.final_model)
+
+      {:ok, trace, _} =
+        view
+        |> element("#recent-request-#{recovered.id}")
+        |> render_click()
+        |> follow_redirect(conn)
+
+      assert has_element?(trace, "#log-back-link[href='#{dashboard_path}']")
+      assert has_element?(trace, "#trace-node-client-response")
+    end
+
+    test "a quiet window offers a way to inspect the router without implying a delivery rate", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      LogsFixtures.log_fixture(router) |> backdate(2)
+      {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+      assert has_element?(view, "#request-outcomes-empty", "No requests in the last hour")
+      assert has_element?(view, "#request-outcomes-empty a[href='/routers/#{router.id}']")
+      refute has_element?(view, "#delivery-rate")
+      refute has_element?(view, "#spend-chart")
+
+      view |> element("#range-picker button[phx-value-range='24h']") |> render_click()
+      assert has_element?(view, "#delivery-rate", "100%")
+      assert has_element?(view, "#kpi-requests", "1 of 1 request delivered")
+    end
+
+    test "a failed outcome opens only matching requests and preserves the investigation on return",
+         %{
+           conn: conn,
+           user: user
+         } do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      failed = LogsFixtures.log_fixture(router, %{status: "error"})
+      recovered = LogsFixtures.log_fixture(router, %{status: "fallback"})
+      expired = LogsFixtures.log_fixture(router, %{status: "error"}) |> backdate(2)
+      {:ok, overview, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+      {:ok, logs, _} =
+        overview |> element("#outcome-error") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(logs, "#logs-count", "1 request")
+      refute has_element?(logs, "#logs-#{recovered.id}")
+      refute has_element?(logs, "#logs-#{expired.id}")
+
+      {:ok, trace, _} =
+        logs |> element("#logs-#{failed.id}-open") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(trace, "#trace-node-client-response")
+
+      {:ok, returned, _} =
+        trace |> element("#log-back-link") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(returned, "#filters_router_id option[selected][value='#{router.id}']")
+      assert has_element?(returned, "#filters_range option[selected][value='1h']")
+      assert has_element?(returned, "#filters_status option[selected][value='error']")
+      assert has_element?(returned, "#logs-#{failed.id}-open")
     end
 
     test "can change the time range", %{conn: conn, user: user} do
@@ -140,7 +242,7 @@ defmodule DodoRouterWeb.DashboardLiveTest do
       view |> element("#range-picker button[phx-value-range='7d']") |> render_click()
       assert has_element?(view, "#end-user-spend-rows td:last-child", "$2.00")
 
-      view |> element("button[phx-value-router_id='#{other.id}']") |> render_click()
+      view |> form("#dashboard-router-form", router_id: other.id) |> render_change()
       assert has_element?(view, "#end-user-spend-rows td:last-child", "$8.00")
     end
 

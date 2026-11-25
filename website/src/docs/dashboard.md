@@ -11,7 +11,11 @@ Everything below lives in the left sidebar once you're logged in.
 
 ## Dashboard
 
-A live, auto-refreshing (every 5s) overview for whichever router you select: request volume over the last hour, success rate, p95 latency, token usage, cache-hit rate, the router's routing chain at a glance, and a recent-requests table.
+Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
+
+**Request outcomes** shows how many client requests received a successful response, alongside the total for that window. **Served directly** means the first attempt succeeded. **Recovered by fallback** means a later attempt delivered the response. Both count toward the delivery rate. **Failed** means the request ended in an error. Select any outcome to see its requests. When the window has no requests, **View request history** opens the same router across all time.
+
+**Latest requests** shows up to four completed requests in the selected window. Open a failed or recovered request to inspect its **Trace**, or choose **View all** for the full list. **Back** returns to the router and window you were investigating. Below the requests, you can compare spend, latency, token usage and caching, then inspect providers, models, sessions and the routing chain.
 
 The end-user spending table shows requests, tokens and spend for the selected router and time range. Switch between metered cost and API list price, or look up a specific customer by their exact ID. Requests without an identifier appear under **Unattributed**. A user’s spend shows **Unknown** if any request in that group lacks a price on the selected basis. The request detail page also shows the recorded user ID. [Tag requests with an end user](/docs/api/#track-usage-by-application-user).
 
@@ -45,7 +49,9 @@ and replay comparisons. Hover over a timestamp for the full local date, time
 and timezone. Live updates use the same timezone. Before JavaScript connects,
 the fallback is explicitly labelled UTC; stored and API timestamps remain UTC.
 
-Every request, live-streamed in as it happens. Filter by router or favorites. Each log opens into full detail: conversation view, raw request/response JSON, per-attempt fallback trace, timing, cost, and a **Replay** action that reruns the same conversation against a different model and diffs the two results (inline diff, side-by-side, or raw JSON). When a provider dies mid-response and the next one continues the same stream, the failed attempt is badged **mid-stream handoff** and shows the exact partial text the client had already received; while the request is still in flight, the pending row in the list switches live to the backup step serving it.
+Combine **Router**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
+
+Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Replay** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
 
 The log page also shows a **Context breakdown**: input tokens bucketed by what the context was made of — system prompt, tool definitions, history, tool results (split per tool), pasted file contents — and how much of each sat in the cacheable prefix. "Tool results are 60% of this request's tokens, mostly one `Read`, and they sit after the cache breakpoint" is the sentence that tells you what to trim. Shares are allocated pro-rata against the billed total (no provider publishes its tokenizer), so trust the percentages and treat per-bucket absolutes as estimates. The same breakdown rides `get_log` and, summed per session, `get_session` on [agent access](/docs/agent-access/).
 
