@@ -7,18 +7,21 @@ order: 10
 
 # Models & pricing
 
-On Responses routes, client-visible usage retains reported cached-input and
-reasoning-token details. A missing cache count is distinct from a reported zero;
-check the provider's recorded usage before interpreting a client display.
+## Choose a model
 
-For Responses routes, a step's provider-default reasoning setting injects
-nothing. Reasoning fields supplied by the client still pass through unchanged;
-the provider decides only when the client also leaves the setting unspecified.
+When you add a routing step, choose a provider and then a model. DodoRouter syncs model IDs, context limits, capability flags and prices from the catalog. **Custom…** lets you enter a provider-supported ID that is missing from the catalog. Cost estimates require pricing data. [Model catalog](https://models.dev).
 
-Model availability is separate from client-format compatibility. Codex sessions containing native typed Responses items need an upstream that supports those items; selecting a model on a different API format does not guarantee its tool history can be translated. See [typed Responses input](/docs/api/responses/#typed-input-items).
+Check that the model and the routing step support the input your client sends. For example, a Codex session with native tool-history items may need a Responses-format step. A step set to provider-default reasoning lets the client supply its own reasoning settings. [Responses input compatibility](/docs/api/responses/#typed-input-items).
 
-Cache read/write usage comes from provider reports, including nested OpenAI-compatible `cache_write_tokens`. Reported writes participate in cost estimates using the catalog's cache-write price; a missing write count is not assumed to be zero in diagnostic evidence.
+## Compare actual spend and list price
 
-DodoRouter syncs a model catalog from [models.dev](https://models.dev), an open model database, giving you context-window size, per-million-token pricing (input, output, cache read, cache write), capability flags (vision, function calling, prompt caching, etc.), and which reasoning effort levels a model actually accepts. This is what powers the model dropdown when you add a routing step — pick a known model and DodoRouter already knows its limits and price, or choose **Custom…** to type any model id it doesn't have listed yet (it'll still route correctly; you just won't get cost estimation for an unknown model).
+| Figure | What it measures | When to use it |
+| --- | --- | --- |
+| **Actual** | Estimated metered spend for the token usage and provider key. A subscription key can show zero marginal spend. | Track spending on the keys you use today. |
+| **List price** | The value of the same usage at pay-as-you-go API prices, when pricing is available. | Compare models across a mixture of subscription and metered keys. |
 
-Subscription-based keys (`openai-codex`, `anthropic_oauth`, `moonshot_coding`, `zai_coding`) are costed at $0/token in the dashboard — you're already paying a flat monthly fee for that usage, so DodoRouter shows requests through them as "included in plan" rather than computing a per-token dollar amount.
+The dashboard offers a cost-basis switch when list pricing is recorded. A missing usage or price can make an estimate unavailable. Treat an unknown cost as missing data. [Dashboard spending](/docs/dashboard/#dashboard) · [Compare candidate models](/docs/evaluations/#read-the-results).
+
+## Read token usage
+
+Catalog pricing can distinguish input, output, cache-read and cache-write tokens. DodoRouter uses the usage the provider reported, including nested cache-write counts on compatible endpoints. Responses clients can also receive cached-input and reasoning-token details. If a detail is absent, consult the recorded provider usage before concluding its value was zero.

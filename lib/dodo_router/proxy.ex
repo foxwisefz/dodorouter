@@ -127,7 +127,14 @@ defmodule DodoRouter.Proxy do
     else
       # Broadcast request started (shows as pending in logs UI)
       first_step = List.first(steps)
-      broadcast_request_started(router, request_id, first_step, streaming)
+
+      broadcast_request_started(
+        router,
+        request_id,
+        first_step,
+        streaming,
+        Keyword.get(opts, :traffic_type, "proxy")
+      )
 
       try do
         result =
@@ -549,8 +556,9 @@ defmodule DodoRouter.Proxy do
 
   defp normalize_for_json(value), do: value
 
-  defp broadcast_request_started(router, request_id, first_step, streaming) do
-    pending_log = DodoRouter.Logs.PendingLog.build(router, request_id, first_step, streaming)
+  defp broadcast_request_started(router, request_id, first_step, streaming, traffic_type) do
+    pending_log =
+      DodoRouter.Logs.PendingLog.build(router, request_id, first_step, streaming, traffic_type)
 
     # Stored so LiveViews that mount after this broadcast can still list the
     # in-flight row (Activity.list_pending/1).

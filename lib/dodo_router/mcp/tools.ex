@@ -252,7 +252,11 @@ defmodule DodoRouter.MCP.Tools do
         "required" => ["id"],
         "properties" => %{
           "router" => @router_arg,
-          "id" => %{"type" => "string", "description" => "Log id, or the request_id."}
+          "id" => %{
+            "type" => "string",
+            "description" =>
+              "Log ID or the x-request-id response header from a logged model call."
+          }
         }
       }
     },
@@ -467,9 +471,9 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Start or re-start the whole benchmark: every candidate, every repetition. Returns " <>
           "immediately; poll get_eval until running is false. This calls providers and spends " <>
-          "money — after a partial failure prefer retry_eval, which repeats only what failed and " <>
-          "re-scores stored answers for free. Refused when the judge's key is already known to be " <>
-          "out of quota or failing auth, since that loses every score in the batch.",
+          "money. After a partial failure, retry_eval repeats failed runs and can reuse stored " <>
+          "candidate answers. A new judging call can incur a charge. Refused when the judge's " <>
+          "key is already known to be out of quota or failing auth.",
       scopes: ["evals:write"],
       schema: %{
         "type" => "object",
@@ -529,8 +533,8 @@ defmodule DodoRouter.MCP.Tools do
       title: "Retry only the failed runs",
       description:
         "Repeats just the failed runs of the latest batch, in place. A run whose failure_stage is " <>
-          "\"judge\" is re-scored from the answer already stored — no candidate call, no second " <>
-          "generation cost. A \"candidate\" failure calls that provider again for the same model. " <>
+          "\"judge\" can reuse the stored answer and incur only the cost of a new judging call. " <>
+          "A \"candidate\" failure calls that provider again for the same model. " <>
           "Prefer this over run_eval after a rate limit or an interrupted benchmark: run_eval " <>
           "re-runs everything and pays for answers you already have. Returns immediately; poll " <>
           "get_eval until running is false.",
@@ -557,9 +561,9 @@ defmodule DodoRouter.MCP.Tools do
 
       monitor, when present, is the continuous check on an applied verdict: the same rubric and judge keep scoring a few live answers per interval, and alerted_at is set while the rolling live average sits below the benchmark baseline (it clears on recovery). If alerted_at is set, the downgrade is no longer earning its evidence — say so to your operator.
 
-      A failed run is not always a failed model. `failure_stage` says which half broke: "judge" means the answer was generated and paid for and only the scoring call failed — retry_eval re-scores it for free — while "candidate" means the model never answered. `retryable` counts both. `blockers` reports what is already known to be broken before spending anything: a key seen refusing, or a candidate model the provider has retired; it is omitted while the benchmark is running, since the keys were checked at start and a poll should stay cheap.
+      Check failure_stage before retrying. For a "judge" failure, retry_eval can reuse a stored candidate answer and call the judge again. That call can incur a judging charge. A "candidate" failure requires another generation call. retryable counts both. After a batch finishes, blockers reports any known key or model failures.
 
-      The default payload is built for polling: status, summary, rankings, rubric feedback and retry counts. Pass include: ["runs"] for the per-run detail (up to 2,000 chars of output_preview per run — a full batch can be large) and include: ["criteria"] for the rubric text.
+      Poll for status, summary, rankings, rubric feedback and retry counts. Pass include: ["runs"] for individual scores and log IDs. With logs:read_bodies, output_preview includes up to 2,000 characters of the candidate answer. Pass include: ["criteria"] for the rubric text.
       """,
       scopes: ["evals:read"],
       schema: %{

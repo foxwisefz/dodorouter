@@ -43,6 +43,11 @@ to check first — `evaluable`. A log whose stored request body was truncated or
 is not a chat request cannot be replayed; `not_evaluable_because` says which.
 Pick an evaluable one.
 
+If you already have a logged model call's `x-request-id` response header,
+pass its value as `id` to `get_log`. This finds the exact call even when
+several clients are sending traffic through the same router. A signed-in
+operator can open `/logs/{request_id}?tab=trace` on the same instance.
+
 Nothing to evaluate yet? Make the product issue one real call through the
 router, then list again. You cannot send that call yourself with these tools —
 the proxy endpoints take the router's **proxy API key**, a different credential
@@ -150,8 +155,10 @@ not the full run detail. When you want more, ask:
 
     get_eval { "id": "<id>", "include": ["runs", "criteria"] }
 
-`runs` carries up to 2,000 characters of `output_preview` per run — a full
-batch can be large, so request it once at the end rather than on every poll.
+Request `runs` once the batch finishes. With `logs:read_bodies`, each
+`output_preview` includes up to 2,000 characters of the candidate's answer.
+With only `evals:read`, the scores are available and each preview is marked
+`withheld`.
 `include: ["attempts"]` adds each run's `previous_attempts` — the attempts a
 retry replaced — which answers "did this model fail the first time too"
 (it implies `runs`). `blockers` is likewise omitted while the benchmark is
@@ -204,9 +211,11 @@ the same thing as a stable token you can branch on (`rate_limited`,
 `auth_error`, `provider_key_missing`, `empty_response`, `judge_unparseable`,
 `judge_setup`, `crashed`, `cancelled`, `interrupted`, …— `null` on runs
 recorded before the field existed). `failure_stage` says where it broke
-and `retryable` whether trying again could help. `retry_eval` re-runs only the
-failed runs. Failed runs are excluded from `avg_score` but their cost is still
-in `summary.total_cost_usd`.
+and `retryable` whether trying again could help. `retry_eval` repeats failed
+runs. If judging failed and the candidate answer was stored, the retry calls
+only the judge. It can incur a judging charge. A candidate failure requires
+another generation call. Failed runs are excluded from `avg_score` but their
+cost is still in `summary.total_cost_usd`.
 
 The moment a benchmark is clearly doomed — wrong rubric, wrong candidates —
 `cancel_eval` stops it: in-flight provider calls are killed and the spending

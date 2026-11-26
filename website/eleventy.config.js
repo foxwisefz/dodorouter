@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export default function (eleventyConfig) {
+  let decodeText;
   // Copy static assets
   eleventyConfig.addPassthroughCopy("src/assets");
 
@@ -17,7 +18,8 @@ export default function (eleventyConfig) {
 
   // Give every docs heading a stable, linkable id (h2/h3 only — h1 is the
   // page title and doesn't need one).
-  eleventyConfig.amendLibrary("md", (mdLib) =>
+  eleventyConfig.amendLibrary("md", (mdLib) => {
+    decodeText = mdLib.utils.unescapeAll;
     mdLib.use(anchor, {
       level: [2, 3],
       slugify: (s) =>
@@ -31,9 +33,10 @@ export default function (eleventyConfig) {
         symbol: "#",
         class: "header-anchor",
         ariaHidden: true,
+        renderAttrs: () => ({ tabindex: "-1" }),
       }),
-    })
-  );
+    });
+  });
 
   // Wrap every rendered table in a scroll container so wide reference tables
   // don't blow out the viewport on narrow screens.
@@ -58,24 +61,42 @@ export default function (eleventyConfig) {
     api.getFilteredByGlob("src/docs/**/*.md").sort((a, b) => (a.data.order ?? 0) - (b.data.order ?? 0))
   );
 
-  // Extract {level, id, text} for every anchored heading in rendered HTML —
-  // powers the "On this page" rail without a separate TOC plugin.
-  eleventyConfig.addFilter("headings", (html) => {
-    if (typeof html !== "string") return [];
-    const re = /<h([23])[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g;
-    const out = [];
-    let m;
-    while ((m = re.exec(html))) {
-      out.push({
-        level: Number(m[1]),
-        id: m[2],
-        text: m[3]
-          .replace(/<a class="header-anchor"[\s\S]*?<\/a>/, "")
-          .replace(/<[^>]+>/g, "")
-          .trim(),
-      });
-    }
-    return out;
+  // The contents rail and search use the actual anchored headings emitted by
+  // markdown-it, including its disambiguation of duplicate heading IDs.
+  const plainText = (html) => decodeText(html
+    .replace(/<a\b[^>]*class="header-anchor"[^>]*>[\s\S]*?<\/a>/g, "")
+    .replace(/<\/(?:p|li|tr|td|th|pre|div|h[1-6])>|<br\s*\/?>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+  ).replace(/\s+/g, " ").trim();
+
+  function headings(html) {
+    const matches = [...html.matchAll(/<h([23])\b[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g)];
+    return matches.map((match, i) => ({
+      level: Number(match[1]),
+      id: match[2],
+      text: plainText(match[3]),
+      start: match.index,
+      body: plainText(html.slice(match.index + match[0].length, matches[i + 1]?.index)),
+    }));
+  }
+
+  eleventyConfig.addFilter("headings", headings);
+  eleventyConfig.addFilter("docsSearchData", (pages) => {
+    const entries = pages.flatMap(({ data, url, templateContent }) => {
+      const sections = headings(templateContent);
+      const intro = plainText(templateContent.slice(0, sections[0]?.start));
+      return [
+        { url, title: data.title, guide: data.title, text: [data.description, intro].join(" ") },
+        ...sections.map((s) => ({
+          url: url + "#" + s.id,
+          title: s.text,
+          guide: data.title,
+          text: s.body || data.description,
+        })),
+      ];
+    });
+    // Keep code examples containing HTML inert inside the JSON script element.
+    return JSON.stringify(entries).replaceAll("<", "\\u003c");
   });
 
   eleventyConfig.addFilter("findIndexByUrl", (arr, url) =>

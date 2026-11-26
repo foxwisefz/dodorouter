@@ -8,13 +8,7 @@ order: 17
 
 # Agent access over MCP
 
-The rest of these docs are about sending traffic *through* DodoRouter. This page is about the other direction: letting a coding agent read that traffic back, so it can answer questions you would otherwise answer by hand.
-
-> "This support-reply call costs $0.011 and uses Claude Opus. Would Haiku be good enough? Would Kimi?"
-
-An agent connected here picks a request your product **really made**, replays it against whichever models you want to compare, has a judge model score every answer against criteria you wrote, and reports a score, a latency and a price per model. It never guesses — every number comes from a real call.
-
-DodoRouter exposes this as an **MCP server** at `{base_url}/mcp`, authenticated with **OAuth 2.1**. There is no second API key to create, and no secret ever lands in a config file.
+Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up a session's spend or benchmark a candidate model on your traffic. The server is at `/mcp` on your DodoRouter instance. Sign in with OAuth and choose the permissions the agent can use. To send the coding client's own model calls through DodoRouter, configure its proxy connection separately. [Coding client integrations](/docs/integrations/).
 
 ## Connect an agent
 
@@ -53,20 +47,18 @@ Documents (CIMD), which this DodoRouter configuration does not enable.
 
 ## What you are approving
 
-The consent screen lists four permissions. They are ticked by default because the agent asked for them, but you can untick any of them before approving.
+Review the requested permissions on the consent screen. Clear any permissions the agent doesn't need before approving.
 
-| Permission | Grants | Sensitive |
-|---|---|---|
-| `logs:read` | Models, token counts, cost, latency and status for your requests. **No prompt or response text.** | |
-| `logs:read_bodies` | The stored request and response text itself — everything your product sent and received. | ⚠️ |
-| `evals:read` | Evaluation setups, scores, rankings and judge feedback. | |
-| `evals:write` | Create evaluations and start benchmarks. **Running a benchmark calls providers and spends money.** | ⚠️ |
+| Permission | What the agent can do |
+| --- | --- |
+| `logs:read` | Inspect request metadata, token usage, cost, latency and status. |
+| `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks candidate output previews in evaluation results. |
+| `evals:read` | List candidate models and prices, and read evaluation setups, scores, rankings and judge feedback. |
+| `evals:write` | Create, run, retry and cancel evaluations. Running or retrying a benchmark calls providers and can incur charges. |
 
-`logs:read_bodies` is the one to think about. Everything else is metadata; that one is your product's actual traffic, including whatever your users typed. An agent can rank models on price and quality with only `logs:read` — it just cannot read the transcripts to write good criteria.
+For a spend report, grant `logs:read`. To compare models on a logged request, add `evals:read` and `evals:write`. Grant `logs:read_bodies` when the agent also needs to inspect the text your application sent or received.
 
-There is no hierarchy: granting `logs:read_bodies` does not imply `logs:read`. Each is granted explicitly.
-
-Refusing a permission is not the same as an error. The agent still connects; the tools it cannot use say so, naming the permission that would have worked, so it can tell you what to grant.
+These permissions are independent. The tool list names any permission a connected agent still needs.
 
 ### Which routers
 
@@ -87,10 +79,10 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_cache_stats` | Prompt-cache hit rate and token volumes over a window | `logs:read` |
 | `list_recordings` | Capture windows of real traffic; benchmark one via `create_eval` | `logs:read` |
 | `get_recording` | One capture window's aggregates | `logs:read` |
-| `get_log` | One request, with its stored bodies | `logs:read` (+ `logs:read_bodies` for text) |
+| `get_log` | One request by log ID or its `x-request-id` response header | `logs:read` (+ `logs:read_bodies` for text) |
 | `list_eval_targets` | Your provider keys × the models each can serve, with list prices and per-key `health` (exclude any key not `"valid"` before planning runs) | `evals:read` |
 | `list_evals` | Evaluations created against this router's logs | `evals:read` |
-| `get_eval` | Status, per-model rankings, judge feedback, individual runs | `evals:read` |
+| `get_eval` | Status, per-model rankings and judge feedback. Pass `include: ["runs"]` for individual scores and candidate output previews. | `evals:read` (+ `logs:read_bodies` for previews) |
 | `create_eval` | Create an evaluation (optionally start it immediately) | `evals:write` |
 | `run_eval` | Run or re-run the whole benchmark | `evals:write` |
 | `retry_eval` | Re-run only the runs that failed | `evals:write` |
@@ -109,19 +101,11 @@ The result includes request count, tokens, actual cost and list-price cost. Use 
 
 Most tools take an optional `router` slug. It is optional when your connection reaches exactly one router and required when it reaches several — rather than silently picking one.
 
-`get_guide` exists because tool descriptions can say what an argument is but not what makes a result trustworthy. The guide covers the parts that decide whether the numbers mean anything: include the model you use today as a candidate or you have no baseline, read `rubric_feedback` before trusting a score, and `cost_usd` is `$0` on subscription keys so `list_cost_usd` is the comparable figure.
+Call `get_guide` before starting a benchmark. By default, `create_eval` adds the model that served each source when its key is available. Check the resulting candidates for a baseline, inspect `rubric_feedback`, and use `list_cost_usd` to compare subscription and metered keys. [Walk through a model comparison](/docs/evaluations/).
 
 ## Seeing what an agent did
 
-**Dashboard → Agent Activity.**
-
-Every call is recorded — including the refused ones. A 401 from a token that never verified is a row, and so is a tool call rejected for a missing permission; a log that only recorded successes could not tell "nothing went wrong" from "we have no way to tell".
-
-The page shows:
-
-- **Connected agents**, with how many calls each made and when it was last seen
-- **Which of them actually read prompt or response text**, not merely which were granted permission to
-- **Every call**, filterable by allowed / denied / errored, with the tool name and which record it touched
+Open **Agent Activity** in the sidebar. Under **Connected agents**, each client shows its call count, when it was last seen and how often it read prompt or response text. **What agents did** lists recent calls and their outcomes. Select **Denied** to investigate a missing permission.
 
 ## This is not your router's API key
 
@@ -132,7 +116,7 @@ So:
 - Your router key on `/mcp` → **401**. Use the OAuth flow.
 - An agent connection on `/r/{router}/v1/chat/completions` → **401**. Use the router key.
 
-An agent connected here cannot send requests through your router. If you want it to test a prompt change, change the prompt in your product, let it make one real call, and evaluate that new log.
+To test a prompt change on a stored request, supply `prompt_variants` to `create_eval`. To collect a new source request, send it from your application using the router API key.
 
 ## Self-hosting
 

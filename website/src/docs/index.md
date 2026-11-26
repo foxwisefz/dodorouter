@@ -1,55 +1,35 @@
 ---
-title: Overview
-description: What DodoRouter is, how a request flows through it, and where to go next.
+title: DodoRouter documentation
+navTitle: Overview
+description: Send a first request, connect a client, investigate a failure, or compare models on traffic your application has served.
 section: Get Started
 order: 1
 ---
 
-# DodoRouter docs
+# DodoRouter documentation
 
-DodoRouter is an LLM proxy and router. Point any OpenAI-, Anthropic-, or Responses-API client at it once, and it forwards your requests through a fallback chain of providers you configure — retrying the next provider automatically on rate limits, outages, or context overflows — while logging every request.
+DodoRouter gives your application one endpoint for a chain of models. Choose the providers and models on a router, then point your client at its URL. You can change that chain without changing the application.
 
-<div class="docs-callout my-2">
-  <p class="docs-callout-title">🤖 Reading this with an AI agent?</p>
-  <p>Fetch <code>https://www.dodorouter.com/llms.txt</code> for a condensed, link-based index, or <code>https://www.dodorouter.com/llms-full.txt</code> for every page on this site concatenated as one plain-Markdown file. Every individual page also has a raw-Markdown twin at its own URL with <code>.md</code> appended — e.g. <code>https://www.dodorouter.com/docs/quickstart.md</code> — so an agent can fetch just the page it needs.</p>
-</div>
+**Start with one request.** Create a router, connect one provider, check your credentials without using model tokens, then send a message and inspect the response. [Follow the quickstart](/docs/quickstart/).
 
 ## Jump in
 
-<div class="grid sm:grid-cols-2 gap-3 my-2">
-  <a href="/docs/quickstart/" class="docs-card block rounded-xl border border-border p-4 hover:border-accent transition-colors">
-    <p class="text-sm font-semibold text-foreground mb-1">Quickstart →</p>
-    <p class="text-xs text-muted-foreground">Register, create a router, send your first request. ~5 minutes.</p>
-  </a>
-  <a href="/docs/self-hosting/" class="docs-card block rounded-xl border border-border p-4 hover:border-accent transition-colors">
-    <p class="text-sm font-semibold text-foreground mb-1">Self-hosting →</p>
-    <p class="text-xs text-muted-foreground">Clone, configure, and run your own instance.</p>
-  </a>
-  <a href="/docs/api/" class="docs-card block rounded-xl border border-border p-4 hover:border-accent transition-colors">
-    <p class="text-sm font-semibold text-foreground mb-1">API reference →</p>
-    <p class="text-xs text-muted-foreground">Endpoints, auth, request/response formats, errors.</p>
-  </a>
-  <a href="/docs/integrations/" class="docs-card block rounded-xl border border-border p-4 hover:border-accent transition-colors">
-    <p class="text-sm font-semibold text-foreground mb-1">Connect a coding agent →</p>
-    <p class="text-xs text-muted-foreground">Claude Code, OpenCode, Forge, Codex CLI — verified configs.</p>
-  </a>
-  <a href="/docs/agent-access/" class="docs-card block rounded-xl border border-border p-4 hover:border-accent transition-colors">
-    <p class="text-sm font-semibold text-foreground mb-1">Agent access (MCP) →</p>
-    <p class="text-xs text-muted-foreground">Let an agent read your traffic and benchmark models on it, over OAuth.</p>
-  </a>
-</div>
+| I want to… | Start here |
+| --- | --- |
+| Send requests from an application | [Python and Node.js SDK examples](/docs/api/sdks/) · [API formats and base URLs](/docs/api/#base-url-authentication) |
+| Route traffic from Claude Code, Codex CLI, OpenCode, or Forge | [Connect a coding agent](/docs/integrations/) |
+| Understand a failed request or a fallback | [Find the request and inspect its trace](/docs/troubleshooting/#how-do-i-find-the-request-behind-a-failure-on-the-dashboard) |
+| See which customer or session used the tokens | [Tag usage by application user](/docs/api/#track-usage-by-application-user) · [Group requests into sessions](/docs/concepts/#sessions) |
+| Find out whether a cheaper model handles my workload | [Compare models on real requests](/docs/evaluations/) |
+| Let an agent inspect traffic and run evaluations | [Connect to MCP with OAuth](/docs/agent-access/#connect-an-agent) |
+| Run my own instance | [Self-host DodoRouter](/docs/self-hosting/) |
 
 ## How a request flows
 
-A DodoRouter deployment has one account, any number of **routers**, and a pool of **provider keys** (your OpenAI, Anthropic, z.ai, Moonshot, etc. credentials). Each router has its own DodoRouter API keys and its own ordered list of **routing steps** — ordered pairs of (provider, model) that DodoRouter tries in sequence.
+1. Your client sends a Chat Completions, Messages, or Responses request with the **router API key**.
+2. DodoRouter calls the first configured model using the **provider key** attached to that step. If a provider rate-limits the call and another step is available, DodoRouter tries the next step.
+3. Your client receives a response in the format it requested. The request's **Trace** shows the attempts and which model answered. [Routing and fallback](/docs/concepts/#routing-steps-fallback).
 
-Your client (a script, an SDK, or a coding-agent CLI like Claude Code) talks to DodoRouter using a completely standard OpenAI or Anthropic request. DodoRouter ignores the `model` field you send and instead dispatches to routing step 1. If that provider call fails in a way that's safe to retry (rate limit, 5xx, timeout, context overflow, auth error), DodoRouter automatically moves to step 2, then step 3, and so on, only returning an error once every step has failed. The response is converted back to the format your client expects, so the client never has to know which provider actually served the request.
+## Read the docs as Markdown
 
-```
-your client → DodoRouter (/r/{router}/v1/...)
-    → step 1: provider A / model X   ✗ 429 rate limited
-    → step 2: provider B / model Y   ✓ 200 success
-← response, converted back to your client's format
-```
-
-DodoRouter is a Phoenix (Elixir) application. It ships as a hosted service at [api.dodorouter.com](https://api.dodorouter.com) and as self-hostable open source at [github.com/foxwise-ai/dodorouter](https://github.com/foxwise-ai/dodorouter).
+Use **View as Markdown** on any guide to get its source, including code examples. For programmatic readers, the [documentation index](/llms.txt) lists the guides and the [full Markdown documentation](/llms-full.txt) combines them in one file.

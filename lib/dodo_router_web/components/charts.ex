@@ -40,18 +40,12 @@ defmodule DodoRouterWeb.Components.Charts do
 
   def stat_tile(assigns) do
     ~H"""
-    <div id={@id} class="rounded-lg border border-base-300/50 bg-base-100 p-3 relative">
-      <p class="text-xs font-medium text-base-content/50">{@label}</p>
-      <p class={["mt-0.5 text-lg font-semibold", @value_class]}>{@value}</p>
-      <p :if={@subtext} class="mt-0.5 text-xs text-base-content/40 truncate">{@subtext}</p>
-      <p
-        :if={@delta}
-        data-kpi-delta={@delta.text}
-        class={["mt-0.5 text-xs truncate", delta_color(@delta[:polarity])]}
-      >
-        {delta_arrow(@delta[:direction])} {@delta.text}
-      </p>
-      <div :if={spark_visible?(@spark)} class="absolute right-3 top-3 h-7 w-16">
+    <div id={@id} class="relative min-w-0 rounded-xl border border-base-300 bg-base-100 p-3 sm:p-4">
+      <p class="text-xs font-medium text-base-content/70">{@label}</p>
+      <p class={["mt-1 text-xl font-semibold tracking-tight tabular-nums", @value_class]}>{@value}</p>
+      <p :if={@subtext} class="mt-1 text-xs text-base-content/65">{@subtext}</p>
+      <.comparison :if={@delta} delta={@delta} />
+      <div :if={spark_visible?(@spark)} class="absolute right-4 top-4 hidden h-5 w-10 xl:block">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="h-full w-full overflow-visible">
           <path
             d={spark_path(@spark)}
@@ -69,6 +63,18 @@ defmodule DodoRouterWeb.Components.Charts do
         </div>
       </div>
     </div>
+    """
+  end
+
+  attr :delta, :map, required: true
+  attr :label, :string, default: nil
+
+  def comparison(assigns) do
+    ~H"""
+    <p data-kpi-delta={@delta.text} class={["mt-1 text-xs", delta_color(@delta[:polarity])]}>
+      <span :if={@label}>{@label}</span>
+      <span aria-hidden="true">{delta_arrow(@delta[:direction])}</span> {@delta.text}
+    </p>
     """
   end
 
@@ -422,9 +428,9 @@ defmodule DodoRouterWeb.Components.Charts do
   defp delta_arrow(:down), do: "▼"
   defp delta_arrow(_), do: "•"
 
-  defp delta_color(:good), do: "text-success"
-  defp delta_color(:bad), do: "text-warning"
-  defp delta_color(_), do: "text-base-content/40"
+  defp delta_color(:good), do: "text-emerald-700 dark:text-emerald-400"
+  defp delta_color(:bad), do: "text-amber-800 dark:text-amber-400"
+  defp delta_color(_), do: "text-base-content/65"
 
   defp spark_visible?(nil), do: false
 

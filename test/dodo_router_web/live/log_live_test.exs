@@ -20,34 +20,19 @@ defmodule DodoRouterWeb.LogLiveTest do
       assert html =~ log.final_provider
     end
 
-    test "column headers group the failure-reading path (time, status, provider, latency) before secondary context",
+    test "the request table groups routing and timing alongside request identity",
          %{conn: conn, user: user} do
       {router, _api_key} = RoutersFixtures.router_fixture(user)
       LogsFixtures.log_fixture(router)
+      {:ok, view, _html} = live(conn, ~p"/logs")
 
-      {:ok, live, _html} = live(conn, ~p"/logs")
-
-      thead = live |> element("thead") |> render()
-
-      headers = [
-        "Time",
-        "Status",
-        "Provider / Model",
-        "Latency",
-        "Router",
-        "Type",
-        "Tokens",
-        "Message"
-      ]
-
-      positions =
-        Enum.map(headers, fn header ->
-          {pos, _} = :binary.match(thead, header)
-          pos
-        end)
-
-      assert positions == Enum.sort(positions),
-             "expected column headers in order #{inspect(headers)}, got positions #{inspect(positions)}"
+      for {label, column} <-
+            Enum.with_index(
+              ["Request", "Status", "Provider / Model", "Time", "Latency", "Tokens"],
+              1
+            ) do
+        assert has_element?(view, "#request-table th:nth-child(#{column})", label)
+      end
     end
 
     test "shows plain count when under the limit", %{conn: conn, user: user} do
@@ -113,7 +98,7 @@ defmodule DodoRouterWeb.LogLiveTest do
       {:ok, live, _html} = live(conn, ~p"/logs")
 
       live
-      |> form("form", router_id: router.id)
+      |> form("#logs-filters", filters: %{router_id: router.id})
       |> render_change()
 
       assert_patch(live, ~p"/logs?router_id=#{router.id}")

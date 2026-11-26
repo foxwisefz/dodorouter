@@ -1,0 +1,11 @@
+const fs=require('node:fs');
+const {JSDOM,VirtualConsole}=require('/private/tmp/dodo-pitch-qa-verified/node_modules/jsdom');
+const file=`${__dirname}/DodoRouter-presentation.html`, html=fs.readFileSync(file,'utf8'),issues=[];
+const vc=new VirtualConsole();vc.on('jsdomError',e=>issues.push(e.message));
+const dom=new JSDOM(html,{url:require('node:url').pathToFileURL(file).href,runScripts:'dangerously',virtualConsole:vc});const d=dom.window.document;
+if(d.querySelectorAll('.slide').length!==9)throw Error('Missing slides');
+if(d.querySelectorAll('script[src],link[rel="stylesheet"]').length)throw Error('Unbundled assets');
+if(d.querySelectorAll('.slide input,.slide select,.slide button').length)throw Error('App controls leaked into slides');
+d.querySelector('#next').click();if(d.querySelector('#models').hidden)throw Error('Portable navigation failed');
+if(issues.length)throw Error(issues.join('\n'));
+process.stdout.write(JSON.stringify({portableFile:'passed',slides:9,bytes:Buffer.byteLength(html),runtimeErrors:issues})+'\n');dom.window.close();

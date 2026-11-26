@@ -111,6 +111,15 @@ defmodule DodoRouter.Logs do
 
   # Queries
 
+  @doc "Whether a client has received a successful response through this router."
+  def has_served_request?(%Router{} = router) do
+    from(l in RequestLog,
+      where: l.router_id == ^router.id and l.traffic_type == "proxy",
+      where: l.status in ["success", "fallback"] and is_nil(l.replayed_from_id)
+    )
+    |> Repo.exists?()
+  end
+
   def list_logs(%Router{} = router, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
     offset = Keyword.get(opts, :offset, 0)
@@ -864,13 +873,14 @@ defmodule DodoRouter.Logs do
   end
 
   def failure_breakdown(%Router{} = router, opts \\ []) do
-    hours = Keyword.get(opts, :hours, 24)
-    since = DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
+    since =
+      Keyword.get_lazy(opts, :from, fn ->
+        DateTime.add(DateTime.utc_now(), -Keyword.get(opts, :hours, 24), :hour)
+      end)
 
     from(l in RequestLog,
       where:
-        l.router_id == ^router.id and l.inserted_at >= ^since and
-          l.traffic_type == "proxy" and
+        l.router_id == ^router.id and l.traffic_type == "proxy" and
           l.status in ["error", "fallback"],
       group_by: [l.final_provider, l.final_model, l.status],
       order_by: [desc: count(l.id)],
@@ -881,6 +891,8 @@ defmodule DodoRouter.Logs do
         count: count(l.id)
       }
     )
+    |> maybe_filter_date_range(since, opts[:to])
+    |> maybe_filter_favorite(opts[:favorites_only])
     |> Repo.all()
   end
 

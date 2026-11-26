@@ -1,0 +1,43 @@
+---
+layout: base.njk
+title: Search the DodoRouter docs
+description: Find a guide, API endpoint, configuration field or error message in the DodoRouter documentation.
+permalink: "/docs/search/"
+eleventyExcludeFromCollections: true
+eleventyImport:
+  collections: [docs]
+---
+<div class="docs-reader mx-auto max-w-3xl px-5 py-10 sm:px-8 md:py-14">
+  <a href="/docs/" class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">DodoRouter docs</a>
+  <h1 class="mt-5 mb-6 font-display text-4xl tracking-tight sm:text-5xl">Search the docs</h1>
+  <form id="docs-search-form" role="search" action="/docs/search/" method="get" hidden>
+    <label for="docs-query" class="sr-only">Search the documentation</label>
+    <input id="docs-query" name="q" type="search" enterkeyhint="search" placeholder="Search an endpoint, error, or guide" class="w-full rounded-xl border border-border bg-secondary/30 px-4 py-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+  </form>
+  <p id="docs-result-count" role="status" class="mt-3 text-sm text-muted-foreground"></p>
+  <noscript><p class="mt-3 text-sm text-muted-foreground">Browse the guides below or use your browser’s Find command.</p></noscript>
+  <ul id="docs-results" class="mt-3 divide-y divide-border" hidden></ul>
+  <template id="docs-result">
+    <li>
+      <a class="block rounded-lg px-2 py-4 hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-accent">
+        <span data-guide class="block text-xs text-muted-foreground"></span>
+        <strong data-title class="mt-1 block break-words font-semibold"></strong>
+        <span data-excerpt class="mt-1 block break-words text-sm text-muted-foreground"></span>
+      </a>
+    </li>
+  </template>
+  <div id="docs-directory" class="mt-8 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+    {% for section in docsSectionOrder %}
+    <section>
+      <h2 class="mb-2 text-base font-semibold">{{ section }}</h2>
+      <ul>
+        {% for doc in collections.docsPages %}{% if doc.data.section == section %}
+        <li><a href="{{ doc.url }}" class="inline-block py-1.5 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">{{ doc.data.title }}</a></li>
+        {% endif %}{% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  </div>
+</div>
+<script id="docs-search-index" type="application/json">{{ collections.docsPages | docsSearchData | safe }}</script>
+<script type="module" src="/assets/js/docs-search.js"></script>

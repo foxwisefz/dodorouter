@@ -9,13 +9,14 @@ defmodule DodoRouter.Logs.PendingLog do
   sidebar's activity count shows a request the logs list cannot.
   """
 
-  def build(router, request_id, first_step, streaming) do
+  def build(router, request_id, first_step, streaming, traffic_type \\ "proxy") do
     %{
       id: nil,
       request_id: request_id,
       router_id: router.id,
       user_id: router.user_id,
       router: router,
+      traffic_type: traffic_type,
       status: "pending",
       call_type: nil,
       final_provider: first_step.provider,

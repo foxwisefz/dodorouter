@@ -44,6 +44,7 @@ defmodule DodoRouterWeb.LogLivePubSubTest do
         {:log_pending,
          %{
            request_id: request_id,
+           router_id: router.id,
            status: "pending",
            inserted_at: DateTime.utc_now(),
            final_provider: "anthropic",
@@ -96,6 +97,7 @@ defmodule DodoRouterWeb.LogLivePubSubTest do
         {:log_pending,
          %{
            request_id: request_id,
+           router_id: router.id,
            status: "pending",
            inserted_at: DateTime.utc_now(),
            final_provider: nil,
@@ -108,6 +110,8 @@ defmodule DodoRouterWeb.LogLivePubSubTest do
 
       html = render(live)
       assert html =~ "pending"
+      assert has_element?(live, "#logs-count", "0 completed requests")
+      assert has_element?(live, "#logs-in-flight", "1 in flight")
 
       # Now send completed log
       {:ok, _log} =
@@ -122,6 +126,8 @@ defmodule DodoRouterWeb.LogLivePubSubTest do
       html = render(live)
       assert html =~ "success"
       assert html =~ "completed-provider"
+      assert has_element?(live, "#logs-count", "1 request")
+      refute has_element?(live, "#logs-in-flight")
     end
   end
 

@@ -4,10 +4,9 @@ defmodule DodoRouterWeb.DashboardLive do
   alias DodoRouter.{Routers, Logs}
   alias DodoRouter.Proxy.Adapter.Registry
   alias DodoRouterWeb.Components.Charts
+  alias DodoRouterWeb.{RequestComponents, RequestStream}
 
   @refresh_interval_ms 5_000
-  @router_colors ~w(blue purple amber rose emerald sky orange indigo)
-
   # Time-range presets: window in hours + bucket size for the time series
   @ranges %{
     "1h" => %{hours: 1, bucket: :minute, label: "1h"},
@@ -19,19 +18,15 @@ defmodule DodoRouterWeb.DashboardLive do
   @default_range "24h"
 
   @impl true
-  def mount(params, _session, socket) do
-    routers = Routers.list_routers(socket.assigns.current_user)
-
-    selected_router = find_selected_router(routers, params["router_id"])
-
+  def mount(_params, _session, socket) do
     socket =
       socket
       |> assign(:page_title, "Dashboard")
-      |> assign(:routers, routers)
-      |> assign(:selected_router, selected_router)
-      |> assign(:range, valid_range(params["range"]))
+      |> assign(:routers, Routers.list_routers(socket.assigns.current_scope.user))
       |> assign(:spend_view, "chart")
       |> assign(:cost_basis, "actual")
+      |> assign(:recent_request_ids, [])
+      |> stream(:recent_requests, [])
       |> assign(:end_user_lookup, to_form(%{"end_user_id" => ""}, as: :lookup))
       |> stream_configure(:end_user_spend,
         dom_id: fn row ->
@@ -42,14 +37,6 @@ defmodule DodoRouterWeb.DashboardLive do
         end
       )
       |> assign(:stats, nil)
-      |> assign(:loading, false)
-
-    socket =
-      if selected_router do
-        load_stats(socket)
-      else
-        socket
-      end
 
     if connected?(socket) do
       schedule_refresh()
@@ -66,18 +53,9 @@ defmodule DodoRouterWeb.DashboardLive do
       socket
       |> assign(:selected_router, router)
       |> assign(:range, valid_range(params["range"]))
+      |> assign(:router_form, to_form(%{"router_id" => router && router.id}))
 
-    socket =
-      if router do
-        socket
-        |> assign(:loading, true)
-        |> load_stats()
-        |> assign(:loading, false)
-      else
-        socket
-      end
-
-    {:noreply, socket}
+    {:noreply, if(router, do: load_stats(socket), else: socket)}
   end
 
   @impl true
@@ -151,9 +129,15 @@ defmodule DodoRouterWeb.DashboardLive do
 
   defp load_stats(socket) do
     router = socket.assigns.selected_router
-    basis = socket.assigns.cost_basis
     %{hours: hours, bucket: bucket} = @ranges[socket.assigns.range]
+    stats = Logs.stats(router, hours: hours)
+    socket = assign(socket, :stats, stats)
 
+    if stats.total_requests > 0, do: load_activity(socket, router, hours, bucket), else: socket
+  end
+
+  defp load_activity(socket, router, hours, bucket) do
+    basis = socket.assigns.cost_basis
     timeseries = Logs.timeseries(router, hours: hours, bucket: bucket)
     spend_ts = Logs.spend_timeseries(router, hours: hours, bucket: bucket)
     latency_ts = Logs.latency_timeseries(router, hours: hours, bucket: bucket)
@@ -161,15 +145,16 @@ defmodule DodoRouterWeb.DashboardLive do
 
     provider_colors = provider_color_map(spend_ts.series, by_provider)
 
-    stats = Logs.stats(router, hours: hours)
     latency_percentiles = Logs.latency_percentiles(router, hours: hours)
     # Period-over-period comparison window: same length, immediately before
     # the current one (e.g. the 24h before the current 24h).
     prev_stats = Logs.stats(router, hours: hours, offset_hours: hours)
     prev_latency_percentiles = Logs.latency_percentiles(router, hours: hours, offset_hours: hours)
 
+    recent =
+      Logs.list_logs(router, from: DateTime.add(DateTime.utc_now(), -hours, :hour), limit: 4)
+
     socket
-    |> assign(:stats, stats)
     |> assign(:prev_stats, prev_stats)
     |> assign(:prev_latency_percentiles, prev_latency_percentiles)
     |> assign(
@@ -188,7 +173,8 @@ defmodule DodoRouterWeb.DashboardLive do
     |> assign(:latency_series, latency_chart_series(latency_ts))
     |> assign(:provider_colors, provider_colors)
     |> assign(:selected_router_steps, Routers.list_routing_steps(router))
-    |> assign(:recent_logs, Logs.list_logs(router, limit: 8))
+    |> RequestStream.refresh(:recent_requests, socket.assigns.recent_request_ids, recent)
+    |> assign(:recent_request_ids, Enum.map(recent, & &1.id))
   end
 
   defp load_end_user_spend(socket) do
@@ -255,9 +241,6 @@ defmodule DodoRouterWeb.DashboardLive do
   defp bucket_cost(bucket_row, "list"), do: bucket_row.list_cost_usd
   defp bucket_cost(bucket_row, _), do: bucket_row.cost_usd
 
-  defp log_cost(log, "list"), do: Map.get(log, :list_cost_usd)
-  defp log_cost(log, _), do: Map.get(log, :estimated_cost_usd)
-
   defp stats_cost(stats, "list"), do: stats.total_list_cost_usd
   defp stats_cost(stats, _), do: stats.total_cost_usd
 
@@ -321,111 +304,133 @@ defmodule DodoRouterWeb.DashboardLive do
   defp range_subtitle("7d"), do: "Last 7 days"
   defp range_subtitle("30d"), do: "Last 30 days"
 
+  defp window_phrase("1h"), do: "the last hour"
+  defp window_phrase(range), do: "the " <> String.downcase(range_subtitle(range))
+
   @impl true
   def render(assigns) do
     assigns = assign(assigns, :range_order, @range_order)
 
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div>
-        <div class="mb-6">
-          <div class="flex items-center gap-3 mb-1">
-            <h1 class="text-lg font-semibold text-base-content">Router Overview</h1>
-            <div
+      <div id="router-overview" class="min-w-0">
+        <header class="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div class="min-w-0">
+            <h1 class="text-2xl font-semibold tracking-tight text-base-content sm:text-3xl">
+              Router overview
+            </h1>
+            <p
               :if={@selected_router}
-              class="flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-0.5"
+              class="mt-1 flex items-center gap-1.5 text-xs text-base-content/65"
             >
-              <span class="h-1.5 w-1.5 rounded-full bg-success"></span>
-              <span class="text-xs font-semibold text-success">Live</span>
+              <.icon name="hero-arrow-path" class="size-3.5" /> Updates every 5 seconds
+            </p>
+          </div>
+          <div
+            :if={@selected_router}
+            class="flex w-full min-w-0 flex-wrap items-end gap-x-4 gap-y-2 sm:w-auto"
+          >
+            <.form
+              for={@router_form}
+              id="dashboard-router-form"
+              phx-change="select_router"
+              class="min-w-0 w-full sm:w-56 [&_.fieldset]:mb-0 [&_.fieldset]:min-w-0 [&_.label]:text-xs [&_.label]:font-medium [&_.label]:text-base-content/70"
+            >
+              <.input
+                type="select"
+                field={@router_form[:router_id]}
+                id="dashboard-router"
+                label="Router"
+                options={Enum.map(@routers, &{&1.name, &1.id})}
+                class="select min-h-11 w-full min-w-0 rounded-lg border-base-300 bg-base-100 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary"
+              />
+            </.form>
+            <div class="min-w-0">
+              <span
+                id="dashboard-window-label"
+                class="mb-1 block text-xs font-medium text-base-content/70"
+              >
+                Time window
+              </span>
+              <div
+                id="range-picker"
+                role="group"
+                aria-labelledby="dashboard-window-label"
+                class="inline-flex rounded-lg border border-base-300 bg-base-100 p-0.5"
+              >
+                <button
+                  :for={range <- @range_order}
+                  type="button"
+                  phx-click="select_range"
+                  phx-value-range={range}
+                  aria-label={range_subtitle(range)}
+                  aria-pressed={to_string(@range == range)}
+                  class={[
+                    "min-h-10 min-w-11 rounded-md px-2 text-sm font-medium transition-colors focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary",
+                    @range == range && "bg-neutral text-neutral-content",
+                    @range != range &&
+                      "text-base-content/65 hover:bg-base-200 hover:text-base-content"
+                  ]}
+                >
+                  {range}
+                </button>
+              </div>
             </div>
           </div>
-          <p :if={@selected_router} class="text-sm text-base-content/50">
-            {@selected_router.name}
-          </p>
-        </div>
+        </header>
 
-        <%= if length(@routers) > 0 do %>
-          <div class="flex items-center gap-2 mb-4 overflow-x-auto pb-1">
-            <%= for {router, idx} <- Enum.with_index(@routers) do %>
-              <% color = router_color(idx) %>
-              <button
-                phx-click="select_router"
-                phx-value-router_id={router.id}
-                class={[
-                  "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 shrink-0",
-                  @selected_router && router.id == @selected_router.id &&
-                    "bg-accent text-accent-content shadow-sm",
-                  (!@selected_router || router.id != @selected_router.id) &&
-                    "bg-base-100 border border-base-300/50 text-base-content/70 hover:bg-secondary hover:border-base-300"
-                ]}
-              >
-                <span class={[
-                  "flex h-5 w-5 items-center justify-center rounded text-xs font-bold shrink-0",
-                  color == "blue" && "bg-blue-100 text-blue-700",
-                  color == "purple" && "bg-purple-100 text-purple-700",
-                  color == "amber" && "bg-amber-100 text-amber-700",
-                  color == "rose" && "bg-rose-100 text-rose-700",
-                  color == "emerald" && "bg-emerald-100 text-emerald-700",
-                  color == "sky" && "bg-sky-100 text-sky-700",
-                  color == "orange" && "bg-orange-100 text-orange-700",
-                  color == "indigo" && "bg-indigo-100 text-indigo-700"
-                ]}>
-                  {String.upcase(String.first(router.name))}
-                </span>
-                <span class="truncate max-w-[120px]">{router.name}</span>
-              </button>
-            <% end %>
-          </div>
-        <% end %>
-
-        <%= if @selected_router && @stats do %>
-          <div class="flex items-center justify-between mb-4">
-            <div
-              id="range-picker"
-              class="inline-flex items-center rounded-lg border border-base-300/50 bg-base-100 p-0.5"
-            >
-              <button
-                :for={range <- @range_order}
-                phx-click="select_range"
-                phx-value-range={range}
-                class={[
-                  "rounded-md px-3 py-1 text-xs font-semibold transition-colors",
-                  @range == range && "bg-accent text-accent-content shadow-sm",
-                  @range != range && "text-base-content/60 hover:text-base-content"
-                ]}
-              >
-                {range}
-              </button>
+        <%= if @selected_router do %>
+          <%= if @stats.total_requests > 0 do %>
+            <div class="mb-5 grid min-w-0 gap-3 lg:grid-cols-[minmax(0,0.88fr)_minmax(0,1.12fr)]">
+              <RequestComponents.outcomes
+                stats={@stats}
+                router={@selected_router}
+                range={@range}
+                range_label={range_subtitle(@range)}
+                rate_delta={
+                  if @prev_stats.total_requests > 0,
+                    do: success_rate_delta(@stats, @prev_stats, @range)
+                }
+                volume_delta={
+                  if @prev_stats.total_requests > 0, do: requests_delta(@stats, @prev_stats, @range)
+                }
+              />
+              <RequestComponents.recent
+                logs={@streams.recent_requests}
+                router={@selected_router}
+                range={@range}
+                basis={@cost_basis}
+              />
             </div>
-            <div class="flex items-center gap-3">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-base font-semibold">Cost and performance</h2>
               <div
                 :if={has_list_pricing?(@stats)}
                 id="cost-basis-picker"
-                class="inline-flex items-center rounded-lg border border-base-300/50 bg-base-100 p-0.5"
+                role="group"
+                aria-label="Cost basis"
+                class="inline-flex rounded-lg border border-base-300 bg-base-100 p-0.5"
               >
                 <button
                   :for={{basis, label} <- [{"actual", "Actual"}, {"list", "List price"}]}
+                  type="button"
                   phx-click="cost_basis"
                   phx-value-basis={basis}
-                  title="Actual: what plan/API traffic really cost. List price: what the same tokens would cost at pay-as-you-go rates."
+                  aria-pressed={to_string(@cost_basis == basis)}
+                  title={
+                    if basis == "actual", do: "Metered spend", else: "Value at pay-as-you-go rates"
+                  }
                   class={[
-                    "rounded-md px-3 py-1 text-xs font-semibold transition-colors",
-                    @cost_basis == basis && "bg-accent text-accent-content shadow-sm",
-                    @cost_basis != basis && "text-base-content/60 hover:text-base-content"
+                    "min-h-10 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary",
+                    @cost_basis == basis && "bg-neutral text-neutral-content",
+                    @cost_basis != basis && "text-base-content/70 hover:bg-base-200"
                   ]}
                 >
                   {label}
                 </button>
               </div>
-              <p class="text-xs text-base-content/40">{range_subtitle(@range)}</p>
             </div>
-          </div>
-
-          <div class={[
-            "transition-opacity duration-200",
-            @loading && "opacity-50"
-          ]}>
-            <div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
+            <div class="mb-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
               <Charts.stat_tile
                 id="kpi-spend"
                 label={if @cost_basis == "list", do: "List Value", else: "Total Spend"}
@@ -433,26 +438,6 @@ defmodule DodoRouterWeb.DashboardLive do
                 subtext={spend_subtext(@stats, @cost_basis)}
                 spark={Enum.map(@timeseries, &decimal_float(bucket_cost(&1, @cost_basis)))}
                 delta={spend_delta(@stats, @prev_stats, @cost_basis, @range)}
-              />
-              <Charts.stat_tile
-                id="kpi-requests"
-                label="Requests"
-                value={Charts.format_compact(@stats.total_requests)}
-                subtext={"#{Charts.format_compact(@stats.successful_requests)} ok · #{Charts.format_compact(@stats.error_requests)} failed"}
-                spark={Enum.map(@timeseries, & &1.total)}
-                delta={requests_delta(@stats, @prev_stats, @range)}
-              />
-              <Charts.stat_tile
-                id="kpi-success"
-                label="Success Rate"
-                value={success_rate(@stats)}
-                value_class={success_color(@stats)}
-                subtext={
-                  if @stats.fallback_requests > 0,
-                    do: "#{@stats.fallback_requests} recovered by fallback",
-                    else: "No fallbacks needed"
-                }
-                delta={success_rate_delta(@stats, @prev_stats, @range)}
               />
               <Charts.stat_tile
                 id="kpi-latency"
@@ -604,13 +589,22 @@ defmodule DodoRouterWeb.DashboardLive do
                   <p class="text-xs text-base-content/40">Share of spend and reliability</p>
                 </div>
                 <Charts.share_bar id="provider-share" segments={provider_segments(assigns)} />
-                <table class="mt-3 w-full text-left text-sm">
+                <table
+                  id="provider-stats"
+                  class="mt-3 w-full table-fixed text-left text-xs sm:table-auto sm:text-sm"
+                >
                   <thead>
                     <tr class="border-b border-base-300/50">
-                      <th class="py-1.5 pr-3 text-xs font-medium text-base-content/50">Provider</th>
-                      <th class="py-1.5 pr-3 text-xs font-medium text-base-content/50">Spend</th>
-                      <th class="py-1.5 pr-3 text-xs font-medium text-base-content/50">Requests</th>
-                      <th class="py-1.5 pr-3 text-xs font-medium text-base-content/50">Errors</th>
+                      <th class="w-[34%] py-1.5 pr-1.5 font-medium text-base-content/65 sm:w-auto sm:pr-3">
+                        Provider
+                      </th>
+                      <th class="w-[24%] py-1.5 pr-1.5 font-medium text-base-content/65 sm:w-auto sm:pr-3">
+                        Spend
+                      </th>
+                      <th class="w-[26%] py-1.5 pr-1.5 font-medium text-base-content/65 sm:w-auto sm:pr-3">
+                        Requests
+                      </th>
+                      <th class="py-1.5 font-medium text-base-content/65">Errors</th>
                       <th class="py-1.5 pr-3 text-xs font-medium text-base-content/50 hidden sm:table-cell">
                         Tokens
                       </th>
@@ -621,20 +615,22 @@ defmodule DodoRouterWeb.DashboardLive do
                   </thead>
                   <tbody class="divide-y divide-base-300/30">
                     <tr :for={p <- @stats_by_provider}>
-                      <td class="py-2 pr-3">
-                        <div class="flex items-center gap-2">
+                      <td class="py-2 pr-1.5 sm:pr-3">
+                        <div class="flex min-w-0 items-center gap-1.5">
                           <span
                             class="h-2.5 w-2.5 shrink-0 rounded-sm"
                             style={"background: #{@provider_colors[p.provider]}"}
                           >
                           </span>
-                          <div class="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-base-200">
+                          <div class="hidden h-4 w-4 shrink-0 items-center justify-center rounded bg-base-200 sm:flex">
                             <.provider_logo slug={normalize_slug(p.provider)} class="h-3 w-3" />
                           </div>
-                          <span class="font-medium text-base-content">{p.provider}</span>
+                          <span class="min-w-0 break-all font-medium text-base-content">
+                            {p.provider}
+                          </span>
                         </div>
                       </td>
-                      <td class="py-2 pr-3 tabular-nums font-semibold">
+                      <td class="break-words py-2 pr-1.5 tabular-nums font-semibold sm:pr-3">
                         {Charts.format_usd(total_cost(p, @cost_basis))}
                       </td>
                       <td class="py-2 pr-3 tabular-nums text-base-content/70">
@@ -731,106 +727,7 @@ defmodule DodoRouterWeb.DashboardLive do
               </p>
             </section>
 
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              <div class="rounded-lg border border-base-300/50 bg-base-100 overflow-hidden lg:col-span-2">
-                <div class="flex items-center justify-between border-b border-base-300/50 px-4 py-2.5">
-                  <p class="text-sm font-semibold text-base-content">Recent Requests</p>
-                  <div class="flex items-center gap-3">
-                    <span class="flex items-center gap-1.5 text-xs text-base-content/40">
-                      <span class="h-1.5 w-1.5 rounded-full bg-accent animate-soft-pulse"></span>
-                      Streaming
-                    </span>
-                    <.link
-                      navigate={~p"/logs?router_id=#{@selected_router.id}"}
-                      class="text-xs text-primary hover:underline"
-                    >
-                      View all
-                    </.link>
-                  </div>
-                </div>
-                <table class="w-full text-left">
-                  <thead>
-                    <tr class="border-b border-base-300/50 bg-secondary/30">
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Time</th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Status</th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden sm:table-cell">
-                        Provider / Model
-                      </th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden md:table-cell">
-                        Cost
-                      </th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Latency</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-base-300/30">
-                    <%= for log <- @recent_logs do %>
-                      <tr class="hover:bg-secondary/20 transition-colors">
-                        <td class="px-4 py-2 text-sm font-mono text-base-content/50">
-                          <.local_time id={"log-time-#{log.id}"} datetime={log.inserted_at} />
-                        </td>
-                        <td class="px-4 py-2">
-                          <span class={[
-                            "rounded-full px-2 py-0.5 text-xs font-semibold",
-                            log.status == "success" && "bg-green-50 text-success",
-                            log.status == "fallback" && "bg-amber-50 text-warning",
-                            log.status == "error" && "bg-red-50 text-error",
-                            log.status == "pending" && "bg-secondary text-base-content/50"
-                          ]}>
-                            {log.status}
-                          </span>
-                        </td>
-                        <td class="px-4 py-2 text-sm hidden sm:table-cell">
-                          <%= if is_list(Map.get(log, :attempted_steps)) and length(log.attempted_steps) > 1 do %>
-                            <div class="flex items-center gap-1">
-                              <span class="line-through text-base-content/30">
-                                {List.first(log.attempted_steps)["provider"]}
-                              </span>
-                              <span class="text-base-content/30 mx-1">&rarr;</span>
-                              <div class="flex items-center gap-1.5">
-                                <div class="w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 bg-base-200">
-                                  <.provider_logo
-                                    slug={normalize_slug(log.final_provider)}
-                                    class="w-2.5 h-2.5"
-                                  />
-                                </div>
-                                <span class="font-medium text-base-content">
-                                  {log.final_provider} / {log.final_model}
-                                </span>
-                              </div>
-                            </div>
-                          <% else %>
-                            <div class="flex items-center gap-1.5">
-                              <div class="w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 bg-base-200">
-                                <.provider_logo
-                                  slug={normalize_slug(log.final_provider)}
-                                  class="w-2.5 h-2.5"
-                                />
-                              </div>
-                              <span class="font-medium text-base-content">{log.final_provider}</span>
-                              <span class="text-base-content/40"> / </span>
-                              <span class="text-base-content/60">{log.final_model}</span>
-                            </div>
-                          <% end %>
-                        </td>
-                        <td class="px-4 py-2 text-sm font-mono text-base-content/50 hidden md:table-cell">
-                          {if log_cost(log, @cost_basis),
-                            do: Charts.format_usd(log_cost(log, @cost_basis)),
-                            else: "-"}
-                        </td>
-                        <td class="px-4 py-2 text-sm font-mono text-base-content/50">
-                          {if Map.get(log, :latency_ms), do: "#{log.latency_ms}ms", else: "-"}
-                        </td>
-                      </tr>
-                    <% end %>
-                    <tr :if={Enum.empty?(@recent_logs)}>
-                      <td colspan="5" class="px-4 py-8 text-center text-sm text-base-content/40">
-                        No requests yet
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
+            <div class="mt-4 grid min-w-0 gap-3 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
               <div class="rounded-lg border border-base-300/50 bg-base-100 p-4">
                 <div class="flex items-center justify-between mb-2">
                   <p class="text-sm font-semibold text-base-content">Routing Chain</p>
@@ -881,92 +778,132 @@ defmodule DodoRouterWeb.DashboardLive do
                   </p>
                 </div>
               </div>
-            </div>
-
-            <div
-              id="recent-sessions"
-              class="mt-4 rounded-lg border border-base-300/50 bg-base-100 overflow-hidden"
-            >
-              <div class="flex items-center justify-between border-b border-base-300/50 px-4 py-2.5">
-                <p class="text-sm font-semibold text-base-content">Recent Sessions</p>
-                <.link
-                  navigate={~p"/routers/#{@selected_router.id}/sessions"}
-                  class="text-xs text-primary hover:underline"
+              <div
+                id="recent-sessions"
+                class="min-w-0 rounded-lg border border-base-300/50 bg-base-100 overflow-hidden"
+              >
+                <div class="flex items-center justify-between border-b border-base-300/50 px-4 py-2.5">
+                  <p class="text-sm font-semibold text-base-content">Recent Sessions</p>
+                  <.link
+                    navigate={~p"/routers/#{@selected_router.id}/sessions"}
+                    class="text-xs text-primary hover:underline"
+                  >
+                    View all
+                  </.link>
+                </div>
+                <%= if @recent_sessions != [] do %>
+                  <table class="w-full table-fixed text-left sm:table-auto">
+                    <thead>
+                      <tr class="border-b border-base-300/50 bg-secondary/30">
+                        <th class="w-1/2 pl-3 pr-1 py-2 text-xs font-medium text-base-content/65 sm:w-auto sm:px-4">
+                          Session
+                        </th>
+                        <th class="px-1.5 py-2 text-xs font-medium text-base-content/65 sm:px-4">
+                          Requests
+                        </th>
+                        <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden sm:table-cell">
+                          Tokens
+                        </th>
+                        <th class="px-1.5 py-2 text-xs font-medium text-base-content/65 sm:px-4">
+                          Spend
+                        </th>
+                        <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden md:table-cell">
+                          Avg Latency
+                        </th>
+                        <th class="hidden px-4 py-2 text-xs font-medium text-base-content/65 sm:table-cell">
+                          Last Active
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-base-300/30">
+                      <tr :for={s <- @recent_sessions} class="hover:bg-secondary/20 transition-colors">
+                        <td class="pl-3 pr-1 py-2 text-sm sm:px-4">
+                          <.link
+                            navigate={~p"/routers/#{@selected_router.id}/sessions/#{s.session_id}"}
+                            class="break-all font-medium text-base-content hover:text-primary"
+                          >
+                            {session_label(s)}
+                          </.link>
+                          <p class="mt-1 text-xs text-base-content/65 sm:hidden">
+                            <span class="sr-only">Last active</span> {format_session_time(
+                              s.last_activity
+                            )}
+                          </p>
+                        </td>
+                        <td class="px-1.5 py-2 text-sm tabular-nums text-base-content/70 sm:px-4">
+                          {s.request_count}
+                        </td>
+                        <td class="px-4 py-2 text-sm tabular-nums text-base-content/70 hidden sm:table-cell">
+                          {Charts.format_compact(s.total_tokens)}
+                        </td>
+                        <td class="break-words px-1.5 py-2 text-sm tabular-nums font-semibold sm:px-4">
+                          {Charts.format_usd(total_cost(s, @cost_basis))}
+                        </td>
+                        <td class="px-4 py-2 text-sm tabular-nums text-base-content/70 hidden md:table-cell">
+                          {Charts.format_ms(s.avg_latency_ms)}
+                        </td>
+                        <td class="hidden px-4 py-2 text-sm font-mono text-base-content/65 sm:table-cell">
+                          {format_session_time(s.last_activity)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                <% else %>
+                  <p class="px-4 py-6 text-center text-sm text-base-content/40">
+                    {if @sessions_configured,
+                      do: "No session activity in this range",
+                      else: "No sessions yet"}
+                  </p>
+                <% end %>
+                <div
+                  :if={!@sessions_configured}
+                  id="sessions-config-hint"
+                  class="border-t border-base-300/50 bg-secondary/20 px-4 py-3"
                 >
-                  View all
+                  <p class="text-xs text-base-content/50">
+                    <span class="font-medium text-base-content/70">Tip:</span>
+                    group related requests into sessions by sending a
+                    <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-[11px]">
+                      {@selected_router.session_header || "x-session-id"}
+                    </code>
+                    header with each proxy request — add
+                    <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-[11px]">
+                      {session_name_header(@selected_router.session_header || "x-session-id")}
+                    </code>
+                    to give it a readable name. The header name is configurable in the router's settings.
+                  </p>
+                </div>
+              </div>
+            </div>
+          <% else %>
+            <section
+              id="request-outcomes-empty"
+              aria-labelledby="quiet-heading"
+              class="rounded-2xl border border-base-300 bg-base-100 px-5 py-8 sm:p-8"
+            >
+              <.icon name="hero-clock" class="mb-3 size-6 text-base-content/60" />
+              <h2 id="quiet-heading" class="text-xl font-semibold tracking-tight">
+                No requests in {window_phrase(@range)}
+              </h2>
+              <p class="mt-2 text-sm text-base-content/70">
+                Requests sent through this router appear here as they finish.
+              </p>
+              <div class="mt-4 flex flex-wrap gap-2">
+                <.link
+                  navigate={~p"/logs?router_id=#{@selected_router.id}"}
+                  class="btn min-h-11 rounded-lg"
+                >
+                  View request history
+                </.link>
+                <.link
+                  navigate={~p"/routers/#{@selected_router.id}"}
+                  class="btn btn-ghost min-h-11 rounded-lg"
+                >
+                  Open router
                 </.link>
               </div>
-              <%= if @recent_sessions != [] do %>
-                <table class="w-full text-left">
-                  <thead>
-                    <tr class="border-b border-base-300/50 bg-secondary/30">
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Session</th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Requests</th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden sm:table-cell">
-                        Tokens
-                      </th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Spend</th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50 hidden md:table-cell">
-                        Avg Latency
-                      </th>
-                      <th class="px-4 py-2 text-xs font-medium text-base-content/50">Last Active</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-base-300/30">
-                    <tr :for={s <- @recent_sessions} class="hover:bg-secondary/20 transition-colors">
-                      <td class="px-4 py-2 text-sm">
-                        <.link
-                          navigate={~p"/routers/#{@selected_router.id}/sessions/#{s.session_id}"}
-                          class="font-medium text-base-content hover:text-primary"
-                        >
-                          {session_label(s)}
-                        </.link>
-                      </td>
-                      <td class="px-4 py-2 text-sm tabular-nums text-base-content/70">
-                        {s.request_count}
-                      </td>
-                      <td class="px-4 py-2 text-sm tabular-nums text-base-content/70 hidden sm:table-cell">
-                        {Charts.format_compact(s.total_tokens)}
-                      </td>
-                      <td class="px-4 py-2 text-sm tabular-nums font-semibold">
-                        {Charts.format_usd(total_cost(s, @cost_basis))}
-                      </td>
-                      <td class="px-4 py-2 text-sm tabular-nums text-base-content/70 hidden md:table-cell">
-                        {Charts.format_ms(s.avg_latency_ms)}
-                      </td>
-                      <td class="px-4 py-2 text-sm font-mono text-base-content/50">
-                        {format_session_time(s.last_activity)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              <% else %>
-                <p class="px-4 py-6 text-center text-sm text-base-content/40">
-                  {if @sessions_configured,
-                    do: "No session activity in this range",
-                    else: "No sessions yet"}
-                </p>
-              <% end %>
-              <div
-                :if={!@sessions_configured}
-                id="sessions-config-hint"
-                class="border-t border-base-300/50 bg-secondary/20 px-4 py-3"
-              >
-                <p class="text-xs text-base-content/50">
-                  <span class="font-medium text-base-content/70">Tip:</span>
-                  group related requests into sessions by sending a
-                  <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-[11px]">
-                    {@selected_router.session_header || "x-session-id"}
-                  </code>
-                  header with each proxy request — add
-                  <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-[11px]">
-                    {session_name_header(@selected_router.session_header || "x-session-id")}
-                  </code>
-                  to give it a readable name. The header name is configurable in the router's settings.
-                </p>
-              </div>
-            </div>
-          </div>
+            </section>
+          <% end %>
         <% else %>
           <div class="rounded-lg border border-base-300/50 bg-base-100 p-8 text-center">
             <div class="max-w-md mx-auto">
@@ -1049,28 +986,6 @@ defmodule DodoRouterWeb.DashboardLive do
     else
       Calendar.strftime(dt, "%b %d, %H:%M")
     end
-  end
-
-  defp success_rate(%{total_requests: 0}), do: "-"
-
-  defp success_rate(%{total_requests: total, successful_requests: success}) do
-    "#{round(success / total * 100)}%"
-  end
-
-  defp success_color(%{total_requests: 0}), do: "text-base-content"
-
-  defp success_color(%{total_requests: total, successful_requests: success}) do
-    rate = success / total * 100
-
-    cond do
-      rate >= 95 -> "text-success"
-      rate >= 80 -> "text-warning"
-      true -> "text-error"
-    end
-  end
-
-  defp router_color(idx) do
-    Enum.at(@router_colors, rem(idx, length(@router_colors)))
   end
 
   # ---- period-over-period KPI deltas ----

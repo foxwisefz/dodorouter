@@ -1,19 +1,19 @@
 ---
 title: Claude Code
-description: Point Claude Code at DodoRouter via ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN.
+description: Send Claude Code's Anthropic Messages requests through your router and verify the first turn.
 order: 13
 ---
 
 # Claude Code
 
-Claude Code talks the Anthropic Messages API, so point it at your router's `/v1/messages`-serving base and pass your DodoRouter key as the auth token:
+Run these commands in the shell where you set `DODO_ROUTER_URL` and `DODO_ROUTER_API_KEY`. Claude Code adds `/v1/messages` to the router root. [Verify your router URL and key](/docs/quickstart/#check-the-url-and-key).
 
 ```bash
-export ANTHROPIC_BASE_URL="{base_url}/r/{router}"
-export ANTHROPIC_AUTH_TOKEN="sk-dodo-YOUR_KEY"
-claude
+export ANTHROPIC_BASE_URL="$DODO_ROUTER_URL"
+export ANTHROPIC_AUTH_TOKEN="$DODO_ROUTER_API_KEY"
+claude -p "Reply with the word pong."
 ```
 
-Verified: `claude -p "Reply with exactly the single word: pong"` with the env vars above returned `pong`. Since [DodoRouter ignores the requested model](/docs/api/#the-model-field-is-ignored), Claude Code will actually run whatever provider/model your routing chain resolves to first — including non-Anthropic models — while still speaking Anthropic's wire format to Claude Code itself. This is also how you route Claude Code's usage through a fallback chain for reliability, even if every step in that chain is Claude models via different keys.
+Open **Logs**, select your router, and open the request containing that prompt. The response and provider attempts confirm which model answered. If the client reports a missing route, check that `ANTHROPIC_BASE_URL` ends at your router slug. [Anthropic Messages reference](/docs/api/messages/).
 
-To make this permanent for a project, add the same two variables to that project's `.claude/settings.json` under an `"env"` key instead of exporting them in your shell.
+Run `claude` in the same shell to start an interactive session. If you also use a direct Anthropic login, `/status` in Claude Code shows the active base URL and credential source. [Claude Code gateway configuration](https://code.claude.com/docs/en/llm-gateway-connect).

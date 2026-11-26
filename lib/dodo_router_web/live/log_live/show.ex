@@ -67,7 +67,6 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:resp_headers, resp_headers)
       |> assign(:available_tools, available_tools)
       |> assign(:selected_tool, nil)
-      |> assign(:active_tab, "conversation")
       |> assign(:expanded_messages, MapSet.new())
       |> assign(:truncation_flags, log.truncation_flags || [])
       |> assign(:fidelity_changes, fidelity_changes)
@@ -124,116 +123,114 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    {:noreply, assign(socket, :return_to, params["return_to"])}
+    tab = if params["tab"] == "trace", do: "trace", else: "conversation"
+    {:noreply, assign(socket, return_to: params["return_to"], active_tab: tab)}
   end
 
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div>
-        <!-- Header -->
-        <div class="flex items-center gap-4 mb-6">
-          <.link navigate={@return_to || ~p"/logs"} class="btn btn-ghost btn-sm btn-square">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              class="h-5 w-5"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M15 19l-7-7 7-7"
-              />
-            </svg>
+      <div id="request-detail" class="min-w-0">
+        <header class="mb-6 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3">
+          <.link
+            id="log-back-link"
+            aria-label="Back"
+            navigate={@return_to || ~p"/logs"}
+            class="btn btn-ghost btn-sm btn-square"
+          >
+            <.icon name="hero-arrow-left" class="size-5" />
           </.link>
-          <div class="flex-1">
-            <h1 class="text-2xl font-bold">Request Details</h1>
-            <code class="text-sm text-base-content/60">{@log.request_id}</code>
+          <div class="min-w-0 flex-1">
+            <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">Request Details</h1>
+            <code class="block break-all text-xs text-base-content/65 sm:text-sm">
+              {@log.request_id}
+            </code>
           </div>
-          <details id="log-evaluations" class="group relative">
-            <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
-              <.icon name="hero-beaker" class="size-4" /> Evaluations
-              <span
-                :if={@evaluations != []}
-                class="rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary"
-              >
-                {length(@evaluations)}
-              </span>
-              <.icon
-                name="hero-chevron-down"
-                class="size-3.5 transition-transform group-open:rotate-180"
-              />
-            </summary>
-            <div class="absolute right-0 z-50 mt-2 w-72 overflow-hidden rounded-xl border border-base-300/70 bg-base-100 shadow-xl">
-              <div class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
-                Evaluations for this log
-              </div>
-              <div :if={@evaluations == []} class="px-3 py-3 text-sm text-base-content/45">
-                No evaluations yet
-              </div>
-              <.link
-                :for={evaluation <- @evaluations}
-                navigate={~p"/evals/#{evaluation.id}"}
-                class="flex items-center gap-3 px-3 py-2.5 text-sm transition hover:bg-base-200"
-                title={"Open evaluation: #{evaluation.name}"}
-              >
-                <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                  <.icon name="hero-chart-bar-square" class="size-4" />
-                </span>
-                <span class="min-w-0">
-                  <span class="block truncate font-medium">{evaluation.name}</span><span class="block text-xs capitalize text-base-content/40">{evaluation.benchmark_status}</span>
-                </span>
-              </.link>
-              <div class="border-t border-base-300/60 p-2">
-                <.link
-                  id="create-eval-button"
-                  navigate={~p"/logs/#{@log.id}/evals/new"}
-                  class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary transition hover:bg-primary/5"
+          <div id="log-detail-actions" class="flex w-full flex-wrap items-center gap-1 sm:w-auto">
+            <details id="log-evaluations" class="group relative">
+              <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
+                <.icon name="hero-beaker" class="size-4" /> Evaluations
+                <span
+                  :if={@evaluations != []}
+                  class="rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary"
                 >
-                  <.icon name="hero-plus" class="size-4" /> Create new evaluation
+                  {length(@evaluations)}
+                </span>
+                <.icon
+                  name="hero-chevron-down"
+                  class="size-3.5 transition-transform group-open:rotate-180"
+                />
+              </summary>
+              <div class="absolute left-0 z-50 mt-2 w-64 max-w-[calc(100vw-3rem)] overflow-hidden sm:right-0 sm:left-auto rounded-xl border border-base-300/70 bg-base-100 shadow-xl">
+                <div class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
+                  Evaluations for this log
+                </div>
+                <div :if={@evaluations == []} class="px-3 py-3 text-sm text-base-content/45">
+                  No evaluations yet
+                </div>
+                <.link
+                  :for={evaluation <- @evaluations}
+                  navigate={~p"/evals/#{evaluation.id}"}
+                  class="flex items-center gap-3 px-3 py-2.5 text-sm transition hover:bg-base-200"
+                  title={"Open evaluation: #{evaluation.name}"}
+                >
+                  <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <.icon name="hero-chart-bar-square" class="size-4" />
+                  </span>
+                  <span class="min-w-0">
+                    <span class="block truncate font-medium">{evaluation.name}</span><span class="block text-xs capitalize text-base-content/40">{evaluation.benchmark_status}</span>
+                  </span>
                 </.link>
+                <div class="border-t border-base-300/60 p-2">
+                  <.link
+                    id="create-eval-button"
+                    navigate={~p"/logs/#{@log.id}/evals/new"}
+                    class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary transition hover:bg-primary/5"
+                  >
+                    <.icon name="hero-plus" class="size-4" /> Create new evaluation
+                  </.link>
+                </div>
               </div>
-            </div>
-          </details>
-          <.link
-            :if={@log.replayed_from_id}
-            id="replay-of-link"
-            navigate={~p"/logs/#{@log.replayed_from_id}/replay?replay=#{@log.id}"}
-            class="btn btn-ghost btn-sm gap-2"
-            title="This log was produced by a replay — open the side-by-side comparison with its original"
-          >
-            <.icon name="hero-scale" class="w-4 h-4" /> Compare with original
-          </.link>
-          <.link
-            :if={!@log.replayed_from_id}
-            id="replay-button"
-            navigate={~p"/logs/#{@log.id}/replay"}
-            class="btn btn-primary btn-soft btn-sm gap-2"
-          >
-            <.icon name="hero-arrow-path" class="w-4 h-4" /> Replay
-            <span :if={@replay_count > 0} class="badge badge-sm">{@replay_count}</span>
-          </.link>
-          <button
-            type="button"
-            id="favorite-button"
-            phx-click="toggle_favorite"
-            data-favorited={to_string(@log.favorite)}
-            class={[
-              "btn btn-ghost btn-sm btn-square",
-              @log.favorite && "text-warning"
-            ]}
-            title={if @log.favorite, do: "Unfavorite", else: "Favorite"}
-          >
-            <.icon
-              name={if @log.favorite, do: "hero-star-solid", else: "hero-star"}
-              class="w-5 h-5"
-            />
-          </button>
-        </div>
+            </details>
+            <.link
+              :if={@log.replayed_from_id}
+              id="replay-of-link"
+              navigate={~p"/logs/#{@log.replayed_from_id}/replay?replay=#{@log.id}"}
+              class="btn btn-ghost btn-sm gap-2"
+              title="This log was produced by a replay — open the side-by-side comparison with its original"
+            >
+              <.icon name="hero-scale" class="w-4 h-4" /> Compare with original
+            </.link>
+            <.link
+              :if={!@log.replayed_from_id}
+              id="replay-button"
+              navigate={~p"/logs/#{@log.id}/replay"}
+              class="btn btn-primary btn-soft btn-sm gap-2"
+            >
+              <.icon name="hero-arrow-path" class="w-4 h-4" /> Replay
+              <span :if={@replay_count > 0} class="badge badge-sm">{@replay_count}</span>
+            </.link>
+            <button
+              type="button"
+              id="favorite-button"
+              aria-label="Favorite request"
+              aria-pressed={to_string(@log.favorite)}
+              phx-click="toggle_favorite"
+              data-favorited={to_string(@log.favorite)}
+              class={[
+                "btn btn-ghost btn-sm btn-square",
+                @log.favorite && "text-warning"
+              ]}
+              title={if @log.favorite, do: "Unfavorite", else: "Favorite"}
+            >
+              <.icon
+                name={if @log.favorite, do: "hero-star-solid", else: "hero-star"}
+                class="w-5 h-5"
+              />
+            </button>
+          </div>
+        </header>
         
     <!-- Split pane -->
         <div class="flex-1 flex flex-col lg:flex-row overflow-hidden">
@@ -650,20 +647,22 @@ defmodule DodoRouterWeb.LogLive.Show do
           </div>
           
     <!-- Right content -->
-          <div class="flex-1 overflow-hidden flex flex-col">
+          <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
             <!-- Tabs -->
             <div class="border-b border-base-300/30 px-4 pt-2">
               <%!-- Two modes, not four peers. "Conversation" is a different axis —
                  what was *said*. "Trace" is the wire: client, us, each provider
                  we tried, and back. The three tabs it replaces were single hops
                  lifted out of that sequence and stripped of their position. --%>
-              <div class="flex gap-1 overflow-x-auto whitespace-nowrap" role="tablist">
+              <div class="flex flex-wrap gap-1" role="tablist" aria-label="Request detail view">
                 <button
                   type="button"
                   phx-click="set_tab"
+                  id="log-conversation-tab"
                   phx-value-tab="conversation"
+                  aria-controls="log-content-panel"
                   role="tab"
-                  aria-selected={@active_tab == "conversation"}
+                  aria-selected={to_string(@active_tab == "conversation")}
                   class={[
                     "px-3 py-1.5 text-xs font-medium rounded-t-lg transition",
                     @active_tab == "conversation" &&
@@ -677,9 +676,11 @@ defmodule DodoRouterWeb.LogLive.Show do
                 <button
                   type="button"
                   phx-click="set_tab"
+                  id="log-trace-tab"
                   phx-value-tab="trace"
+                  aria-controls="log-content-panel"
                   role="tab"
-                  aria-selected={@active_tab == "trace"}
+                  aria-selected={to_string(@active_tab == "trace")}
                   class={[
                     "px-3 py-1.5 text-xs font-medium rounded-t-lg transition flex items-center gap-1.5",
                     @active_tab == "trace" &&
@@ -697,7 +698,12 @@ defmodule DodoRouterWeb.LogLive.Show do
             </div>
             
     <!-- Tab panels -->
-            <div class="flex-1 overflow-y-auto">
+            <div
+              id="log-content-panel"
+              role="tabpanel"
+              aria-labelledby={"log-#{@active_tab}-tab"}
+              class="min-w-0 flex-1 overflow-auto"
+            >
               <%= if @active_tab == "conversation" do %>
                 <div class="p-4">
                   <div

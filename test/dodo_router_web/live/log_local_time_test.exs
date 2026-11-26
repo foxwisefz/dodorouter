@@ -66,7 +66,12 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
 
       prefix = if @surface == :router, do: "recent_logs", else: "logs"
       assert has_element?(view, "##{prefix}-#{context.log.id}-time")
-      assert has_element?(view, "##{prefix}-#{context.log.request_id}-time")
+
+      if @surface == :router do
+        assert has_element?(view, "##{prefix}-#{context.log.request_id}-time")
+      else
+        refute has_element?(view, "##{prefix}-#{context.log.request_id}-time")
+      end
     end
 
     test "#{surface} live rows retain their time hook from pending through completion", context do
@@ -80,6 +85,7 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
         :log_pending,
         %{
           request_id: request_id,
+          router_id: router.id,
           inserted_at: started_at,
           status: "pending",
           call_type: nil,
@@ -102,6 +108,8 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
         })
 
       send(view.pid, {:log_created, log})
+
+      selector = if @surface == :requests, do: time_selector(:requests, log.id), else: selector
 
       assert has_element?(
                view,

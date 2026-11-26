@@ -144,7 +144,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       {:ok, live, html} = live(conn, ~p"/routers/#{router.id}")
 
       assert has_element?(live, "#setup-checklist")
-      assert html =~ "0/4 done"
+      assert has_element?(live, "#setup-checklist", "0 of 4 complete")
       # Connect must be expanded for a router with no traffic — the first
       # code snippet is the next thing a new user needs.
       assert html =~ "curl"
@@ -168,13 +168,13 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       {:ok, _step} = DodoRouter.Routers.update_routing_step(step, %{provider_key_id: key.id})
 
-      {:ok, live, html} = live(conn, ~p"/routers/#{router.id}")
-      assert html =~ "3/4 done"
+      {:ok, live, _html} = live(conn, ~p"/routers/#{router.id}")
+      assert has_element?(live, "#setup-checklist", "3 of 4 complete")
 
       LogsFixtures.log_fixture(router, %{status: "success"})
 
       # The already-open page hears the new log over PubSub and completes live
-      refute render(live) =~ "setup-checklist"
+      refute has_element?(live, "#setup-checklist")
 
       {:ok, live2, _html} = live(conn, ~p"/routers/#{router.id}")
       refute has_element?(live2, "#setup-checklist")
@@ -220,6 +220,63 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       assert step.provider == "zai"
       assert step.plan_type == "standard"
       assert step.provider_key_id == key.id
+    end
+
+    test "the submitted provider selection determines the plan and key together", %{
+      conn: conn,
+      router: router,
+      user: user
+    } do
+      key =
+        DodoRouter.ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "zai_coding"})
+
+      {:ok, view, _} = live(conn, ~p"/routers/#{router}/routing")
+
+      # Submit the new selection directly, before a change event can update the preview.
+      view
+      |> form("#routing-modal form", step: %{key_slug: "zai_standard", model: "glm-5"})
+      |> render_submit()
+
+      [step] = DodoRouter.Routers.list_routing_steps(router)
+      assert step.plan_type == "standard"
+      assert is_nil(step.provider_key_id)
+
+      {:ok, edit, _} = live(conn, ~p"/routers/#{router}/routing/#{step}/edit")
+
+      edit
+      |> form("#routing-modal form", step: %{key_slug: "zai_coding", model: "glm-5"})
+      |> render_submit()
+
+      [step] = DodoRouter.Routers.list_routing_steps(router)
+      assert step.plan_type == "coding"
+      assert step.provider_key_id == key.id
+    end
+
+    test "the edit form names and preserves the saved key when several keys match", %{
+      conn: conn,
+      router: router,
+      user: user
+    } do
+      for label <- ["Development", "Production"] do
+        DodoRouter.ProvidersFixtures.provider_key_fixture(user, %{
+          provider_slug: "zai_standard",
+          label: label
+        })
+      end
+
+      [_dev, prod] = DodoRouter.Providers.list_provider_keys(user)
+
+      {:ok, step} =
+        DodoRouter.Routers.create_routing_step(router, %{
+          provider: "zai",
+          model: "glm-5",
+          provider_key_id: prod.id
+        })
+
+      {:ok, edit, _} = live(conn, ~p"/routers/#{router}/routing/#{step}/edit")
+      assert has_element?(edit, "#step-key-hint", "Production")
+      edit |> form("#routing-modal form") |> render_submit()
+      assert DodoRouter.Routers.get_routing_step!(router, step.id).provider_key_id == prod.id
     end
 
     test "an unhealthy assigned key shows a warning on the chain", %{
@@ -385,7 +442,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       live
       |> form("#routing-modal form", %{
         "step" => %{
-          "provider" => "zai",
+          "key_slug" => "zai_standard",
           "model" => "glm-5",
           "reasoning_effort" => "high"
         }
@@ -419,7 +476,9 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       html =
         live
-        |> form("#routing-modal form", %{"step" => %{"provider" => "zai", "model" => "glm-5"}})
+        |> form("#routing-modal form", %{
+          "step" => %{"key_slug" => "zai_standard", "model" => "glm-5"}
+        })
         |> render_change()
 
       assert html =~ "Levels this model supports"
@@ -443,7 +502,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       live
       |> form("#routing-modal form", %{
         "step" => %{
-          "provider" => "zai",
+          "key_slug" => "zai_standard",
           "model" => "glm-5",
           "reasoning_effort" => "medium"
         }
@@ -470,7 +529,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       live
       |> form("#routing-modal form", %{
         "step" => %{
-          "provider" => "zai",
+          "key_slug" => "zai_standard",
           "model" => "glm-5",
           "reasoning_effort" => "",
           "temperature" => ""
