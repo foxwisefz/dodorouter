@@ -38,6 +38,12 @@ Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are i
 
 ## Request and provider errors
 
+### Audio requests fail during setup
+
+For `gpt-realtime-2.1`, use the router’s `/v1/realtime` WebSocket URL. HTTP `426` means the server needs a WebSocket upgrade. HTTP `400` can mean the chain lacks an eligible OpenAI Realtime step, or that the request supplied an unsupported option such as an idempotency key. If the socket opens and reports `upstream_unavailable`, check the provider key and the model access on each eligible step. [Realtime setup](/docs/api/realtime/).
+
+For a WAV or MP3 sent to `/v1/chat/completions`, choose a Chat Completions audio model such as `gpt-audio-1.5`. An `unsupported_chat_audio` error means the routing chain has no step that can carry this request in Chat Completions format. [Audio request example](/docs/api/chat-completions/#audio-input-and-output).
+
 ### How do I find the request behind a failure on the dashboard?
 
 In **Router overview**, choose the router and time window, then select **Failed** under **Request outcomes**. Open a request to see its **Trace** and inspect the response from each attempted provider. Choose **Recovered by fallback** to investigate requests that reached the client after an earlier attempt failed. **Back** restores the filtered list. [Dashboard guide](/docs/dashboard/#dashboard).

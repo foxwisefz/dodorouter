@@ -14,7 +14,7 @@ In **Providers**, add a credential for the service you want to use. Then open th
 
 | Provider | Key type(s) | Auth | Notes |
 |---|---|---|---|
-| OpenAI | `openai` | Bearer | GPT-4o/4.1, o1/o3, GPT-5.x |
+| OpenAI | `openai` | Bearer | GPT text models, [Chat Completions audio](/docs/api/chat-completions/#audio-input-and-output), and [Realtime speech-to-speech](/docs/api/realtime/) |
 | OpenAI Codex (ChatGPT) | `openai-codex` | OAuth (device flow, in-app) | Uses your ChatGPT plan's included usage rather than per-token billing; cost tracked as $0 |
 | Anthropic | `anthropic` | x-api-key | Claude models |
 | Anthropic (Claude Pro/Max) | `anthropic_oauth` | Bearer setup-token | Paste a token from `claude setup-token` (run the Claude Code CLI's own command); flat-rate, no per-token cost |

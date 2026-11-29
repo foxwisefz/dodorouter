@@ -86,6 +86,7 @@ defmodule DodoRouter.Proxy.Adapter do
   def should_fallback?(:model_unavailable), do: true
   def should_fallback?(:auth_error), do: true
   def should_fallback?(:unknown), do: true
+  def should_fallback?(:unsupported_chat_audio), do: true
   def should_fallback?(:bad_request), do: true
   def should_fallback?(:content_policy), do: true
   def should_fallback?(:context_overflow), do: true
@@ -262,7 +263,7 @@ defmodule DodoRouter.Proxy.Adapter do
   @allowed_request_fields ~w(
     model messages temperature top_p max_tokens max_completion_tokens
     stream stream_options stop frequency_penalty presence_penalty
-    tools tool_choice parallel_tool_calls response_format seed n
+    tools tool_choice parallel_tool_calls response_format seed n modalities audio
     logprobs top_logprobs user reasoning_effort thinking
   )
 
@@ -361,7 +362,7 @@ defmodule DodoRouter.Proxy.Adapter do
       Enum.map(messages, fn msg ->
         msg
         |> Map.take(
-          ~w(role content name tool_calls tool_call_id function_call reasoning_details reasoning_content cache_control)
+          ~w(role content name tool_calls tool_call_id function_call reasoning_details reasoning_content cache_control audio)
         )
         |> normalize_message_content()
         |> migrate_function_call()
@@ -788,6 +789,7 @@ defmodule DodoRouter.Proxy.Adapter do
     cond do
       key in @proxy_overrides -> :replaced_by_proxy
       key in @transport_headers -> :transport
+      String.starts_with?(key, "sec-websocket-") -> :transport
       key in @provider_scoped_headers -> :account_scoped
       key in @non_client_headers -> :not_client_sent
       key in @proxy_fulfilled_headers -> :fulfilled_by_proxy
@@ -897,6 +899,30 @@ defmodule DodoRouter.Proxy.Adapter do
     end)
   end
 
+  @doc "Whether a Chat Completions request supplies, references, or asks for audio."
+  def has_audio?(request) do
+    requests_audio_output?(request) or has_audio_input?(request)
+  end
+
+  @doc false
+  def has_audio_input?(request) do
+    Enum.any?(List.wrap(request["messages"]), fn
+      %{"audio" => audio} when is_map(audio) ->
+        true
+
+      %{"content" => parts} when is_list(parts) ->
+        Enum.any?(parts, &match?(%{"type" => "input_audio"}, &1))
+
+      _ ->
+        false
+    end)
+  end
+
+  @doc false
+  def requests_audio_output?(request) do
+    "audio" in List.wrap(request["modalities"]) or is_map(request["audio"])
+  end
+
   @doc """
   Checks if request uses tools.
   """
@@ -945,7 +971,7 @@ defmodule DodoRouter.Proxy.Adapter do
         true
 
       %{"type" => type}
-      when type in ["image_url", "image", "audio", "file", "video_url", "document"] ->
+      when type in ["image_url", "image", "input_audio", "audio", "file", "video_url", "document"] ->
         false
 
       _ ->
@@ -985,7 +1011,7 @@ defmodule DodoRouter.Proxy.Adapter do
     updated =
       Enum.reject(messages, fn msg ->
         msg["role"] == "assistant" and
-          empty_content?(msg["content"]) and
+          empty_content?(msg["content"]) and is_nil(msg["audio"]) and
           empty_or_nil?(msg["tool_calls"])
       end)
 

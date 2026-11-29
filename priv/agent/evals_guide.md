@@ -43,6 +43,13 @@ to check first — `evaluable`. A log whose stored request body was truncated or
 is not a chat request cannot be replayed; `not_evaluable_because` says which.
 Pick an evaluable one.
 
+For a voice conversation, filter `list_logs` by its `session_id`. Each
+`realtime` turn reports the usage from the provider's `response.done` event.
+A failed connection can also produce an error row. These rows have
+`not_evaluable_because: "realtime_session"` because the router stores usage
+metadata and omits the conversation frames. On Chat Completions requests, large
+audio clips are truncated in stored bodies. An unavailable audio cost is null.
+
 If you already have a logged model call's `x-request-id` response header,
 pass its value as `id` to `get_log`. This finds the exact call even when
 several clients are sending traffic through the same router. A signed-in

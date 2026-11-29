@@ -49,6 +49,18 @@ defmodule DodoRouter.Recordings do
     Repo.get!(Recording, id)
   end
 
+  @doc "The capture window containing a turn on a long-lived connection."
+  def recording_id_at(router_id, at) do
+    Repo.one(
+      from r in Recording,
+        where: r.router_id == ^router_id and r.started_at <= ^at,
+        where: is_nil(r.stopped_at) or r.stopped_at > ^at,
+        order_by: [desc: r.started_at],
+        select: r.id,
+        limit: 1
+    )
+  end
+
   # Ownership-scoped fetch, for the entry points where a recording id
   # triggers spending (benchmark creation): the id arrives as a client
   # param, so it is resolved through the router's owner rather than

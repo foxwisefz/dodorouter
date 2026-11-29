@@ -164,9 +164,15 @@ defmodule DodoRouter.Proxy.FallbackChain do
         final_state
 
       {:error, reason, details} ->
-        # Track midstream fallback info (partial content already sent to client)
+        # A second generation cannot continue a partially delivered waveform.
+        audio_started? =
+          Process.get(:__chain_wire_touched__) == true and
+            Adapter.requests_audio_output?(state.request)
+
         partial_content = details[:partial_content]
-        streamed_to_client = details[:chunks_sent] == true and is_binary(partial_content)
+
+        streamed_to_client =
+          audio_started? or (details[:chunks_sent] == true and is_binary(partial_content))
 
         attempt = %{
           step_id: step.id,
@@ -217,7 +223,9 @@ defmodule DodoRouter.Proxy.FallbackChain do
           :erlang.raise(kind, error, stacktrace)
         end
 
-        should_fallback = should_fallback?(reason, length(rest), state.fail_on_context_overflow)
+        should_fallback =
+          should_fallback?(reason, length(rest), state.fail_on_context_overflow) and
+            not audio_started?
 
         if should_fallback do
           broadcast_step_completed(state.router_id, step, :fallback, latency(start_time))
@@ -339,7 +347,7 @@ defmodule DodoRouter.Proxy.FallbackChain do
         |> apply_passthrough(adapter)
         |> apply_stream_passthrough(state, adapter)
 
-      with {:ok, request} <- prepare_request(request, state, adapter) do
+      with {:ok, request} <- prepare_request(request, state, adapter, step) do
         if state.stream do
           adapter.stream(request, step, api_key, state.send_chunk, state.client_headers)
         else
@@ -350,11 +358,35 @@ defmodule DodoRouter.Proxy.FallbackChain do
     end
   end
 
-  defp prepare_request(request, %{client_format: :responses}, adapter) do
+  defp prepare_request(request, %{client_format: :responses}, adapter, _step) do
     DodoRouter.Proxy.ResponsesRequest.prepare(request, Registry.request_format(adapter))
   end
 
-  defp prepare_request(request, _state, _adapter), do: {:ok, request}
+  defp prepare_request(request, _state, adapter, step) do
+    if Adapter.has_audio?(request) and
+         (Registry.request_format(adapter) != :openai or audio_unsupported?(step, request)) do
+      {:error, :unsupported_chat_audio,
+       %{
+         status: 400,
+         body: "This routing step cannot serve the requested Chat Completions audio."
+       }}
+    else
+      {:ok, request}
+    end
+  end
+
+  defp audio_unsupported?(step, request) do
+    case DodoRouter.Models.get_model_by_id(key_slug_for(step) || step.provider, step.model) do
+      %{metadata: %{"modalities" => directions}} when is_map(directions) ->
+        (is_list(directions["input"]) and "audio" not in directions["input"] and
+           Adapter.has_audio_input?(request)) or
+          (is_list(directions["output"]) and "audio" not in directions["output"] and
+             Adapter.requests_audio_output?(request))
+
+      _unknown ->
+        false
+    end
+  end
 
   # The response half of the same rule. What the provider returned that the IR
   # cannot represent is split off the response before anything logs or reads

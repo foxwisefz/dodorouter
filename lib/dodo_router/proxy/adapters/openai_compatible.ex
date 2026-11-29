@@ -82,8 +82,6 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
     headers = build_headers(api_key, opts)
     payload_size_bytes = Adapter.record_outbound_body(body)
     start_time = FinchTelemetry.mark_request_start()
-    provider = Keyword.get(opts, :provider, "unknown")
-    Process.delete(:"__#{provider}_stream_acc__")
 
     into_fun = fn
       {:data, data}, {req, resp} when resp.status != 200 ->
@@ -110,16 +108,15 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
 
         acc = resp.private.stream_acc
 
-        case parse_sse_chunk(data, acc.sse_buffer) do
+        case Adapter.parse_sse_chunk(data, acc.sse_buffer) do
           {{:chunks, chunks}, buffer} ->
-            send_chunk.(data)
-            acc = Enum.reduce(chunks, acc, &accumulate_chunk(&2, &1))
+            acc = forward_chunks(chunks, send_chunk, acc)
             acc = %{acc | sse_buffer: buffer}
             {:cont, {req, Req.Response.put_private(resp, :stream_acc, acc)}}
 
           {{:chunks_then_done, chunks}, _buffer} ->
-            send_chunk.(data)
-            acc = Enum.reduce(chunks, acc, &accumulate_chunk(&2, &1))
+            acc = forward_chunks(chunks, send_chunk, acc)
+            send_chunk.("data: [DONE]\n\n")
             acc = %{acc | sse_buffer: ""}
             {:halt, {req, Req.Response.put_private(resp, :stream_acc, acc)}}
 
@@ -140,8 +137,6 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
         receive_timeout: Adapter.receive_timeout(),
         into: into_fun
       )
-
-    Process.delete(:"__#{provider}_stream_acc__")
 
     case result do
       {:ok, %Req.Response{status: 200} = resp} ->
@@ -218,53 +213,14 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
     FinchTelemetry.get_upload_ms(start_time)
   end
 
-  defp parse_sse_chunk(data, buffer) do
-    combined = buffer <> data
-    lines = String.split(combined, "\n")
-
-    {complete_lines, buffer} =
-      case List.last(lines) do
-        "" -> {Enum.drop(lines, -1), ""}
-        last when byte_size(last) > 0 -> {Enum.drop(lines, -1), last}
-      end
-
-    complete_lines =
-      complete_lines
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-
-    cond do
-      Enum.any?(complete_lines, &(&1 == "data: [DONE]")) ->
-        chunks =
-          complete_lines
-          |> Enum.filter(&String.starts_with?(&1, "data: "))
-          |> Enum.reject(&(&1 == "data: [DONE]"))
-          |> Enum.map(&parse_data_line/1)
-          |> Enum.reject(&is_nil/1)
-
-        result = if chunks == [], do: :done, else: {:chunks_then_done, chunks}
-        {result, ""}
-
-      true ->
-        chunks =
-          complete_lines
-          |> Enum.filter(&String.starts_with?(&1, "data: "))
-          |> Enum.map(&parse_data_line/1)
-          |> Enum.reject(&is_nil/1)
-
-        result = if chunks == [], do: :skip, else: {:chunks, chunks}
-        {result, buffer}
-    end
+  # Feed each egress a complete SSE event. A large base64 payload may span
+  # many HTTP reads, and the final read contains only the tail of the event.
+  defp forward_chunks(chunks, send_chunk, acc) do
+    Enum.reduce(chunks, acc, fn chunk, acc ->
+      send_chunk.("data: " <> Jason.encode!(chunk) <> "\n\n")
+      accumulate_chunk(acc, chunk)
+    end)
   end
-
-  defp parse_data_line("data: " <> json) do
-    case Jason.decode(json) do
-      {:ok, parsed} -> parsed
-      {:error, _} -> nil
-    end
-  end
-
-  defp parse_data_line(_), do: nil
 
   defp accumulate_chunk(acc, chunk) do
     delta = get_in(chunk, ["choices", Access.at(0), "delta"]) || %{}
@@ -273,6 +229,7 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
 
     acc
     |> update_content(delta)
+    |> update_audio(delta)
     |> update_tool_calls(delta)
     |> maybe_set_finish(finish)
     |> maybe_set_usage(usage)
@@ -283,6 +240,51 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
   end
 
   defp update_content(acc, _), do: acc
+
+  defp update_audio(acc, %{"audio" => delta}) when is_map(delta) do
+    audio =
+      Enum.reduce(delta, Map.get(acc, :audio, %{}), fn
+        {k, part}, audio when k in ["data", "transcript"] and is_binary(part) ->
+          Map.update(audio, k, [part], &[part | &1])
+
+        {k, value}, audio when is_nil(value) or k in ["data", "transcript"] ->
+          audio
+
+        {k, value}, audio ->
+          Map.put(audio, k, value)
+      end)
+
+    Map.put(acc, :audio, audio)
+  end
+
+  defp update_audio(acc, _delta), do: acc
+
+  defp attach_audio(message, %{audio: audio}) do
+    audio =
+      Map.new(audio, fn
+        {"data", parts} -> {"data", join_audio_data(Enum.reverse(parts))}
+        {"transcript", parts} -> {"transcript", parts |> Enum.reverse() |> IO.iodata_to_binary()}
+        metadata -> metadata
+      end)
+
+    Map.put(message, "audio", audio)
+  end
+
+  defp attach_audio(message, _acc), do: message
+
+  defp join_audio_data(parts) do
+    # Each delta encodes its own bytes and can carry trailing padding.
+    decoded = Enum.map(parts, &Base.decode64(&1, padding: false))
+
+    if :error in decoded do
+      IO.iodata_to_binary(parts)
+    else
+      decoded
+      |> Enum.map(fn {:ok, bytes} -> bytes end)
+      |> IO.iodata_to_binary()
+      |> Base.encode64()
+    end
+  end
 
   defp update_tool_calls(acc, %{"tool_calls" => tool_calls}) when is_list(tool_calls) do
     updated =
@@ -330,6 +332,7 @@ defmodule DodoRouter.Proxy.Adapters.OpenAICompatible do
 
     message =
       %{"role" => "assistant", "content" => acc.content}
+      |> attach_audio(acc)
       |> then(fn m ->
         if tool_calls_list != [], do: Map.put(m, "tool_calls", tool_calls_list), else: m
       end)

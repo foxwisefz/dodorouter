@@ -1223,6 +1223,9 @@ defmodule DodoRouterWeb.LogLive.Replay do
   defp blocker_message(:missing_messages),
     do: "The stored request has no messages to replay."
 
+  defp blocker_message(:realtime_session),
+    do: "Realtime logs contain session usage. Replay requires a stored chat request."
+
   defp blocker_message(other), do: "Replay unavailable: #{inspect(other)}"
 
   defp replay_error_message(:provider_key_not_found), do: "That provider key no longer exists."
@@ -1233,7 +1236,7 @@ defmodule DodoRouterWeb.LogLive.Replay do
     do: "The replay ran but its log couldn't be saved."
 
   defp replay_error_message(reason)
-       when reason in [:truncated, :invalid_request_body, :missing_messages],
+       when reason in [:truncated, :invalid_request_body, :missing_messages, :realtime_session],
        do: blocker_message(reason)
 
   defp replay_error_message(other), do: "Replay failed: #{inspect(other)}"

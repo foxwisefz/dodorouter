@@ -22,6 +22,7 @@ Send the router key as `Authorization: Bearer …` or `x-api-key: …`. The key 
 |---|---|---|
 | OpenAI Chat Completions | `$DODO_ROUTER_URL/v1` | `/chat/completions` |
 | OpenAI Responses | `$DODO_ROUTER_URL/v1` | `/responses` |
+| OpenAI Realtime WebSocket | Router root with `wss://` scheme | `/v1/realtime` |
 | Anthropic Messages | `$DODO_ROUTER_URL` | `/v1/messages` |
 
 The dashboard's **Connect your app** panel supplies the complete URL for your client and router. [Run a Python or Node.js example](/docs/api/sdks/).
@@ -49,6 +50,7 @@ Append these paths to `DODO_ROUTER_URL`. Each uses the router API key.
 | POST | `/v1/messages` | Send Anthropic messages and content blocks. [Messages](/docs/api/messages/) |
 | POST | `/v1/messages/count_tokens` | Size an Anthropic prompt. [Count input tokens](/docs/api/messages/#count-input-tokens) |
 | POST | `/v1/responses` | Send text or typed input items. [Responses](/docs/api/responses/) |
+| GET (WebSocket upgrade) | `/v1/realtime` | Exchange live audio with an OpenAI Realtime model. [Realtime audio](/docs/api/realtime/) |
 | GET | `/v1/models` | List this router's model entry. |
 | POST | `/recordings/start` | Start a capture window. [Recordings API](/docs/api/recordings/) |
 | GET | `/recordings/active` | Read the active capture window. |

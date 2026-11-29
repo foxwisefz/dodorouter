@@ -172,3 +172,5 @@ See [OAuth registration troubleshooting](/docs/troubleshooting/#claude-cannot-re
 **Consent works, then the token exchange returns a 500.** The server has no signing key. Everything up to the callback runs unsigned, so a missing key surfaces only at the final step — set `ATTESTO_SIGNING_KEY_PATH` (see [Self-hosting environment variables](/docs/self-hosting/#environment-variables)) and restart.
 
 **Nothing to evaluate.** `list_logs` only shows requests your router actually served, and only some are replayable — `evaluable` and `not_evaluable_because` say which and why. A request whose stored body was truncated cannot be replayed.
+
+Realtime rows report usage per voice turn and errors during connection setup. Filter by session to see them together. The replay blocker `realtime_session` means the log contains metadata and omits the original audio conversation. [Realtime logs](/docs/api/realtime/#routing-and-logs).

@@ -59,6 +59,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
+          "Realtime rows report individual voice turns or connection failures. They carry no replayable conversation. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>
           "row's model, a session's id, or a recording's id back in as filters to see " <>

@@ -75,6 +75,7 @@ defmodule DodoRouterWeb.Router do
     post "/messages", AnthropicProxyController, :create
     post "/messages/count_tokens", AnthropicProxyController, :count_tokens
     post "/responses", ResponsesProxyController, :create
+    get "/realtime", RealtimeProxyController, :connect
   end
 
   # Recordings API - start/stop server-side request capture
