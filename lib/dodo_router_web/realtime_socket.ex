@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.RealtimeSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.RealtimeConnection
+  alias DodoRouterWeb.RealtimeRelay
   require Logger
 
   @impl true
@@ -26,51 +26,23 @@ defmodule DodoRouterWeb.RealtimeSocket do
   end
 
   @impl true
-  def handle_in({data, opcode: :text}, state) do
-    case RealtimeConnection.send_frame(state.upstream, {:text, data}) do
-      {:ok, upstream} -> {:ok, %{state | upstream: upstream}}
-      :error -> upstream_lost(state)
-    end
-  end
+  def handle_in(_frame, nil), do: {:ok, nil}
+
+  def handle_in({data, opcode: :text}, state), do: RealtimeRelay.forward({:text, data}, state)
 
   def handle_in({_data, opcode: :binary}, state),
     do: {:stop, :normal, {1003, "Realtime events must be JSON text."}, state}
 
   @impl true
   def handle_info(_message, nil), do: {:ok, nil}
+  def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
 
-  def handle_info(message, state) do
-    case RealtimeConnection.stream(state.upstream, message) do
-      {:ok, upstream, frames} -> relay(frames, %{state | upstream: upstream}, [])
-      :unknown -> {:ok, state}
-      :error -> upstream_lost(state)
-    end
-  end
-
-  defp relay([], state, []), do: {:ok, state}
-  defp relay([], state, messages), do: {:push, Enum.reverse(messages), state}
-
-  defp relay([{:text, data} = frame | rest], state, messages) do
+  defp on_data({:text, data} = frame, state) do
     observe_response(data, state.on_response_done)
-    relay(rest, state, [frame | messages])
+    {:ok, frame, state}
   end
 
-  defp relay([{:ping, data} | rest], state, messages) do
-    case RealtimeConnection.send_frame(state.upstream, {:pong, data}) do
-      {:ok, upstream} -> relay(rest, %{state | upstream: upstream}, messages)
-      :error -> upstream_lost(state)
-    end
-  end
-
-  defp relay([{:pong, _} | rest], state, messages), do: relay(rest, state, messages)
-
-  defp relay([{:close, code, reason} | _], state, messages),
-    do: {:stop, :normal, {code || 1000, reason || ""}, Enum.reverse(messages), state}
-
-  defp relay([_invalid | _], state, _messages), do: upstream_lost(state)
-
-  defp upstream_lost(state),
-    do: {:stop, :normal, {1011, "Realtime provider disconnected."}, state}
+  defp on_data({:binary, _}, _state), do: :error
 
   defp observe_response(data, on_response_done) do
     # Avoid parsing/copying routine base64 audio deltas. Escaped JSON strings
@@ -87,6 +59,5 @@ defmodule DodoRouterWeb.RealtimeSocket do
   end
 
   @impl true
-  def terminate(_reason, %{upstream: upstream}), do: RealtimeConnection.close(upstream)
-  def terminate(_reason, nil), do: :ok
+  defdelegate terminate(reason, state), to: RealtimeRelay
 end

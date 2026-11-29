@@ -18,7 +18,7 @@ In **Providers**, add a credential for the service you want to use. Then open th
 | OpenAI Codex (ChatGPT) | `openai-codex` | OAuth (device flow, in-app) | Uses your ChatGPT plan's included usage rather than per-token billing; cost tracked as $0 |
 | Anthropic | `anthropic` | x-api-key | Claude models |
 | Anthropic (Claude Pro/Max) | `anthropic_oauth` | Bearer setup-token | Paste a token from `claude setup-token` (run the Claude Code CLI's own command); flat-rate, no per-token cost |
-| Google Gemini | `google` | Query param | Gemini 1.5/2.x family |
+| Google Gemini | `google` | Google API key | Gemini generation models and [Gemini Live audio through the Developer API](/docs/api/gemini-live/) using an AI Studio key |
 | Groq | `groq` | Bearer | Fast inference on open models |
 | Mistral | `mistral` | Bearer | Mistral/Codestral family |
 | Cohere | `cohere` | Bearer | Command family, Cohere's v2 chat API |

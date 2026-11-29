@@ -9,7 +9,7 @@ order: 8.5
 
 A recording groups the generation requests that **start on one router** during a capture window. Requests from every client and session using that router can be included. Use these paths directly under the router root. [Set the URL and router API key](/docs/api/#base-url-authentication).
 
-A Realtime WebSocket can span several capture windows. A window includes the Realtime turns whose `response.done` event arrives during the window. Those rows contain usage metadata and cannot be replayed.
+A voice WebSocket can span several capture windows. A window includes each turn that finishes while the window is open, on OpenAI’s `response.done` or Gemini’s `turnComplete`. These Realtime rows contain usage metadata and cannot be replayed. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/).
 
 ## Start a capture
 

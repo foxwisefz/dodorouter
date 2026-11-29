@@ -43,12 +43,21 @@ to check first — `evaluable`. A log whose stored request body was truncated or
 is not a chat request cannot be replayed; `not_evaluable_because` says which.
 Pick an evaluable one.
 
-For a voice conversation, filter `list_logs` by its `session_id`. Each
-`realtime` turn reports the usage from the provider's `response.done` event.
-A failed connection can also produce an error row. These rows have
+For a voice conversation, filter `list_logs` by its `session_id` and serving
+provider. For example, `list_logs { "session_id": "lesson-42", "provider": "google" }`
+returns that session's Google calls. A `realtime` row represents one finished
+voice turn. OpenAI reports usage in `response.done`. For Gemini Live, `get_log`
+with `logs:read_bodies` returns the terminal status and Google's `usageMetadata`
+at `turnComplete`. An interrupted turn can have missing token counts. A failed
+connection can also produce an error row. These rows have
 `not_evaluable_because: "realtime_session"` because the router stores usage
 metadata and omits the conversation frames. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null.
+
+To send Gemini Live traffic, configure a Google routing step with an AI Studio
+key and a Live model. Point the Google Gen AI SDK at the router root
+(`https://api.dodorouter.com/r/<slug>`) with API version `v1beta` and the
+router's proxy API key. [SDK audio example](https://www.dodorouter.com/docs/api/gemini-live/).
 
 If you already have a logged model call's `x-request-id` response header,
 pass its value as `id` to `get_log`. This finds the exact call even when

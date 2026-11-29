@@ -1,6 +1,6 @@
 defmodule DodoRouter.Models.AudioCost do
   @moduledoc """
-  Prices OpenAI audio usage from disjoint text, audio and cache counts.
+  Prices audio usage from disjoint text, audio and cache counts.
   Returns nil when the provider or catalog omits a necessary breakdown.
   """
 
@@ -24,7 +24,59 @@ defmodule DodoRouter.Models.AudioCost do
     )
   end
 
+  def estimate(%{} = model, :gemini_live, usage) when is_map(usage) do
+    input = usage["promptTokenCount"]
+    output = usage["responseTokenCount"]
+    cached = usage["cachedContentTokenCount"] || 0
+    thoughts = usage["thoughtsTokenCount"] || 0
+
+    # Gemini Live bills thoughts as additional text output. Only add them
+    # when the response breakdown and reported total account for the other tokens.
+    with true <- is_integer(input) and is_integer(output),
+         true <- is_integer(thoughts) and thoughts >= 0,
+         true <-
+           usage["totalTokenCount"] == input + output or
+             (thoughts == 0 and is_nil(usage["totalTokenCount"])),
+         true <- usage["toolUsePromptTokenCount"] in [nil, 0],
+         {:ok, audio_in} <- audio_count(usage["promptTokensDetails"], input),
+         {:ok, audio_out} <- audio_count(usage["responseTokensDetails"], output),
+         {:ok, 0} <- audio_count(usage["cacheTokensDetails"], cached) do
+      total_cost([
+        {input - audio_in - cached, model.input_price_per_million},
+        {cached, model.cache_read_price_per_million},
+        {audio_in, model.audio_input_price_per_million},
+        {audio_out, model.audio_output_price_per_million},
+        {output - audio_out + thoughts, model.output_price_per_million}
+      ])
+    else
+      _ -> nil
+    end
+  end
+
   def estimate(_model, _format, _usage), do: nil
+
+  defp audio_count(nil, 0), do: {:ok, 0}
+
+  defp audio_count(details, total) when is_list(details) do
+    counts =
+      Enum.reduce_while(details, {0, 0}, fn
+        %{"modality" => "TEXT", "tokenCount" => n}, {sum, audio} when is_integer(n) and n >= 0 ->
+          {:cont, {sum + n, audio}}
+
+        %{"modality" => "AUDIO", "tokenCount" => n}, {sum, audio} when is_integer(n) and n >= 0 ->
+          {:cont, {sum + n, audio + n}}
+
+        _, _ ->
+          {:halt, :unknown}
+      end)
+
+    case counts do
+      {^total, audio} -> {:ok, audio}
+      _ -> :unknown
+    end
+  end
+
+  defp audio_count(_, _), do: :unknown
 
   defp cost(%{} = model, input, %{"audio_tokens" => audio_in} = details, output, %{
          "audio_tokens" => audio_out
@@ -52,24 +104,29 @@ defmodule DodoRouter.Models.AudioCost do
         {output - audio_out, model.output_price_per_million},
         {audio_out, model.audio_output_price_per_million}
       ]
-      |> Enum.reduce_while(Decimal.new(0), fn
-        {0, _}, sum ->
-          {:cont, sum}
-
-        {n, %Decimal{} = price}, sum when n > 0 ->
-          {:cont, Decimal.add(sum, Decimal.mult(n, price))}
-
-        _, _ ->
-          {:halt, nil}
-      end)
-      |> case do
-        nil -> nil
-        total -> Decimal.div(total, 1_000_000)
-      end
+      |> total_cost()
     end
   end
 
   defp cost(_, _, _, _, _), do: nil
+
+  defp total_cost(charges) do
+    charges
+    |> Enum.reduce_while(Decimal.new(0), fn
+      {0, _}, sum ->
+        {:cont, sum}
+
+      {n, %Decimal{} = price}, sum when is_integer(n) and n > 0 ->
+        {:cont, Decimal.add(sum, Decimal.mult(n, price))}
+
+      _, _ ->
+        {:halt, nil}
+    end)
+    |> case do
+      nil -> nil
+      total -> Decimal.div(total, 1_000_000)
+    end
+  end
 
   # The catalog has a single cached-input rate. OpenAI publishes that same
   # rate for cached speech and text on GPT-Realtime-2.1.

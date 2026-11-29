@@ -22,6 +22,10 @@ defmodule DodoRouterWeb.Router do
     plug DodoRouterWeb.Plugs.EndUserIdentity
   end
 
+  pipeline :gemini_live_credentials do
+    plug DodoRouterWeb.Plugs.GeminiLiveCredentials
+  end
+
   # The authorization endpoint runs OUR login and consent UI, so it needs a
   # session — but deliberately not the generic :browser pipeline. attesto warns
   # about exactly this: CSRF protection would reject the externally-submitted
@@ -76,6 +80,16 @@ defmodule DodoRouterWeb.Router do
     post "/messages/count_tokens", AnthropicProxyController, :count_tokens
     post "/responses", ResponsesProxyController, :create
     get "/realtime", RealtimeProxyController, :connect
+  end
+
+  # Google SDKs send their router key as a query parameter or Google header.
+  # Normalize it here, then apply the ordinary proxy authorization pipeline.
+  scope "/r/:router_slug/ws", DodoRouterWeb do
+    pipe_through [:gemini_live_credentials, :proxy_api]
+
+    get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+        RealtimeProxyController,
+        :gemini
   end
 
   # Recordings API - start/stop server-side request capture

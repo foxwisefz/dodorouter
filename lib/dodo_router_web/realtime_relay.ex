@@ -1,0 +1,54 @@
+defmodule DodoRouterWeb.RealtimeRelay do
+  @moduledoc false
+
+  alias DodoRouter.Proxy.RealtimeConnection
+
+  def forward(frame, state) do
+    case RealtimeConnection.send_frame(state.upstream, frame) do
+      {:ok, upstream} -> {:ok, %{state | upstream: upstream}}
+      :error -> disconnected(state)
+    end
+  end
+
+  def handle_info(message, state, on_data) do
+    case RealtimeConnection.stream(state.upstream, message) do
+      {:ok, upstream, frames} -> relay(frames, %{state | upstream: upstream}, on_data)
+      :unknown -> {:ok, state}
+      :error -> disconnected(state)
+    end
+  end
+
+  # A read can contain multiple messages followed by a close; flush those
+  # messages to the caller before propagating the provider's close code.
+  def relay(frames, state, on_data, pending \\ [])
+  def relay([], state, _fun, []), do: {:ok, state}
+  def relay([], state, _fun, pending), do: {:push, Enum.reverse(pending), state}
+
+  def relay([{opcode, _} = frame | rest], state, on_data, pending)
+      when opcode in [:text, :binary] do
+    case on_data.(frame, state) do
+      {:ok, out, state} -> relay(rest, state, on_data, [out | pending])
+      :error -> disconnected(state)
+    end
+  end
+
+  def relay([{:ping, data} | rest], state, on_data, pending) do
+    case RealtimeConnection.send_frame(state.upstream, {:pong, data}) do
+      {:ok, upstream} -> relay(rest, %{state | upstream: upstream}, on_data, pending)
+      :error -> disconnected(state)
+    end
+  end
+
+  def relay([{:pong, _} | rest], state, on_data, pending),
+    do: relay(rest, state, on_data, pending)
+
+  def relay([{:close, code, reason} | _], state, _, pending),
+    do: {:stop, :normal, {code || 1000, reason || ""}, Enum.reverse(pending), state}
+
+  def relay([_invalid | _], state, _, _), do: disconnected(state)
+
+  defp disconnected(state), do: {:stop, :normal, {1011, "Realtime provider disconnected."}, state}
+
+  def terminate(_reason, %{upstream: upstream}), do: RealtimeConnection.close(upstream)
+  def terminate(_reason, _state), do: :ok
+end

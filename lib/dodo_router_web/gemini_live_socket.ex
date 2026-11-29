@@ -1,0 +1,176 @@
+defmodule DodoRouterWeb.GeminiLiveSocket do
+  @moduledoc false
+  @behaviour WebSock
+
+  alias DodoRouter.Proxy.RealtimeConnection
+  alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
+  require Logger
+
+  @setup_timeout 10_000
+
+  @impl true
+  def init(initial), do: {:ok, initial}
+
+  # A successful HTTP upgrade only opens Google's transport. The configured
+  # model can still reject setup. Keep each attempt private until setupComplete.
+  def setup(upstream, model, setup, opcode) do
+    model = "models/" <> String.trim_leading(model, "models/")
+    payload = Jason.encode!(%{"setup" => Map.put(setup, "model", model)})
+    deadline = System.monotonic_time(:millisecond) + @setup_timeout
+
+    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {opcode, payload}),
+         {:ok, _, _} = accepted <- await_setup(upstream, deadline) do
+      accepted
+    else
+      _ ->
+        RealtimeConnection.close(upstream)
+        {:error, :setup_rejected}
+    end
+  end
+
+  defp await_setup(upstream, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    with true <- remaining > 0,
+         {:ok, upstream, frames} <- RealtimeConnection.recv(upstream, remaining) do
+      accept_setup(frames, upstream, deadline)
+    end
+  end
+
+  defp accept_setup([], upstream, deadline), do: await_setup(upstream, deadline)
+
+  defp accept_setup([{:ping, ping} | rest], upstream, deadline) do
+    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:pong, ping}) do
+      accept_setup(rest, upstream, deadline)
+    end
+  end
+
+  defp accept_setup([{:pong, _} | rest], upstream, deadline),
+    do: accept_setup(rest, upstream, deadline)
+
+  defp accept_setup([{opcode, data} | _] = frames, upstream, _) when opcode in [:text, :binary] do
+    case Jason.decode(data) do
+      {:ok, %{"setupComplete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
+      {:ok, %{"setup_complete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
+      _ -> :error
+    end
+  end
+
+  defp accept_setup(_, _, _), do: :error
+
+  @impl true
+  def handle_in(_frame, nil), do: {:ok, nil}
+
+  def handle_in({data, opcode: opcode}, %{connect: connect, router_id: router_id}) do
+    with {:ok, %{"setup" => setup} = msg} when is_map(setup) and map_size(msg) == 1 <-
+           Jason.decode(data),
+         {:ok, setup, resume_target} <- GeminiLiveResumption.unwrap(setup, router_id),
+         {:ok, upstream, frames, on_turn, target} <- connect.(setup, opcode, resume_target) do
+      state = %{
+        upstream: upstream,
+        router_id: router_id,
+        target: target,
+        on_turn: on_turn,
+        usage: nil,
+        interrupted: false
+      }
+
+      RealtimeRelay.relay(frames, state, &on_data/2)
+    else
+      {:error, :upstream_unavailable} ->
+        {:stop, :normal, {1011, "Gemini Live setup failed."}, nil}
+
+      :error ->
+        {:stop, :normal, {1008, "Invalid Gemini Live resumption handle."}, nil}
+
+      _ ->
+        {:stop, :normal, {1008, "Send one Gemini Live setup message first."}, nil}
+    end
+  end
+
+  def handle_in({data, opcode: opcode}, state) do
+    case Jason.decode(data) do
+      {:ok, %{"setup" => _}} ->
+        {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
+
+      {:ok, msg} when is_map(msg) ->
+        RealtimeRelay.forward({opcode, data}, state)
+
+      _ ->
+        {:stop, :normal, {1007, "Expected a Gemini Live JSON message."}, state}
+    end
+  end
+
+  @impl true
+  def handle_info(_message, nil), do: {:ok, nil}
+  def handle_info(_message, %{connect: _} = state), do: {:ok, state}
+  def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
+
+  # Most provider frames are unchanged audio chunks. Parse only potential
+  # accounting or resumability events. Escapes may occur in JSON key names.
+  @observed_fields [
+    "usageMetadata",
+    "usage_metadata",
+    "turnComplete",
+    "turn_complete",
+    "interrupted",
+    "sessionResumptionUpdate",
+    "session_resumption_update",
+    "\\"
+  ]
+  defp on_data({opcode, data} = frame, state) do
+    if String.contains?(data, @observed_fields) do
+      with {:ok, message} when is_map(message) <- Jason.decode(data) do
+        state = observe_turn(message, state)
+        update = Map.take(message, ["sessionResumptionUpdate", "session_resumption_update"])
+
+        if map_size(update) == 0 do
+          {:ok, frame, state}
+        else
+          secured =
+            Map.new(update, fn {k, v} ->
+              {k, GeminiLiveResumption.wrap(v, state.router_id, state.target)}
+            end)
+
+          {:ok, {opcode, Jason.encode!(Map.merge(message, secured))}, state}
+        end
+      else
+        _ -> :error
+      end
+    else
+      {:ok, frame, state}
+    end
+  end
+
+  defp observe_turn(message, state) do
+    usage = message["usageMetadata"] || message["usage_metadata"] || state.usage
+    content = message["serverContent"] || message["server_content"] || %{}
+    interrupted = state.interrupted or content["interrupted"] == true
+
+    if (content["turnComplete"] || content["turn_complete"]) == true do
+      report_turn(state.on_turn, usage, if(interrupted, do: "interrupted", else: "completed"))
+      %{state | usage: nil, interrupted: false}
+    else
+      %{state | usage: usage, interrupted: interrupted}
+    end
+  end
+
+  defp report_turn(on_turn, usage, status) do
+    on_turn.(normalize_keys(usage), status)
+  catch
+    _kind, _reason -> Logger.warning("Could not record Gemini Live turn usage")
+  end
+
+  defp normalize_keys(map) when is_map(map) do
+    Map.new(map, fn {key, value} ->
+      {Regex.replace(~r/_([a-z])/, key, fn _, char -> String.upcase(char) end),
+       normalize_keys(value)}
+    end)
+  end
+
+  defp normalize_keys(list) when is_list(list), do: Enum.map(list, &normalize_keys/1)
+  defp normalize_keys(value), do: value
+
+  @impl true
+  defdelegate terminate(reason, state), to: RealtimeRelay
+end

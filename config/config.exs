@@ -190,6 +190,10 @@ config :logger, :error_log,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# The Google Gen AI JS SDK authenticates its Live WebSocket with ?key=.
+# Phoenix logs router parameters before authentication plugs can consume it.
+config :phoenix, :filter_parameters, ["password", "token", "key"]
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

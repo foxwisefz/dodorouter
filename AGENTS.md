@@ -13,12 +13,13 @@ We use `jj` (jujutsu) for version control when possible.
 
 ## Proxy API Endpoints
 
-The proxy supports both **OpenAI** and **Anthropic** API formats. Both endpoints are per-router (scoped under `/r/:router_slug/v1/`):
+The proxy supports **OpenAI**, **Anthropic** and **Gemini Live** clients. Each proxy endpoint is scoped under `/r/:router_slug/`:
 
 - `POST /r/:router_slug/v1/chat/completions` — OpenAI-compatible chat completions (streaming and sync)
 - `POST /r/:router_slug/v1/messages` — Anthropic-compatible messages (streaming and sync)
 - `GET /r/:router_slug/v1/models` — OpenAI-compatible models list
 - `GET /r/:router_slug/v1/realtime` — OpenAI Realtime speech-to-speech WebSocket. Setup uses configured OpenAI Realtime steps. A connected conversation stays on its serving step.
+- `GET /r/:router_slug/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` — native Gemini Live on the Gemini Developer API. The Google Gen AI SDK uses the router root as its base URL. The Gemini credentials plug accepts its header or query key and passes the router key through the usual proxy authentication and billing checks.
 
 The Anthropic endpoint converts incoming Anthropic-format requests to OpenAI format internally, dispatches through the same proxy pipeline, then converts the response back to Anthropic format. This is handled by `AnthropicFormat` and `AnthropicProxyController`. Streaming uses SSE events in Anthropic's format.
 
@@ -743,6 +744,8 @@ same-format preservation (`responses_request_test.exs`).
 **Chat Completions audio.** OpenAI-format adapters must preserve `input_audio` content parts, prior assistant `audio.id`, and the `modalities` and `audio` output options. An adapter that converts to a different wire format must declare it in its registry configuration so the chain can skip incompatible steps before sending audio. Streaming adapters must deliver complete audio delta events across arbitrary HTTP read boundaries. Once an audio-output stream starts, fallback cannot continue its waveform. Exercise a split SSE event through the adapter, chain and usage extraction. Realtime speech-to-speech has its own WebSocket session lifecycle.
 
 ### 3. The response names the provider that answered
+
+**Gemini Live.** Use the Google routing step's key on the upstream WebSocket and its model in the first `setup`. Fallback ends at `setupComplete`. Resumption handles are scoped to the router, provider key and model. Relay native events in both directions. Record one usage snapshot per `turnComplete`, including interrupted turns, and retain only terminal status and usage. Exercise pre-ack fallback, both SDK credential formats, bidirectional audio and the MCP log through the public socket.
 
 Responses ingress also carries the full `reasoning` object, not just its derived
 `reasoning_effort`. The Responses adapter already honors that object; keeping
