@@ -96,7 +96,7 @@ defmodule DodoRouter.Proxy.AdapterHeaderCoverageTest do
       # matches the client's, so a new adapter must state which format it
       # speaks rather than inherit one by accident. Declared, not inferred from
       # endpoint_path: the path is a URL detail that only happens to correlate.
-      known = ~w(openai anthropic responses gemini)a
+      known = ~w(openai anthropic responses gemini cohere)a
 
       for module <- Registry.registered_modules() do
         format = Registry.request_format(module)
@@ -113,6 +113,7 @@ defmodule DodoRouter.Proxy.AdapterHeaderCoverageTest do
       # or a stale path.
       implied = %{
         "/messages" => :anthropic,
+        "/chat" => :cohere,
         "/responses" => :responses,
         "/chat/completions" => :openai
       }

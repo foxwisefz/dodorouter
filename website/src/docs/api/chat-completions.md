@@ -35,6 +35,36 @@ A completed text response includes fields like these. Token counts and model nam
 
 With the OpenAI SDK, use `$DODO_ROUTER_URL/v1` as the base URL and call `chat.completions.create`. For retries of a non-streaming request, reuse its idempotency key. [Python and Node.js examples](/docs/api/sdks/) · [Retry behavior](/docs/api/#idempotency).
 
+## Audio input and output
+
+Choose an OpenAI Chat Completions audio model such as `gpt-audio-1.5` on the routing step. This Python example sends a WAV file and saves the spoken answer. Install the `openai` package and set the router URL and key as shown in the [API reference](/docs/api/#base-url-authentication).
+
+```python
+import base64
+import os
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["DODO_ROUTER_URL"].rstrip("/") + "/v1",
+                api_key=os.environ["DODO_ROUTER_API_KEY"])
+clip = base64.b64encode(Path("input.wav").read_bytes()).decode("ascii")
+result = client.chat.completions.create(
+    model="default", modalities=["text", "audio"],
+    audio={"voice": "alloy", "format": "wav"},
+    messages=[{"role": "user", "content": [
+        {"type": "text", "text": "Answer the question in this clip."},
+        {"type": "input_audio", "input_audio": {"format": "wav", "data": clip}},
+    ]}],
+)
+audio = result.choices[0].message.audio
+Path("reply.wav").write_bytes(base64.b64decode(audio.data))
+print(audio.transcript)
+```
+
+For a text answer to an audio question, omit `audio` and `modalities`. To continue an audio conversation, send the returned `audio.id` on an assistant message while the provider reference is valid. For streaming audio output, request `pcm16`, decode each `choices[0].delta.audio.data` chunk separately, and append the resulting bytes in order. A partially delivered audio stream ends if the provider disconnects. GPT-Realtime-2.1 uses a separate WebSocket endpoint. [Realtime audio](/docs/api/realtime/) · [OpenAI audio guide](https://developers.openai.com/api/docs/guides/audio-chat-completions).
+
+Audio requests skip routing steps whose wire format cannot carry the request or whose catalog entry explicitly excludes the requested audio direction. A custom model with unknown capabilities can still receive the request.
+
 ## Streaming
 
 Set `stream` to `true`. The `-N` switch lets cURL print SSE data as it arrives.

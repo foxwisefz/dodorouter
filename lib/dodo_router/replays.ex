@@ -136,6 +136,9 @@ defmodule DodoRouter.Replays do
         overrides \\ []
       )
 
+  def prepare_request(%RequestLog{call_type: "realtime"}, _model, _effort, _index, _opts),
+    do: {:error, :realtime_session}
+
   def prepare_request(
         %RequestLog{} = source,
         target_model,
@@ -528,6 +531,7 @@ defmodule DodoRouter.Replays do
       Enum.any?(messages, fn message ->
         case message["content"] do
           content when is_binary(content) -> content_truncated?(content)
+          parts when is_list(parts) -> Enum.any?(parts, &truncated_part?/1)
           _ -> false
         end
       end)
@@ -540,6 +544,11 @@ defmodule DodoRouter.Replays do
       (String.starts_with?(content, "[base64 data: ") and
          String.ends_with?(content, "bytes truncated]"))
   end
+
+  defp truncated_part?(%{"type" => "input_audio", "input_audio" => %{"data" => data}})
+       when is_binary(data), do: content_truncated?(data)
+
+  defp truncated_part?(_part), do: false
 
   defp fetch_persisted(request_id) do
     case Logs.get_log_by_request_id(request_id) do

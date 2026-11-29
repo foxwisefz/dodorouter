@@ -222,6 +222,12 @@ defmodule DodoRouter.Proxy do
       end
 
     usage = Adapter.extract_usage(result.final_response || %{})
+
+    usage =
+      if Adapter.has_audio?(request),
+        do: Map.put(usage, :audio_usage, get_in(result.final_response, ["usage"])),
+        else: usage
+
     last_step = List.last(result.attempted_steps)
 
     # Calculate cost using model pricing if available
@@ -360,7 +366,7 @@ defmodule DodoRouter.Proxy do
   end
 
   def build_log_response_body(response, _last_step) do
-    response |> clean_response() |> truncate_body()
+    response |> clean_response() |> truncate_response()
   end
 
   @doc false
@@ -374,6 +380,27 @@ defmodule DodoRouter.Proxy do
   rescue
     _ -> :ok
   end
+
+  defp truncate_response(%{"choices" => choices} = body) when is_list(choices) do
+    {choices, truncated?} =
+      Enum.map_reduce(choices, false, fn
+        %{"message" => %{"audio" => %{"data" => data}}} = choice, _acc
+        when is_binary(data) and byte_size(data) > 1000 ->
+          {put_in(choice, ["message", "audio", "data"], base64_placeholder(data)), true}
+
+        choice, acc ->
+          {choice, acc}
+      end)
+
+    if truncated? do
+      flags = ["response_base64_truncated"]
+      {Map.merge(body, %{"choices" => choices, "_truncation_flags" => flags}), flags}
+    else
+      {body, []}
+    end
+  end
+
+  defp truncate_response(body), do: truncate_body(body)
 
   def truncate_body(nil), do: {nil, []}
 
@@ -420,6 +447,11 @@ defmodule DodoRouter.Proxy do
     {truncated, flags} =
       Enum.reduce(parts, {[], []}, fn part, {acc_parts, acc_flags} ->
         case part do
+          %{"type" => "input_audio", "input_audio" => %{"data" => data}}
+          when is_binary(data) and byte_size(data) > 1000 ->
+            new_part = put_in(part, ["input_audio", "data"], base64_placeholder(data))
+            {[new_part | acc_parts], ["request_base64_truncated" | acc_flags]}
+
           %{"type" => "image_url", "image_url" => %{"url" => "data:" <> _ = url}}
           when byte_size(url) > 1000 ->
             placeholder = "[base64 data: #{byte_size(url)} bytes truncated]"
@@ -474,6 +506,8 @@ defmodule DodoRouter.Proxy do
 
   defp base64?(_), do: false
 
+  defp base64_placeholder(data), do: "[base64 data: #{byte_size(data)} bytes truncated]"
+
   defp clean_response(nil), do: nil
 
   defp clean_response(response) do
@@ -489,26 +523,39 @@ defmodule DodoRouter.Proxy do
   def error_response(attempts) do
     last_attempt = List.last(attempts)
 
-    if last_attempt && last_attempt[:error] == "context_overflow" do
-      {400,
-       %{
-         error: %{
-           message: "Input exceeds context window of this model",
-           type: "invalid_request_error",
-           code: "context_length_exceeded",
-           attempts: length(attempts)
-         }
-       }}
-    else
-      {502,
-       %{
-         error: %{
-           message: "All providers failed",
-           type: "provider_error",
-           last_error: last_attempt[:error],
-           attempts: length(attempts)
-         }
-       }}
+    cond do
+      last_attempt[:error] == "context_overflow" ->
+        {400,
+         %{
+           error: %{
+             message: "Input exceeds context window of this model",
+             type: "invalid_request_error",
+             code: "context_length_exceeded",
+             attempts: length(attempts)
+           }
+         }}
+
+      attempts != [] and Enum.all?(attempts, &(&1[:error] == "unsupported_chat_audio")) ->
+        {400,
+         %{
+           error: %{
+             message: "Configure an audio-capable Chat Completions provider for this router.",
+             type: "invalid_request_error",
+             code: "unsupported_chat_audio",
+             attempts: length(attempts)
+           }
+         }}
+
+      true ->
+        {502,
+         %{
+           error: %{
+             message: "All providers failed",
+             type: "provider_error",
+             last_error: last_attempt[:error],
+             attempts: length(attempts)
+           }
+         }}
     end
   end
 
@@ -624,11 +671,7 @@ defmodule DodoRouter.Proxy do
         step
 
       body ->
-        {truncated, _flags} =
-          body
-          |> clean_response()
-          |> truncate_body()
-
+        {truncated, _flags} = build_log_response_body(body, nil)
         Map.put(step, :response_body, Jason.encode!(truncated))
     end
   end
@@ -712,6 +755,10 @@ defmodule DodoRouter.Proxy do
       end
 
     %{estimated: estimated, list: list}
+  end
+
+  defp cost_from_model(model, %{audio_usage: usage}) do
+    DodoRouter.Models.AudioCost.estimate(model, :chat, usage)
   end
 
   defp cost_from_model(model_struct, usage) do

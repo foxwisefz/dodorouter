@@ -6,7 +6,7 @@ defmodule DodoRouter.Logs.RequestLog do
   @foreign_key_type :binary_id
 
   @statuses ~w(success fallback error)
-  @call_types ~w(completion tool_call tool_enabled_completion)
+  @call_types ~w(completion tool_call tool_enabled_completion realtime)
 
   schema "request_logs" do
     field :request_id, Ecto.UUID

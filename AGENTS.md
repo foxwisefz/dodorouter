@@ -18,6 +18,7 @@ The proxy supports both **OpenAI** and **Anthropic** API formats. Both endpoints
 - `POST /r/:router_slug/v1/chat/completions` — OpenAI-compatible chat completions (streaming and sync)
 - `POST /r/:router_slug/v1/messages` — Anthropic-compatible messages (streaming and sync)
 - `GET /r/:router_slug/v1/models` — OpenAI-compatible models list
+- `GET /r/:router_slug/v1/realtime` — OpenAI Realtime speech-to-speech WebSocket. Setup uses configured OpenAI Realtime steps. A connected conversation stays on its serving step.
 
 The Anthropic endpoint converts incoming Anthropic-format requests to OpenAI format internally, dispatches through the same proxy pipeline, then converts the response back to Anthropic format. This is handled by `AnthropicFormat` and `AnthropicProxyController`. Streaming uses SSE events in Anthropic's format.
 
@@ -738,6 +739,8 @@ anything upstream; retain the original request for a compatible fallback.
 Never let `sanitize_messages` erase roleless items into empty maps. Test sync
 and streaming dispatch, parallel calls, fallback, real adapter builders and
 same-format preservation (`responses_request_test.exs`).
+
+**Chat Completions audio.** OpenAI-format adapters must preserve `input_audio` content parts, prior assistant `audio.id`, and the `modalities` and `audio` output options. An adapter that converts to a different wire format must declare it in its registry configuration so the chain can skip incompatible steps before sending audio. Streaming adapters must deliver complete audio delta events across arbitrary HTTP read boundaries. Once an audio-output stream starts, fallback cannot continue its waveform. Exercise a split SSE event through the adapter, chain and usage extraction. Realtime speech-to-speech has its own WebSocket session lifecycle.
 
 ### 3. The response names the provider that answered
 

@@ -11,6 +11,8 @@ defmodule DodoRouter.Proxy.Adapters.Cohere do
 
   use DodoRouter.Proxy.Adapter.Registry,
     slug: "cohere",
+    request_format: :cohere,
+    endpoint_path: "/chat",
     display_name: "Cohere",
     key_slugs: ["cohere"],
     endpoints: %{

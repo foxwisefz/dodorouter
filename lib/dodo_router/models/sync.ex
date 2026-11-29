@@ -222,7 +222,8 @@ defmodule DodoRouter.Models.Sync do
     end
   end
 
-  defp parse_model(provider_slug, model_id, data) do
+  @doc false
+  def parse_model(provider_slug, model_id, data) do
     cost = data["cost"] || %{}
     limit = data["limit"] || %{}
     modalities = data["modalities"] || %{}
@@ -235,10 +236,16 @@ defmodule DodoRouter.Models.Sync do
       max_output_tokens: limit["output"],
       input_price_per_million: to_decimal(cost["input"]),
       output_price_per_million: to_decimal(cost["output"]),
+      audio_input_price_per_million: to_decimal(cost["input_audio"]),
+      audio_output_price_per_million: to_decimal(cost["output_audio"]),
       cache_read_price_per_million: to_decimal(cost["cache_read"]),
       cache_write_price_per_million: to_decimal(cost["cache_write"]),
       supports_vision: "image" in (modalities["input"] || []),
       supports_audio_input: "audio" in (modalities["input"] || []),
+      supports_audio_output: "audio" in (modalities["output"] || []),
+      # Keep the published directions as evidence for routing. Older catalog
+      # rows default both booleans to false even when a direction was unknown.
+      metadata: %{"modalities" => modalities},
       supports_function_calling: data["tool_call"] == true,
       supports_streaming: true,
       supports_system_messages: true,

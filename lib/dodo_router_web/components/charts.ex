@@ -391,6 +391,7 @@ defmodule DodoRouterWeb.Components.Charts do
   def call_type_name("tool_call"), do: "Tool call"
   def call_type_name("tool_enabled_completion"), do: "Chat + tools"
   def call_type_name("completion"), do: "Chat"
+  def call_type_name("realtime"), do: "Realtime"
   def call_type_name(nil), do: "Chat"
   def call_type_name(other), do: other
 
