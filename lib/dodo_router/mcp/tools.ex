@@ -61,6 +61,7 @@ defmodule DodoRouter.MCP.Tools do
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
           "Realtime rows report OpenAI Realtime or Gemini Live turns and setup failures. " <>
           "Use session_id and provider (openai or google) to find them. Voice turns cannot be replayed. " <>
+          "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>
           "row's model, a session's id, or a recording's id back in as filters to see " <>

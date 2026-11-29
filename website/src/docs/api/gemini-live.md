@@ -11,6 +11,8 @@ Add a **Google Gemini** provider key from Google AI Studio. In the router’s **
 
 ## Send speech and save the reply
 
+To try the model with your microphone in the dashboard, select your Google key and Live model in the Playground. [Playground voice controls](/docs/dashboard/#try-a-live-voice-model).
+
 Install `google-genai` with `python -m pip install google-genai`. Set `DODO_ROUTER_URL` to the HTTPS router root, such as `https://api.dodorouter.com/r/my-agent`, and set `DODO_ROUTER_API_KEY`. This server-side Python example sends a spoken question from `input.wav` and saves Gemini’s answer to `reply.wav`.
 
 ```python

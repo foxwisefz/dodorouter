@@ -142,6 +142,8 @@ defmodule DodoRouterWeb.Router do
   scope "/", DodoRouterWeb do
     pipe_through [:browser, :require_authenticated_user, :require_subscribed_user]
 
+    get "/playground/voice", RealtimeProxyController, :playground
+
     live_session :authenticated,
       on_mount: [
         {DodoRouterWeb.UserAuth, :ensure_authenticated},

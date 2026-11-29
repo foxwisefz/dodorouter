@@ -73,7 +73,17 @@ Open a request's **Evaluations** menu or a recording's **Benchmark this recordin
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 
-Every turn is a real dispatch through the proxy pipeline, so what the model receives is exactly what a client sending that request would have had forwarded, and each turn is stored as a request log with its bodies, fidelity record and cost. Playground turns are filed under the router chosen at the top of the page (**Log under**) but tagged as playground traffic, so they never count toward that router's request, spend or latency figures. The thread itself lives in the page: reload and it starts empty, while its turns remain in the logs.
+### Try a live voice model
+
+Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
+
+The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Live voice logs retain usage and status and omit microphone audio, spoken replies and transcripts.
+
+### Send an audio clip
+
+For an OpenAI Chat Completions audio model such as `gpt-audio-1.5`, attach one WAV or MP3 of up to 5 MB in the composer. Add a question if you like. Select **Spoken reply** to listen to the answer in the thread. You can also type a question and request a spoken reply without attaching audio. The thread holds up to 12 MB of audio. Use **Clear** to start a fresh thread when you reach that limit or want to switch an audio conversation to a text-only model. [Chat Completions audio](/docs/api/chat-completions/#audio-input-and-output).
+
+Playground turns use the selected provider key and can incur provider charges. **Log under** chooses the router that owns these logs. Playground traffic is excluded from the router’s production request, spend and latency figures. Reloading the page starts a fresh thread.
 
 ## Billing
 

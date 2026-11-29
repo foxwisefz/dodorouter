@@ -9,6 +9,8 @@ defmodule DodoRouterWeb.PlaygroundLive do
 
   alias DodoRouter.Models
   alias DodoRouter.Playground
+  alias DodoRouter.Playground.Audio
+  alias DodoRouter.Proxy.{Realtime, RealtimeLog}
   alias DodoRouter.Routers
   alias DodoRouter.Routers.RoutingStep
   alias DodoRouterWeb.ProviderComponents
@@ -32,7 +34,13 @@ defmodule DodoRouterWeb.PlaygroundLive do
       |> assign(:router, List.first(routers))
       |> assign(:targets, targets)
       |> assign(:target_form, to_form(default_target(targets), as: :target))
+      |> assign(:voice_protocol, nil)
+      |> assign(:playground_id, Ecto.UUID.generate())
+      |> assign(:voice_topic, nil)
+      |> assign(:voice_receipts?, false)
+      |> stream(:voice_logs, [])
       |> assign(:facts, nil)
+      |> assign(:chat_audio, %{input: false, output: false})
       |> assign(:composer_form, to_form(%{"text" => ""}, as: :composer))
       |> assign(:system_prompt, "")
       |> assign(:show_system?, false)
@@ -42,6 +50,11 @@ defmodule DodoRouterWeb.PlaygroundLive do
       |> assign(:in_flight, nil)
       |> assign(:totals, empty_totals())
       |> stream(:turns, [])
+      |> allow_upload(:audio,
+        accept: ~w(.mp3 .wav),
+        max_entries: 1,
+        max_file_size: Audio.clip_bytes()
+      )
       |> allow_upload(:images,
         accept: ~w(.png .jpg .jpeg .gif .webp),
         max_entries: @max_images,
@@ -59,7 +72,27 @@ defmodule DodoRouterWeb.PlaygroundLive do
         id -> Enum.find(socket.assigns.routers, &(&1.id == id)) || socket.assigns.router
       end
 
-    {:noreply, assign(socket, :router, router)}
+    {:noreply, socket |> assign(:router, router) |> subscribe_to_voice_turns(router)}
+  end
+
+  defp subscribe_to_voice_turns(socket, nil), do: socket
+
+  defp subscribe_to_voice_turns(socket, router) do
+    topic = RealtimeLog.playground_topic(router.id, socket.assigns.playground_id)
+
+    if connected?(socket) and socket.assigns.voice_topic != topic do
+      if previous = socket.assigns.voice_topic,
+        do: Phoenix.PubSub.unsubscribe(DodoRouter.PubSub, previous)
+
+      Phoenix.PubSub.subscribe(DodoRouter.PubSub, topic)
+
+      socket
+      |> assign(:voice_topic, topic)
+      |> assign(:voice_receipts?, false)
+      |> stream(:voice_logs, [], reset: true)
+    else
+      socket
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -80,7 +113,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
     {:noreply,
      socket
      |> assign(:target_form, to_form(params, as: :target))
-     |> assign_facts()}
+     |> assign_target_capabilities()}
   end
 
   def handle_event("select_router", %{"router_id" => id}, socket) do
@@ -92,6 +125,10 @@ defmodule DodoRouterWeb.PlaygroundLive do
   end
 
   def handle_event("validate_composer", _params, socket), do: {:noreply, socket}
+
+  def handle_event("cancel_audio_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :audio, ref)}
+  end
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket) do
     {:noreply, cancel_upload(socket, :images, ref)}
@@ -105,9 +142,14 @@ defmodule DodoRouterWeb.PlaygroundLive do
     {:noreply, assign(socket, :system_prompt, prompt)}
   end
 
+  def handle_event(action, _, %{assigns: %{voice_protocol: protocol}} = socket)
+      when action in ["send", "ask_again"] and not is_nil(protocol), do: {:noreply, socket}
+
   def handle_event("send", params, socket) do
-    text = params |> get_in(["composer", "text"]) |> to_string() |> String.trim()
-    images = consume_images(socket)
+    composer = params["composer"] || %{}
+    text = String.trim(composer["text"] || "")
+    socket = assign(socket, :composer_form, to_form(composer, as: :composer))
+    entries = socket.assigns.uploads.audio.entries
 
     cond do
       socket.assigns.sending? ->
@@ -121,21 +163,25 @@ defmodule DodoRouterWeb.PlaygroundLive do
            "Create a router first — playground turns are logged under one."
          )}
 
-      text == "" and images == [] ->
+      text == "" and socket.assigns.uploads.images.entries == [] and entries == [] ->
         {:noreply, socket}
+
+      error = chat_audio_error(socket, entries) ->
+        {:noreply, put_flash(socket, :error, error)}
 
       true ->
         user_turn = %{
           id: next_turn_id(),
           role: :user,
           text: text,
-          images: images,
+          images: consume_images(socket),
+          audio: consume_audio(socket),
           sent_to: current_target_label(socket)
         }
 
         {:noreply,
          socket
-         |> assign(:composer_form, to_form(%{"text" => ""}, as: :composer))
+         |> assign(:composer_form, to_form(Map.put(composer, "text", ""), as: :composer))
          |> append_turn(user_turn)
          |> dispatch_turn()}
     end
@@ -148,11 +194,15 @@ defmodule DodoRouterWeb.PlaygroundLive do
     case Enum.reverse(socket.assigns.history) do
       [%{role: :assistant, status: status} = last | _rest]
       when status in [:done, :error] and not socket.assigns.sending? ->
-        {:noreply,
-         socket
-         |> assign(:history, List.delete_at(socket.assigns.history, -1))
-         |> stream_delete(:turns, last)
-         |> dispatch_turn()}
+        if error = chat_audio_error(socket, []) do
+          {:noreply, put_flash(socket, :error, error)}
+        else
+          {:noreply,
+           socket
+           |> assign(:history, List.delete_at(socket.assigns.history, -1))
+           |> stream_delete(:turns, last)
+           |> dispatch_turn()}
+        end
 
       _other ->
         {:noreply, socket}
@@ -186,8 +236,14 @@ defmodule DodoRouterWeb.PlaygroundLive do
       reasoning_effort: form[:reasoning_effort].value
     }
 
+    audio_room = Audio.remaining_bytes(history)
+
     request =
-      Playground.build_request(history, model, system_prompt: socket.assigns.system_prompt)
+      Playground.build_request(history, model,
+        system_prompt: socket.assigns.system_prompt,
+        audio_reference_key: if(socket.assigns.chat_audio.input, do: target.provider_key_id),
+        spoken_reply: spoken_reply?(socket)
+      )
 
     turn_id = next_turn_id()
 
@@ -199,6 +255,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
       reasoning: "",
       model: model,
       provider: target_provider(socket, target.provider_key_id),
+      provider_key_id: target.provider_key_id,
       key_label: current_target_label(socket)
     }
 
@@ -211,11 +268,25 @@ defmodule DodoRouterWeb.PlaygroundLive do
     |> assign(:in_flight, turn_id)
     |> append_turn(placeholder)
     |> start_async(:send_turn, fn ->
-      Playground.send_turn(user, router, target, request, on_delta: on_delta)
+      Playground.send_turn(user, router, target, request,
+        on_delta: on_delta,
+        audio_room: audio_room
+      )
     end)
   end
 
   @impl true
+  def handle_info({:playground_voice_log, summary}, socket) do
+    if socket.assigns.router && summary.router_id == socket.assigns.router.id do
+      {:noreply,
+       socket
+       |> assign(:voice_receipts?, true)
+       |> stream_insert(:voice_logs, summary, at: 0, limit: 8)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:playground_delta, turn_id, delta}, socket) do
     if socket.assigns.in_flight == turn_id do
       {:noreply,
@@ -241,6 +312,8 @@ defmodule DodoRouterWeb.PlaygroundLive do
         Map.merge(turn, %{
           status: :done,
           text: reply.text,
+          audio: reply.audio,
+          audio_notice: reply.audio_notice,
           reasoning: reply.reasoning,
           tool_calls: reply.tool_calls,
           model: reply.model,
@@ -323,6 +396,44 @@ defmodule DodoRouterWeb.PlaygroundLive do
 
   defp next_turn_id, do: "turn-#{System.unique_integer([:positive, :monotonic])}"
 
+  defp spoken_reply?(socket),
+    do: socket.assigns.composer_form[:spoken_reply].value in [true, "true"]
+
+  defp chat_audio_error(socket, entries) do
+    history = socket.assigns.history
+
+    has_input =
+      entries != [] or Enum.any?(history, &(&1.role == :user and not is_nil(&1[:audio])))
+
+    cond do
+      has_input and not socket.assigns.chat_audio.input ->
+        "Choose a model that accepts audio to send this recording, or clear the thread."
+
+      spoken_reply?(socket) and not socket.assigns.chat_audio.output ->
+        "Choose a model that supports spoken replies."
+
+      Enum.any?(
+        entries,
+        &(not &1.done? or String.downcase(Path.extname(&1.client_name)) not in [".wav", ".mp3"])
+      ) ->
+        "Attach one WAV or MP3 file up to 5 MB and wait for its upload to finish."
+
+      Enum.sum_by(entries, & &1.client_size) > Audio.remaining_bytes(history) ->
+        "This thread holds up to 12 MB of audio. Clear it to attach another recording."
+
+      true ->
+        nil
+    end
+  end
+
+  defp consume_audio(socket) do
+    socket
+    |> consume_uploaded_entries(:audio, fn %{path: path}, entry ->
+      {:ok, Audio.from_file(path, entry.client_name)}
+    end)
+    |> List.first()
+  end
+
   defp consume_images(socket) do
     consume_uploaded_entries(socket, :images, fn %{path: path}, entry ->
       data = File.read!(path)
@@ -336,12 +447,14 @@ defmodule DodoRouterWeb.PlaygroundLive do
     end)
   end
 
-  defp empty_totals, do: %{turns: 0, cost_usd: Decimal.new(0), tokens: 0, latency_ms: 0}
+  defp empty_totals,
+    do: %{turns: 0, cost_usd: Decimal.new(0), unpriced: 0, tokens: 0, latency_ms: 0}
 
   defp add_totals(totals, reply) do
     %{
       turns: totals.turns + 1,
       cost_usd: Decimal.add(totals.cost_usd, reply.cost_usd || Decimal.new(0)),
+      unpriced: totals.unpriced + if(is_nil(reply.cost_usd), do: 1, else: 0),
       tokens: totals.tokens + (reply.prompt_tokens || 0) + (reply.completion_tokens || 0),
       latency_ms: totals.latency_ms + (reply.latency_ms || 0)
     }
@@ -358,27 +471,49 @@ defmodule DodoRouterWeb.PlaygroundLive do
   defp default_key_id([%{provider_key: key} | _rest]), do: key.id
   defp default_key_id([]), do: nil
 
-  defp assign_facts(socket) do
+  defp assign_target_capabilities(socket) do
     form = socket.assigns.target_form
     model = String.trim(form[:model].value || "")
+    target = selected_target(socket.assigns.targets, form[:provider_key_id].value)
+    key = target && target.provider_key
+    facts = Playground.model_facts(key, model)
+    protocol = key && Realtime.protocol(key.provider_slug, model)
+    audio = Audio.capabilities(target, model, facts)
+    socket = assign(socket, facts: facts, voice_protocol: protocol, chat_audio: audio)
 
-    facts =
-      case selected_target(socket.assigns.targets, form[:provider_key_id].value) do
-        %{provider_key: key} when model != "" -> Playground.model_facts(key, model)
-        _none -> nil
-      end
-
-    assign(socket, :facts, facts)
+    if spoken_reply?(socket) and not audio.output do
+      composer = Map.put(socket.assigns.composer_form.params, "spoken_reply", "false")
+      assign(socket, :composer_form, to_form(composer, as: :composer))
+    else
+      socket
+    end
   end
 
   defp selected_target(targets, provider_key_id) do
-    Enum.find(targets, &(&1.provider_key.id == provider_key_id)) || List.first(targets)
+    Enum.find(targets, &(&1.provider_key.id == provider_key_id))
   end
 
   defp selected_target_models(targets, provider_key_id) do
     case selected_target(targets, provider_key_id) do
-      nil -> []
-      target -> target.models
+      nil ->
+        []
+
+      target ->
+        # Live models can ship before the pricing catalog lists them. Keep
+        # the catalog's label and price when it does have a matching entry.
+        examples =
+          case target.provider_key.provider_slug do
+            "openai" -> [{"gpt-realtime-2.1", "Live voice"}, {"gpt-audio-1.5", "Chat audio"}]
+            "google" -> [{"gemini-3.8-live", "Live voice"}]
+            _ -> []
+          end
+
+        audio =
+          Enum.map(examples, fn {id, label} ->
+            %{id: id, display_name: label, input_price: nil}
+          end)
+
+        Enum.uniq_by(target.models ++ audio, & &1.id)
     end
   end
 
@@ -450,6 +585,10 @@ defmodule DodoRouterWeb.PlaygroundLive do
   defp plain(nil), do: "?"
   defp plain(%Decimal{} = d), do: d |> Decimal.normalize() |> Decimal.to_string(:normal)
 
+  defp audio_upload_error(:too_large), do: "Audio files can be up to 5 MB."
+  defp audio_upload_error(:too_many_files), do: "Attach one audio file per turn."
+  defp audio_upload_error(_), do: "Choose a WAV or MP3 file."
+
   defp upload_error_text(:too_large), do: "over 5 MB"
   defp upload_error_text(:too_many_files), do: "at most #{@max_images} images"
   defp upload_error_text(:not_accepted), do: "not an image"
@@ -468,7 +607,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
           <div>
             <h1 class="text-2xl font-bold tracking-tight">Playground</h1>
             <p class="text-sm text-base-content/60 mt-1">
-              Talk to any key × model, switch models mid-thread, attach images. Every turn goes through the proxy and is logged.
+              Choose a provider key and model to try a message, an attachment, or a live voice conversation.
             </p>
           </div>
           <form
@@ -568,7 +707,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
                 </datalist>
               </div>
 
-              <div class="w-full md:w-40">
+              <div :if={is_nil(@voice_protocol)} class="w-full md:w-40">
                 <label class="text-xs font-medium text-base-content/50 block mb-1">Reasoning</label>
                 <select
                   name={@target_form[:reasoning_effort].name}
@@ -650,15 +789,56 @@ defmodule DodoRouterWeb.PlaygroundLive do
                   name="system[prompt]"
                   rows="3"
                   phx-debounce="300"
-                  placeholder="Optional. Sent as the system message on every turn."
+                  placeholder={
+                    if @voice_protocol,
+                      do: "Instructions for the next voice conversation.",
+                      else: "Optional. Sent as the system message on every turn."
+                  }
                   class="textarea textarea-sm w-full font-mono text-xs"
                 >{@system_prompt}</textarea>
               </form>
             </div>
           </section>
 
-          <%!-- Thread --%>
-          <section class="rounded-2xl border border-base-300/60 bg-base-100 shadow-sm">
+          <section
+            id="playground-voice-panel"
+            hidden={is_nil(@voice_protocol)}
+            class="rounded-2xl border border-base-300/60 bg-base-100 shadow-sm"
+          >
+            <.voice_controls
+              :if={@voice_protocol}
+              router={@router}
+              form={@target_form}
+              protocol={@voice_protocol}
+              playground_id={@playground_id}
+              instructions={@system_prompt}
+            />
+            <div hidden={not @voice_receipts?} class="border-t border-base-300/60 px-5 py-3">
+              <h3 class="mb-1 text-xs font-medium text-base-content/60">Recent voice turns</h3>
+              <div id="playground-voice-turns" phx-update="stream" class="divide-y divide-base-300/50">
+                <div
+                  :for={{id, log} <- @streams.voice_logs}
+                  id={id}
+                  class="flex flex-wrap items-center gap-3 py-2 text-xs"
+                >
+                  <span class="font-mono">{log.model}</span>
+                  <span :if={log.status == "error"} class="text-error">Failed</span>
+                  <span :if={is_integer(log.total_tokens)}>
+                    {format_tokens(log.total_tokens)} tokens
+                  </span>
+                  <span :if={log.cost_usd}>{format_usd(log.cost_usd)}</span>
+                  <.link navigate={~p"/logs/#{log.id}"} class="link ml-auto">View log</.link>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <%!-- Keep the chat thread mounted across model changes so its streamed turns survive. --%>
+          <section
+            id="playground-chat-panel"
+            hidden={not is_nil(@voice_protocol)}
+            class="rounded-2xl border border-base-300/60 bg-base-100 shadow-sm"
+          >
             <div class="flex items-center justify-between px-4 py-2.5 border-b border-base-300/50">
               <div id="playground-totals" class="flex items-center gap-3 text-xs text-base-content/60">
                 <span :if={@turn_count == 0}>New thread</span>
@@ -667,7 +847,9 @@ defmodule DodoRouterWeb.PlaygroundLive do
                   {pluralize(@totals.turns, "answer")}
                 </span>
                 <span :if={@totals.turns > 0} class="font-mono">
-                  {format_usd(@totals.cost_usd)}
+                  {if @totals.unpriced == 0,
+                    do: format_usd(@totals.cost_usd),
+                    else: "Cost unavailable"}
                 </span>
                 <span :if={@totals.turns > 0} class="font-mono">
                   {format_tokens(@totals.tokens)} tok
@@ -767,6 +949,54 @@ defmodule DodoRouterWeb.PlaygroundLive do
                   {upload_error_text(err)}
                 </p>
 
+                <div
+                  :if={@chat_audio.input or @chat_audio.output or @uploads.audio.entries != []}
+                  class="flex flex-wrap items-center gap-3"
+                >
+                  <label
+                    :if={@chat_audio.input}
+                    id="playground-attach-audio"
+                    for={@uploads.audio.ref}
+                    class="btn btn-ghost btn-xs gap-1.5"
+                    title="Attach one WAV or MP3 file up to 5 MB"
+                  >
+                    <.icon name="hero-musical-note" class="size-4" /> Attach audio
+                    <.live_file_input upload={@uploads.audio} class="sr-only" disabled={@sending?} />
+                  </label>
+                  <.input
+                    :if={@chat_audio.output}
+                    type="checkbox"
+                    field={@composer_form[:spoken_reply]}
+                    id="playground-spoken-reply"
+                    label="Spoken reply"
+                    disabled={@sending?}
+                  />
+                  <div
+                    :if={@uploads.audio.entries != []}
+                    id="playground-pending-audio"
+                    class="text-xs"
+                  >
+                    <div :for={entry <- @uploads.audio.entries} class="flex items-center gap-2">
+                      <span class="break-all">{entry.client_name}</span>
+                      <button
+                        type="button"
+                        phx-click="cancel_audio_upload"
+                        phx-value-ref={entry.ref}
+                        aria-label="Remove audio attachment"
+                        class="btn btn-ghost btn-xs btn-square"
+                      >
+                        <.icon name="hero-x-mark-micro" class="size-3" />
+                      </button>
+                      <span :for={err <- upload_errors(@uploads.audio, entry)} class="text-error">
+                        {audio_upload_error(err)}
+                      </span>
+                    </div>
+                    <p :for={err <- upload_errors(@uploads.audio)} class="text-error">
+                      {audio_upload_error(err)}
+                    </p>
+                  </div>
+                </div>
+
                 <div class="flex items-end gap-2">
                   <label
                     for={@uploads.images.ref}
@@ -806,6 +1036,81 @@ defmodule DodoRouterWeb.PlaygroundLive do
     """
   end
 
+  attr :router, :map, required: true
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :protocol, :atom, required: true
+  attr :playground_id, :string, required: true
+  attr :instructions, :string, required: true
+
+  defp voice_controls(assigns) do
+    model = String.trim(assigns.form[:model].value)
+    key_id = assigns.form[:provider_key_id].value
+
+    params = [
+      router_id: assigns.router.id,
+      provider_key_id: key_id,
+      model: model,
+      playground_id: assigns.playground_id
+    ]
+
+    assigns =
+      assign(assigns,
+        id: "voice-#{assigns.router.id}-#{key_id}-#{model}",
+        model: model,
+        url: ~p"/playground/voice?#{params}"
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      phx-hook="PlaygroundVoice"
+      phx-update="ignore"
+      data-url={@url}
+      data-protocol={@protocol}
+      data-instructions={@instructions}
+      class="space-y-4 p-5 sm:p-6"
+    >
+      <div class="flex items-center gap-3">
+        <span class="grid size-11 place-items-center rounded-xl bg-accent/10 text-accent">
+          <.icon name="hero-microphone" class="size-6" />
+        </span>
+        <div class="min-w-0">
+          <h2 class="text-base font-semibold">Live voice</h2>
+          <p class="break-all font-mono text-xs text-base-content/60">{@model}</p>
+        </div>
+      </div>
+      <p data-voice-status role="status" aria-live="polite" class="text-sm text-base-content/70">
+        Start a conversation to speak through your microphone.
+      </p>
+      <p
+        data-voice-transcript
+        aria-label="Assistant transcript"
+        class="empty:hidden whitespace-pre-wrap break-words border-l-2 border-accent/50 pl-3 text-sm"
+      >
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-voice-start
+          id="playground-start-voice"
+          class="btn btn-primary btn-sm gap-1.5"
+        >
+          <.icon name="hero-microphone" class="size-4" /> Start conversation
+        </button>
+        <button
+          type="button"
+          data-voice-stop
+          id="playground-stop-voice"
+          disabled
+          class="btn btn-outline btn-sm gap-1.5"
+        >
+          <.icon name="hero-stop" class="size-4" /> End conversation
+        </button>
+      </div>
+    </div>
+    """
+  end
+
   attr :id, :string, required: true
   attr :on, :boolean, required: true
   attr :label, :string, required: true
@@ -842,6 +1147,16 @@ defmodule DodoRouterWeb.PlaygroundLive do
             class="h-32 max-w-56 rounded-lg object-cover border border-base-300/60"
           />
         </div>
+        <div :if={@turn[:audio]} class="mb-2">
+          <span class="text-xs">{@turn.audio.name}</span>
+          <audio
+            controls
+            preload="none"
+            src={Audio.source(@turn.audio)}
+            aria-label={@turn.audio.name}
+            class="max-w-full"
+          />
+        </div>
         <p :if={@turn.text != ""} class="text-sm whitespace-pre-wrap break-words">{@turn.text}</p>
       </div>
     </div>
@@ -874,6 +1189,17 @@ defmodule DodoRouterWeb.PlaygroundLive do
           </p>
         </details>
 
+        <audio
+          :if={get_in(@turn, [:audio, :data])}
+          controls
+          preload="none"
+          src={Audio.source(@turn.audio)}
+          aria-label="Spoken reply"
+          class="mb-2 max-w-full"
+        />
+        <p :if={@turn[:audio_notice]} class="mb-1 text-xs text-base-content/60">
+          {@turn.audio_notice}
+        </p>
         <p :if={@turn.status == :error} class="text-sm text-error">{@turn.error}</p>
         <p
           :if={@turn.status != :error and @turn.text != ""}
@@ -888,7 +1214,10 @@ defmodule DodoRouterWeb.PlaygroundLive do
           The model answered with {pluralize(length(@turn.tool_calls), "tool call")} instead of text.
         </p>
         <p
-          :if={@turn.status == :done and @turn.text == "" and (@turn[:tool_calls] || []) == []}
+          :if={
+            @turn.status == :done and @turn.text == "" and !@turn[:audio] and
+              (@turn[:tool_calls] || []) == []
+          }
           class="text-sm text-base-content/40 italic"
         >
           Empty answer.

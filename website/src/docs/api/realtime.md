@@ -13,6 +13,8 @@ For Google Gemini models, connect with the Google Gen AI SDK through the routerâ
 
 ## Send a clip and save the spoken reply
 
+To talk to the model in your browser, choose your OpenAI key and Realtime model in the dashboard Playground. [Playground voice controls](/docs/dashboard/#try-a-live-voice-model).
+
 This Python example uses `websocket-client` and the `DODO_ROUTER_URL` and `DODO_ROUTER_API_KEY` environment variables. Install the client with `python -m pip install websocket-client` and supply a mono, 24 kHz, 16-bit PCM WAV file named `input.wav` with at least 100 ms of speech. It writes a playable `reply.wav`.
 
 ```python

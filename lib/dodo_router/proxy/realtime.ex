@@ -11,22 +11,25 @@ defmodule DodoRouter.Proxy.Realtime do
   @openai_model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
   @gemini_model ~r/\Agemini-(?:[\w.-]+-)?(?:live|native-audio)(?:-[\w.-]+)?\z/
 
-  def steps(router, protocol \\ :openai) do
-    {provider, models} =
-      case protocol do
-        :openai -> {"openai", @openai_model}
-        :gemini -> {"google", @gemini_model}
-      end
+  @doc "Native voice protocol available for this provider key slug and model, or nil."
+  def protocol("openai", model) when is_binary(model),
+    do: if(Regex.match?(@openai_model, model), do: :openai)
 
+  def protocol("google", model) when is_binary(model),
+    do: if(Regex.match?(@gemini_model, model), do: :gemini)
+
+  def protocol(_key_slug, _model), do: nil
+
+  def steps(router, requested_protocol \\ :openai) do
     router
     |> Routers.list_routing_steps()
     |> Enum.filter(fn
       %{
-        provider: ^provider,
-        provider_key: %{provider_slug: ^provider, user_id: owner},
+        provider: provider,
+        provider_key: %{provider_slug: provider, user_id: owner},
         model: model
       } ->
-        owner == router.user_id and Regex.match?(models, model)
+        owner == router.user_id and protocol(provider, model) == requested_protocol
 
       _ ->
         false
