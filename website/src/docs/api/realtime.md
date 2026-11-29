@@ -9,6 +9,8 @@ order: 8.25
 
 Use `wss://api.dodorouter.com/r/{router_slug}/v1/realtime` for a server-to-server speech conversation. Add an **OpenAI** routing step, select an OpenAI API key, and set the model to `gpt-realtime-2.1`. If the model is missing from the picker, enter it under **Custom…**. Send the router API key in the WebSocket handshake. The router selects the upstream model even if the SDK adds a `model` query parameter. [Router authentication](/docs/api/#base-url-authentication) · [OpenAI model reference](https://developers.openai.com/api/docs/models/gpt-realtime-2.1).
 
+For Google Gemini models, connect with the Google Gen AI SDK through the router’s native Gemini Live endpoint. [Gemini Live audio](/docs/api/gemini-live/).
+
 ## Send a clip and save the spoken reply
 
 This Python example uses `websocket-client` and the `DODO_ROUTER_URL` and `DODO_ROUTER_API_KEY` environment variables. Install the client with `python -m pip install websocket-client` and supply a mono, 24 kHz, 16-bit PCM WAV file named `input.wav` with at least 100 ms of speech. It writes a playable `reply.wav`.

@@ -1,5 +1,5 @@
 defmodule DodoRouter.Proxy.RealtimeLog do
-  @moduledoc "Records one usage row per upstream response.done event in a voice session."
+  @moduledoc "Records terminal turns and connection failures for realtime voice sessions."
 
   alias DodoRouter.{BackgroundTask, Logs, Models, Recordings}
   alias DodoRouter.Models.AudioCost
@@ -9,8 +9,28 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     # Keep the usage breakdown and terminal status. A conversation transcript
     # or audio buffer is neither needed for accounting nor replayable here.
     summary = Map.take(response, ["id", "status", "usage"])
-    at = DateTime.utc_now()
-    BackgroundTask.start(fn -> persist(context, summary, at) end)
+    usage = summary["usage"]
+
+    counts = %{
+      prompt_tokens: usage["input_tokens"],
+      completion_tokens: usage["output_tokens"],
+      total_tokens: usage["total_tokens"],
+      cache_read_tokens: get_in(usage, ["input_token_details", "cached_tokens"])
+    }
+
+    record_turn(context, summary, :realtime, usage, counts)
+  end
+
+  def record_gemini_turn(context, usage, status) do
+    counts = %{
+      prompt_tokens: usage["promptTokenCount"],
+      completion_tokens: usage["responseTokenCount"],
+      total_tokens: usage["totalTokenCount"],
+      cache_read_tokens: usage["cachedContentTokenCount"]
+    }
+
+    summary = %{"status" => status, "usageMetadata" => usage}
+    record_turn(context, summary, :gemini_live, usage, counts)
   end
 
   def record_connection_failure(context, [_ | _] = attempts) do
@@ -33,10 +53,8 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end)
   end
 
-  defp persist(context, summary, at) do
-    usage = summary["usage"] || %{}
-    model = Models.get_model_by_id(context.final_provider, context.final_model)
-    cost = AudioCost.estimate(model, :realtime, usage)
+  defp record_turn(context, summary, format, usage, counts) do
+    at = DateTime.utc_now()
 
     status =
       cond do
@@ -45,19 +63,21 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         true -> "success"
       end
 
-    context
-    |> attributes(at)
-    |> Map.merge(%{
-      status: status,
-      prompt_tokens: usage["input_tokens"],
-      completion_tokens: usage["output_tokens"],
-      total_tokens: usage["total_tokens"],
-      cache_read_tokens: get_in(usage, ["input_token_details", "cached_tokens"]),
-      estimated_cost_usd: cost,
-      list_cost_usd: cost,
-      response_body: Jason.encode!(summary)
-    })
-    |> Logs.create_log()
+    BackgroundTask.start(fn ->
+      model = Models.get_model_by_id(context.final_provider, context.final_model)
+      cost = AudioCost.estimate(model, format, usage)
+
+      context
+      |> attributes(at)
+      |> Map.merge(counts)
+      |> Map.merge(%{
+        status: status,
+        estimated_cost_usd: cost,
+        list_cost_usd: cost,
+        response_body: Jason.encode!(summary)
+      })
+      |> Logs.create_log()
+    end)
   end
 
   defp attributes(context, at) do

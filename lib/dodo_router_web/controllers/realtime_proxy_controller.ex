@@ -2,10 +2,16 @@ defmodule DodoRouterWeb.RealtimeProxyController do
   use DodoRouterWeb, :controller
 
   alias DodoRouter.Proxy.{Realtime, RealtimeLog}
-  alias DodoRouterWeb.RealtimeSocket
+  alias DodoRouterWeb.{GeminiLiveSocket, RealtimeSocket}
 
-  def connect(conn, _params) do
+  def connect(conn, _params), do: websocket(conn, :openai)
+  def gemini(conn, _params), do: websocket(conn, :gemini)
+
+  defp websocket(conn, protocol) do
     router = conn.assigns.current_router
+    # ApiAuth already consumed these. Keep router credentials out of the
+    # socket's setup closure and custom session-header attribution.
+    conn = conn |> delete_req_header("authorization") |> delete_req_header("x-api-key")
 
     cond do
       WebSockAdapter.UpgradeValidation.validate_upgrade(conn) != :ok ->
@@ -16,7 +22,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       get_req_header(conn, "idempotency-key") != [] ->
         error(conn, 400, "Idempotency-Key is unsupported on Realtime connections.")
 
-      Map.has_key?(conn.query_params, "call_id") or Map.has_key?(conn.query_params, "intent") ->
+      protocol == :openai and
+          (Map.has_key?(conn.query_params, "call_id") or Map.has_key?(conn.query_params, "intent")) ->
         error(
           conn,
           400,
@@ -24,50 +31,83 @@ defmodule DodoRouterWeb.RealtimeProxyController do
         )
 
       true ->
-        upgrade(conn, router, Realtime.steps(router))
+        upgrade(conn, router, Realtime.steps(router, protocol), protocol)
     end
   end
 
-  defp upgrade(conn, _router, []) do
+  defp upgrade(conn, _router, [], protocol) do
+    family = if protocol == :openai, do: "OpenAI Realtime", else: "Google Gemini Live"
+
     error(
       conn,
       400,
-      "Configure an OpenAI Realtime speech-to-speech model with an OpenAI API key on this router."
+      "Configure a #{family} speech-to-speech model with a matching provider API key on this router."
     )
   end
 
-  defp upgrade(conn, router, steps) do
+  defp upgrade(conn, router, steps, protocol) do
     context = log_context(conn, router)
     headers = conn.req_headers
 
-    # Dial inside the WebSock owner so upstream and downstream share a
-    # lifetime even on HTTP servers that transfer sockets after upgrade.
-    connect = fn ->
-      case Realtime.connect(steps, headers) do
-        {:ok, upstream, step, attempts} ->
-          context =
-            Map.merge(context, %{
-              final_provider: step.provider,
-              final_model: step.model,
-              attempted_steps: attempts
-            })
+    {conn, socket, state} =
+      case protocol do
+        :openai ->
+          connect = fn -> connect_openai(steps, headers, context) end
+          {select_subprotocol(conn), RealtimeSocket, %{connect: connect}}
 
-          {:ok, upstream, &RealtimeLog.record_response(context, &1)}
+        :gemini ->
+          connect = fn setup, opcode, target ->
+            configure = &GeminiLiveSocket.setup(&1, &2, setup, opcode)
+            connect_gemini(steps, headers, context, target, configure)
+          end
 
-        {:error, attempts} ->
-          RealtimeLog.record_connection_failure(context, attempts)
-          {:error, :upstream_unavailable}
+          {conn, GeminiLiveSocket, %{connect: connect, router_id: router.id}}
       end
-    end
 
     conn
-    |> select_subprotocol()
-    |> WebSockAdapter.upgrade(RealtimeSocket, %{connect: connect},
+    |> WebSockAdapter.upgrade(socket, state,
       timeout: 120_000,
       max_frame_size: 24_000_000,
       max_fragmented_message_size: 24_000_000
     )
     |> halt()
+  end
+
+  # Connect from the downstream WebSocket owner so both sockets share a lifetime.
+  defp connect_openai(steps, headers, context) do
+    case Realtime.connect(steps, headers) do
+      {:ok, upstream, step, attempts} ->
+        context = serving_context(context, step, attempts)
+        {:ok, upstream, &RealtimeLog.record_response(context, &1)}
+
+      {:error, attempts} ->
+        connection_failure(context, attempts)
+    end
+  end
+
+  defp connect_gemini(steps, headers, context, target, configure) do
+    case Realtime.connect_gemini(steps, headers, target, configure) do
+      {:ok, {upstream, frames}, step, attempts} ->
+        context = serving_context(context, step, attempts)
+        target = %{provider_key_id: step.provider_key_id, model: step.model}
+        {:ok, upstream, frames, &RealtimeLog.record_gemini_turn(context, &1, &2), target}
+
+      {:error, attempts} ->
+        connection_failure(context, attempts)
+    end
+  end
+
+  defp serving_context(context, step, attempts) do
+    Map.merge(context, %{
+      final_provider: step.provider,
+      final_model: step.model,
+      attempted_steps: attempts
+    })
+  end
+
+  defp connection_failure(context, attempts) do
+    if attempts != [], do: RealtimeLog.record_connection_failure(context, attempts)
+    {:error, :upstream_unavailable}
   end
 
   defp select_subprotocol(conn) do

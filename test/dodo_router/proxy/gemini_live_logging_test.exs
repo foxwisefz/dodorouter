@@ -1,0 +1,97 @@
+defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
+  use DodoRouter.DataCase, async: true
+
+  alias DodoRouter.{Logs, Models, Recordings, Replays, RoutersFixtures}
+  alias DodoRouter.Models.AudioCost
+  alias DodoRouter.Proxy.RealtimeLog
+
+  setup do
+    {router, _} = RoutersFixtures.router_fixture()
+
+    {:ok, model} =
+      Models.create_model(%{
+        provider_slug: "google",
+        model_id: "gemini-3.8-live",
+        display_name: "Gemini Live",
+        input_price_per_million: 2,
+        output_price_per_million: 10,
+        audio_input_price_per_million: 5,
+        audio_output_price_per_million: 20,
+        cache_read_price_per_million: 1
+      })
+
+    context = %{
+      router_id: router.id,
+      final_model: model.model_id,
+      final_provider: "google",
+      session_id: "music-lesson",
+      end_user_id: "student"
+    }
+
+    %{router: router, model: model, context: context}
+  end
+
+  @usage %{
+    "promptTokenCount" => 20,
+    "responseTokenCount" => 10,
+    "totalTokenCount" => 30,
+    "cachedContentTokenCount" => 2,
+    "promptTokensDetails" => [
+      %{"modality" => "AUDIO", "tokenCount" => 15},
+      %{"modality" => "TEXT", "tokenCount" => 5}
+    ],
+    "cacheTokensDetails" => [%{"modality" => "TEXT", "tokenCount" => 2}],
+    "responseTokensDetails" => [%{"modality" => "AUDIO", "tokenCount" => 10}]
+  }
+
+  test "persists a native usage snapshot with audio pricing and capture attribution", ctx do
+    {:ok, recording} = Recordings.start_recording(ctx.router)
+    RealtimeLog.record_gemini_turn(ctx.context, @usage, "completed")
+    [log] = Logs.list_logs(ctx.router)
+
+    assert {log.call_type, log.final_provider, log.final_model} ==
+             {"realtime", "google", ctx.model.model_id}
+
+    assert {log.session_id, log.end_user_id, log.recording_id} ==
+             {"music-lesson", "student", recording.id}
+
+    assert {log.prompt_tokens, log.completion_tokens, log.cache_read_tokens, log.total_tokens} ==
+             {20, 10, 2, 30}
+
+    assert Decimal.equal?(log.estimated_cost_usd, "0.000283")
+    assert Decimal.equal?(log.list_cost_usd, log.estimated_cost_usd)
+
+    assert Jason.decode!(log.response_body) == %{
+             "status" => "completed",
+             "usageMetadata" => @usage
+           }
+
+    assert Replays.replay_blocker(log) == :realtime_session
+  end
+
+  test "interrupted turns with no reported usage keep unknown counts and costs", ctx do
+    RealtimeLog.record_gemini_turn(ctx.context, nil, "interrupted")
+    [log] = Logs.list_logs(ctx.router)
+    assert Jason.decode!(log.response_body)["status"] == "interrupted"
+    assert is_nil(log.total_tokens)
+    assert is_nil(log.estimated_cost_usd)
+  end
+
+  test "an unpriced modality, unitemized tokens or extra usage cannot be priced as text", ctx do
+    image = %{"modality" => "IMAGE", "tokenCount" => 20}
+
+    for usage <- [
+          Map.put(@usage, "promptTokensDetails", [image]),
+          Map.put(@usage, "responseTokenCount", 12),
+          Map.put(@usage, "toolUsePromptTokenCount", 1),
+          Map.delete(@usage, "cacheTokensDetails")
+        ] do
+      assert is_nil(AudioCost.estimate(ctx.model, :gemini_live, usage))
+    end
+  end
+
+  test "Gemini 3.8 Live prices separately reported thoughts at the text output rate", ctx do
+    usage = Map.put(@usage, "thoughtsTokenCount", 2)
+    assert Decimal.equal?(AudioCost.estimate(ctx.model, :gemini_live, usage), "0.000303")
+  end
+end

@@ -59,7 +59,8 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "Realtime rows report individual voice turns or connection failures. They carry no replayable conversation. " <>
+          "Realtime rows report OpenAI Realtime or Gemini Live turns and setup failures. " <>
+          "Use session_id and provider (openai or google) to find them. Voice turns cannot be replayed. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>
           "row's model, a session's id, or a recording's id back in as filters to see " <>
@@ -236,6 +237,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "One request in full. Prompt and response text requires the logs:read_bodies scope; " <>
           "without it those fields come back marked as withheld rather than missing. " <>
+          "For Gemini Live, response_body holds the turn status and Google's usageMetadata when reported. " <>
           "token_attribution buckets the input tokens by what the context was made of " <>
           "(system / tools / history / tool_results with a by_tool split / file_contents) " <>
           "and by cache position — allocated pro-rata against the billed total, so shares " <>

@@ -173,4 +173,4 @@ See [OAuth registration troubleshooting](/docs/troubleshooting/#claude-cannot-re
 
 **Nothing to evaluate.** `list_logs` only shows requests your router actually served, and only some are replayable — `evaluable` and `not_evaluable_because` say which and why. A request whose stored body was truncated cannot be replayed.
 
-Realtime rows report usage per voice turn and errors during connection setup. Filter by session to see them together. The replay blocker `realtime_session` means the log contains metadata and omits the original audio conversation. [Realtime logs](/docs/api/realtime/#routing-and-logs).
+Realtime rows report usage per voice turn and errors during connection setup. Filter `list_logs` by `session_id` and `provider` (`google` for Gemini Live, `openai` for OpenAI Realtime). With `logs:read_bodies`, `get_log` includes Gemini's turn status and reported `usageMetadata`. The replay blocker `realtime_session` means the log contains metadata and omits the original audio conversation. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs) · [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs).

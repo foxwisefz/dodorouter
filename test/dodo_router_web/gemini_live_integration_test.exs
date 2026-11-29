@@ -1,0 +1,256 @@
+defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
+  use DodoRouter.DataCase, async: false
+  @behaviour WebSock
+
+  alias DodoRouter.{AccountsFixtures, ProvidersFixtures, Routers, RoutersFixtures}
+  alias DodoRouter.Agents.Principal
+  alias DodoRouter.Logs.RequestLog
+  alias DodoRouter.MCP.Tools
+  alias DodoRouter.Proxy.RealtimeConnection
+
+  @path "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+  @primary "gemini-2.5-flash-native-audio-preview-12-2025"
+  @backup "gemini-3.1-flash-live-preview"
+  @setup_complete ~s({"setupComplete":{}})
+  @input ~s({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":"AAEC/w=="}}})
+  @output ~s({"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AwQFBg=="}}]}}})
+  @turn_complete ~s({"serverContent":{"turnComplete":true}})
+
+  setup do
+    parent = self()
+
+    provider = fn conn, _ ->
+      send(parent, {:dial, conn.request_path, conn.query_string, conn.req_headers})
+      WebSockAdapter.upgrade(conn, __MODULE__, parent, [])
+    end
+
+    server =
+      start_supervised!({Bandit, plug: provider, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    previous = Application.fetch_env(:dodo_router, :gemini_live_url)
+    Application.put_env(:dodo_router, :gemini_live_url, "ws://127.0.0.1:#{port}" <> @path)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:dodo_router, :gemini_live_url, value)
+        :error -> Application.delete_env(:dodo_router, :gemini_live_url)
+      end
+    end)
+
+    user = AccountsFixtures.user_fixture()
+    {router, router_key} = RoutersFixtures.router_fixture(user)
+    port = DodoRouterWeb.Endpoint.config(:http) |> Keyword.fetch!(:port)
+    url = "ws://127.0.0.1:#{port}/r/#{router.slug}" <> @path
+    principal = Principal.from_oauth(%{scope: ["logs:read", "logs:read_bodies"]}, user)
+    %{user: user, principal: principal, router: router, router_key: router_key, url: url}
+  end
+
+  test "SDK query authentication, setup fallback, binary audio and turn accounting reach MCP",
+       ctx do
+    add_step(ctx, @primary, "primary-provider-secret")
+    add_step(ctx, @backup, "backup-provider-secret")
+    session = "voice-session-7"
+    headers = [{"x-session-id", session}, {"x-dodo-user-id", "listener"}, {"x-trace-id", "abc"}]
+
+    {:ok, client} = RealtimeConnection.connect(ctx.url <> "?key=" <> ctx.router_key, headers)
+
+    setup = %{
+      "model" => "models/other-model",
+      "generationConfig" => %{"responseModalities" => ["AUDIO"]},
+      "systemInstruction" => %{"parts" => [%{"text" => "Repeat what you hear"}]}
+    }
+
+    {:ok, client} =
+      RealtimeConnection.send_frame(client, {:binary, Jason.encode!(%{"setup" => setup})})
+
+    primary = assert_provider_setup(setup, @primary, "primary-provider-secret", ctx.router_key)
+    send(primary, {:reject_setup, "model unavailable"})
+    backup = assert_provider_setup(setup, @backup, "backup-provider-secret", ctx.router_key)
+    send(backup, {:reply, {:binary, @setup_complete}})
+    {client, [{:binary, @setup_complete}]} = receive_frames(client, :setup)
+
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, @input})
+    assert_receive {:upstream_frame, ^backup, :text, @input}, 2_000
+
+    # Google can attach usage to a separate event, before the logical end of a turn.
+    usage =
+      Jason.encode!(%{
+        "usageMetadata" => %{
+          "promptTokenCount" => 6,
+          "responseTokenCount" => 3,
+          "totalTokenCount" => 9,
+          "promptTokensDetails" => [%{"modality" => "AUDIO", "tokenCount" => 6}],
+          "responseTokensDetails" => [%{"modality" => "AUDIO", "tokenCount" => 3}]
+        }
+      })
+
+    # Another turn reports zero output and uses protobuf's native snake_case names.
+    next_turn =
+      Jason.encode!(%{
+        "server_content" => %{"turn_complete" => true},
+        "usage_metadata" => %{
+          "prompt_token_count" => 11,
+          "response_token_count" => 0,
+          "total_token_count" => 11
+        }
+      })
+
+    frames = [{:binary, @output}, {:text, usage}, {:text, @turn_complete}, {:binary, next_turn}]
+    send(backup, {:finish, frames})
+    {client, received} = receive_frames(client, :close)
+    assert received == frames ++ [{:close, 1000, "finished"}]
+    RealtimeConnection.close(client)
+
+    assert {:ok, %{total: 2, logs: logs}, _} =
+             Tools.call(ctx.principal, "list_logs", %{"session_id" => session})
+
+    assert Enum.sort(Enum.map(logs, &{&1.prompt_tokens, &1.completion_tokens, &1.total_tokens})) ==
+             [{6, 3, 9}, {11, 0, 11}]
+
+    for summary <- logs do
+      assert summary.status == "fallback"
+      assert summary.provider == "google"
+      assert summary.model == @backup
+      assert summary.call_type == "realtime"
+      assert summary.end_user_id == "listener"
+      assert summary.not_evaluable_because == "realtime_session"
+
+      assert {:ok, detail, %{returned_bodies: true}} =
+               Tools.call(ctx.principal, "get_log", %{"id" => summary.id})
+
+      assert detail.response_body != nil
+      row = Repo.get!(RequestLog, summary.id)
+      assert [%{"status" => "error"}, %{"status" => "success"}] = row.attempted_steps
+
+      stored =
+        Jason.encode!([
+          detail.response_body,
+          row.attempted_steps,
+          row.fidelity_changes,
+          row.request_headers
+        ])
+
+      for secret <- [
+            ctx.router_key,
+            "primary-provider-secret",
+            "backup-provider-secret",
+            "AAEC/w==",
+            "AwQFBg=="
+          ] do
+        refute stored =~ secret
+      end
+    end
+  end
+
+  test "accepts the Python SDK header and refuses audio sent before setup", ctx do
+    add_step(ctx, @primary, "provider-secret")
+    {:ok, client} = RealtimeConnection.connect(ctx.url, [{"x-goog-api-key", ctx.router_key}])
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, @input})
+    {client, frames} = receive_frames(client, :close)
+    assert {:close, code, _} = List.last(frames)
+    assert code != 1000
+    refute_received {:dial, _, _, _}
+    RealtimeConnection.close(client)
+  end
+
+  test "a resumed session returns to its original Google key and model", ctx do
+    add_step(ctx, @primary, "primary-key")
+    add_step(ctx, @backup, "backup-key")
+    headers = [{"x-goog-api-key", ctx.router_key}, {"x-trace-id", "abc"}]
+    setup = %{"sessionResumption" => %{}}
+
+    {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, Jason.encode!(%{setup: setup})})
+    primary = assert_provider_setup(setup, @primary, "primary-key", ctx.router_key)
+    send(primary, {:reject_setup, "try another model"})
+    backup = assert_provider_setup(setup, @backup, "backup-key", ctx.router_key)
+
+    update = %{
+      "sessionResumptionUpdate" => %{"resumable" => true, "newHandle" => "google-handle"}
+    }
+
+    send(backup, {:finish, [{:text, @setup_complete}, {:text, Jason.encode!(update)}]})
+
+    {client, [{:text, @setup_complete}, {:text, data}, {:close, 1000, _}]} =
+      receive_frames(client, :close)
+
+    RealtimeConnection.close(client)
+    token = Jason.decode!(data)["sessionResumptionUpdate"]["newHandle"]
+    refute token == "google-handle"
+
+    {:ok, resumed} = RealtimeConnection.connect(ctx.url, headers)
+    new_setup = %{"sessionResumption" => %{"handle" => token}}
+
+    {:ok, resumed} =
+      RealtimeConnection.send_frame(resumed, {:text, Jason.encode!(%{setup: new_setup})})
+
+    provider_setup = %{"sessionResumption" => %{"handle" => "google-handle"}}
+    backup = assert_provider_setup(provider_setup, @backup, "backup-key", ctx.router_key)
+    send(backup, {:finish, [{:text, @setup_complete}]})
+    {resumed, [{:text, @setup_complete}, {:close, 1000, _}]} = receive_frames(resumed, :close)
+    RealtimeConnection.close(resumed)
+  end
+
+  defp assert_provider_setup(original, model, key, router_key) do
+    assert_receive {:dial, @path, "", headers}, 2_000
+    assert {"x-goog-api-key", key} in headers
+    assert {"x-trace-id", "abc"} in headers
+    refute List.keymember?(headers, "authorization", 0)
+    refute inspect(headers) =~ router_key
+    assert_receive {:upstream_frame, pid, opcode, data}, 2_000
+    assert opcode in [:text, :binary]
+    assert Jason.decode!(data) == %{"setup" => Map.put(original, "model", "models/" <> model)}
+    pid
+  end
+
+  defp receive_frames(client, until, collected \\ []) do
+    receive do
+      message when elem(message, 0) in [:tcp, :realtime_initial_data] ->
+        assert {:ok, client, frames} = RealtimeConnection.stream(client, message)
+        received = collected ++ frames
+
+        if Enum.any?(frames, fn
+             {:close, _, _} -> true
+             {_opcode, @setup_complete} -> until == :setup
+             _ -> false
+           end) do
+          {client, received}
+        else
+          receive_frames(client, until, received)
+        end
+    after
+      2_000 -> flunk("Timed out waiting for Gemini #{until}, received #{inspect(collected)}")
+    end
+  end
+
+  defp add_step(ctx, model, secret) do
+    key =
+      ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "google", label: model})
+
+    ProvidersFixtures.seed_secrets_cache(ctx.user.id, key.key_ref, secret)
+
+    {:ok, _} =
+      Routers.create_routing_step(ctx.router, %{
+        provider: "google",
+        provider_key_id: key.id,
+        model: model
+      })
+  end
+
+  @impl WebSock
+  def init(parent), do: {:ok, parent}
+
+  @impl WebSock
+  def handle_in({data, opcode: opcode}, parent) do
+    send(parent, {:upstream_frame, self(), opcode, data})
+    {:ok, parent}
+  end
+
+  @impl WebSock
+  def handle_info({:reply, frame}, parent), do: {:push, frame, parent}
+  def handle_info({:reject_setup, reason}, parent), do: {:stop, :normal, {1008, reason}, parent}
+
+  def handle_info({:finish, frames}, parent),
+    do: {:stop, :normal, {1000, "finished"}, frames, parent}
+end

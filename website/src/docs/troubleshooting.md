@@ -40,6 +40,8 @@ Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are i
 
 ### Audio requests fail during setup
 
+For Gemini Live, set the Google Gen AI SDK base URL to the router root, use API version `v1beta` and supply the router key to the SDK. Check that a Google routing step has an AI Studio key with access to the configured Live model. On a raw WebSocket, send one `setup` message and wait for `setupComplete` before streaming audio. [Gemini Live setup](/docs/api/gemini-live/).
+
 For `gpt-realtime-2.1`, use the router’s `/v1/realtime` WebSocket URL. HTTP `426` means the server needs a WebSocket upgrade. HTTP `400` can mean the chain lacks an eligible OpenAI Realtime step, or that the request supplied an unsupported option such as an idempotency key. If the socket opens and reports `upstream_unavailable`, check the provider key and the model access on each eligible step. [Realtime setup](/docs/api/realtime/).
 
 For a WAV or MP3 sent to `/v1/chat/completions`, choose a Chat Completions audio model such as `gpt-audio-1.5`. An `unsupported_chat_audio` error means the routing chain has no step that can carry this request in Chat Completions format. [Audio request example](/docs/api/chat-completions/#audio-input-and-output).

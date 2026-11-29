@@ -1,24 +1,32 @@
 defmodule DodoRouter.Proxy.Realtime do
-  @moduledoc "Selects configured speech-to-speech models for an OpenAI Realtime WebSocket."
+  @moduledoc "Selects configured speech-to-speech models for native OpenAI and Gemini WebSockets."
 
   alias DodoRouter.{Providers, Routers}
   alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection}
 
-  @endpoint "wss://api.openai.com/v1/realtime"
+  @openai_endpoint "wss://api.openai.com/v1/realtime"
+  @gemini_endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   # The audio modality also covers Chat Completions, transcription and translation
   # models. Those models cannot serve a speech-to-speech Realtime session.
-  @model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
+  @openai_model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
+  @gemini_model ~r/\Agemini-(?:[\w.-]+-)?(?:live|native-audio)(?:-[\w.-]+)?\z/
 
-  def steps(router) do
+  def steps(router, protocol \\ :openai) do
+    {provider, models} =
+      case protocol do
+        :openai -> {"openai", @openai_model}
+        :gemini -> {"google", @gemini_model}
+      end
+
     router
     |> Routers.list_routing_steps()
     |> Enum.filter(fn
       %{
-        provider: "openai",
-        provider_key: %{provider_slug: "openai", user_id: owner},
+        provider: ^provider,
+        provider_key: %{provider_slug: ^provider, user_id: owner},
         model: model
       } ->
-        owner == router.user_id and Regex.match?(@model, model)
+        owner == router.user_id and Regex.match?(models, model)
 
       _ ->
         false
@@ -26,22 +34,52 @@ defmodule DodoRouter.Proxy.Realtime do
   end
 
   def connect(steps, client_headers, dial \\ &RealtimeConnection.connect/2) do
-    endpoint = Application.get_env(:dodo_router, :openai_realtime_url, @endpoint)
+    endpoint = Application.get_env(:dodo_router, :openai_realtime_url, @openai_endpoint)
 
+    connect_steps(
+      steps,
+      fn step -> endpoint <> "?" <> URI.encode_query(%{"model" => step.model}) end,
+      fn _step, url, api_key ->
+        headers =
+          Adapter.build_forwarded_headers(client_headers, [
+            {"authorization", "Bearer " <> api_key}
+          ])
+
+        dial.(url, headers)
+      end
+    )
+  end
+
+  def connect_gemini(steps, client_headers, target, setup) do
+    endpoint = Application.get_env(:dodo_router, :gemini_live_url, @gemini_endpoint)
+
+    steps
+    |> resume_steps(target)
+    |> connect_steps(fn _step -> endpoint end, fn step, url, api_key ->
+      headers = Adapter.build_forwarded_headers(client_headers, [{"x-goog-api-key", api_key}])
+
+      with {:ok, conn} <- RealtimeConnection.connect(url, headers),
+           {:ok, upstream, frames} <- setup.(conn, step.model) do
+        {:ok, {upstream, frames}}
+      end
+    end)
+  end
+
+  defp resume_steps(steps, nil), do: steps
+
+  defp resume_steps(steps, %{model: model, provider_key_id: id}),
+    do: Enum.filter(steps, &(&1.model == model and &1.provider_key_id == id))
+
+  defp connect_steps(steps, endpoint_for, connect) do
     Enum.reduce_while(steps, {:error, []}, fn step, {:error, previous} ->
       started = System.monotonic_time(:millisecond)
-      url = endpoint <> "?" <> URI.encode_query(%{"model" => step.model})
+      url = endpoint_for.(step)
       Fidelity.reset()
 
       result =
         case Providers.resolve_api_key(step.provider_key) do
           api_key when is_binary(api_key) and api_key != "" ->
-            headers =
-              Adapter.build_forwarded_headers(client_headers, [
-                {"authorization", "Bearer " <> api_key}
-              ])
-
-            dial.(url, headers)
+            connect.(step, url, api_key)
 
           _ ->
             {:error, :missing_key}

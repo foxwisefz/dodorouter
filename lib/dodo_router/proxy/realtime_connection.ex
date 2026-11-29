@@ -6,6 +6,7 @@ defmodule DodoRouter.Proxy.RealtimeConnection do
   """
 
   alias Mint.{HTTP, WebSocket}
+  require Mint.HTTP
 
   @timeout 10_000
   # Cap the data held while waiting for a complete provider event, including
@@ -106,6 +107,17 @@ defmodule DodoRouter.Proxy.RealtimeConnection do
       {:ok, http, [{:data, _, data}]} -> decode(%{conn | http: http}, data)
       :unknown -> :unknown
       _ -> :error
+    end
+  end
+
+  # During protocol setup the owner can await a provider reply without
+  # consuming any queued messages from the downstream client's socket.
+  def recv(%{http: http, ref: ref} = conn, timeout) do
+    receive do
+      {:realtime_initial_data, ^ref, _} = message -> stream(conn, message)
+      message when HTTP.is_connection_message(http, message) -> stream(conn, message)
+    after
+      timeout -> :error
     end
   end
 
