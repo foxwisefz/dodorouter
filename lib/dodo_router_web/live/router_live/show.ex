@@ -131,14 +131,23 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   @impl true
-  def handle_event("set_api_format", %{"format" => format}, socket)
-      when format in ~w(openai_chat openai_responses anthropic) do
-    {:noreply, assign(socket, :api_format, format)}
+  def handle_event("set_api_format", %{"format" => format}, socket) do
+    if List.keymember?(Connect.formats(), format, 0) do
+      clients = Connect.clients(format)
+      language = socket.assigns.code_language
+      {selected, _} = List.keyfind(clients, language, 0) || hd(clients)
+      {:noreply, assign(socket, api_format: format, code_language: selected)}
+    else
+      {:noreply, socket}
+    end
   end
 
-  def handle_event("set_code_language", %{"language" => language}, socket)
-      when language in ~w(curl python node) do
-    {:noreply, assign(socket, :code_language, language)}
+  def handle_event("set_code_language", %{"language" => language}, socket) do
+    if List.keymember?(Connect.clients(socket.assigns.api_format), language, 0) do
+      {:noreply, assign(socket, :code_language, language)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event(event, _params, socket) when event in ~w(set_api_format set_code_language) do

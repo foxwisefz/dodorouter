@@ -1,6 +1,26 @@
 defmodule DodoRouterWeb.RouterLive.Connect do
   use DodoRouterWeb, :html
 
+  alias DodoRouterWeb.RouterLive.AudioExamples
+
+  @formats [
+    {"openai_chat", "OpenAI Chat"},
+    {"openai_responses", "OpenAI Responses"},
+    {"anthropic", "Anthropic Messages"},
+    {"openai_realtime", "OpenAI Realtime"},
+    {"gemini_live", "Gemini Live"},
+    {"chat_audio", "Chat audio clips"}
+  ]
+  @live_formats ~w(openai_realtime gemini_live)
+  @sdk_clients [{"python", "Python"}, {"node", "Node.js"}]
+
+  def formats, do: @formats
+
+  def clients(format) when format in @live_formats,
+    do: [{"websocket", "WebSocket CLI"} | @sdk_clients]
+
+  def clients(_format), do: [{"curl", "cURL"} | @sdk_clients]
+
   attr :router, :map, required: true
   attr :format, :string, required: true
   attr :language, :string, required: true
@@ -21,6 +41,9 @@ defmodule DodoRouterWeb.RouterLive.Connect do
         >
           <span class="flex items-center gap-2 text-lg font-semibold tracking-tight group-hover:text-primary">
             <.icon name="hero-code-bracket" class="size-5 text-primary" /> Connect your app
+          </span>
+          <span :if={@collapsed} class="ml-auto mr-1 text-xs font-normal text-base-content/60">
+            HTTP &amp; voice APIs
           </span>
           <.icon
             name="hero-chevron-down"
@@ -65,11 +88,21 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     root = DodoRouterWeb.Endpoint.url() <> "/r/" <> assigns.router.slug
     url = connection_url(assigns.format, assigns.language, root)
 
+    socket_url =
+      if assigns.format in @live_formats, do: connection_url(assigns.format, "websocket", root)
+
     assigns =
       assign(assigns,
         url: url,
+        socket_url: socket_url,
+        url_label:
+          cond do
+            url == socket_url -> "WebSocket URL"
+            assigns.language == "curl" -> "Request URL"
+            true -> "SDK base URL"
+          end,
         snippet: String.trim_trailing(snippet(assigns.format, assigns.language, url)),
-        install: install_command(assigns.format, assigns.language),
+        install: install_command(assigns.format, assigns.language, url),
         key_check:
           ~s(curl -i "#{root}/v1/models" \\\n  -H "Authorization: Bearer $DODO_ROUTER_API_KEY")
       )
@@ -78,16 +111,10 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     <div class="mt-3 space-y-4">
       <div class="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <fieldset class="min-w-0">
-          <legend class="mb-1.5 text-sm font-medium">API format</legend>
+          <legend class="mb-1.5 text-sm font-medium">API</legend>
           <div class="grid grid-cols-3 gap-1 rounded-lg bg-base-200 p-1">
             <button
-              :for={
-                {format, label} <- [
-                  {"openai_chat", "OpenAI Chat"},
-                  {"openai_responses", "OpenAI Responses"},
-                  {"anthropic", "Anthropic Messages"}
-                ]
-              }
+              :for={{format, label} <- formats()}
               id={"connect-format-#{format}"}
               type="button"
               phx-click="set_api_format"
@@ -103,9 +130,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           <legend class="mb-1.5 text-sm font-medium">Client</legend>
           <div class="grid grid-cols-3 gap-1 rounded-lg bg-base-200 p-1">
             <button
-              :for={
-                {language, label} <- [{"curl", "cURL"}, {"python", "Python"}, {"node", "Node.js"}]
-              }
+              :for={{language, label} <- clients(@format)}
               id={"connect-client-#{language}"}
               type="button"
               phx-click="set_code_language"
@@ -119,15 +144,13 @@ defmodule DodoRouterWeb.RouterLive.Connect do
         </fieldset>
       </div>
 
-      <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
-        <div class="min-w-0 flex-1">
-          <p id="connect-url-label" class="mb-0.5 text-xs font-medium text-base-content/70">
-            {if @language == "curl", do: "Request URL", else: "SDK base URL"}
-          </p>
-          <code id="connect-url" class="select-all break-all text-sm">{@url}</code>
-        </div>
-        <.copy_button id="copy-connect-url" text={@url} label="Copy URL" />
-      </div>
+      <.url_row id="connect-url" label={@url_label} url={@url} />
+      <.url_row
+        :if={@socket_url && @socket_url != @url}
+        id="websocket-url"
+        label="WebSocket URL"
+        url={@socket_url}
+      />
 
       <div id="connect-credentials" class="space-y-1 text-sm text-base-content/75">
         <p>
@@ -138,13 +161,42 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           >
             API key for this router</.link>.
         </p>
-        <p :if={@install}>Install the SDK with <code class="text-base-content">{@install}</code>.</p>
+        <p :if={@format == "openai_realtime"}>
+          Choose an OpenAI Realtime model such as <code>gpt-realtime-2.1</code>
+          on a routing step.
+          <a class="link link-primary" href="https://www.dodorouter.com/docs/api/realtime/">
+            Stream audio with OpenAI Realtime
+          </a>
+        </p>
+        <p :if={@format == "gemini_live"}>
+          On a Google routing step, select an AI Studio key and a Live model such as <code>gemini-3.8-live</code>.
+          <a class="link link-primary" href="https://www.dodorouter.com/docs/api/gemini-live/">
+            Stream audio with Gemini Live
+          </a>
+        </p>
+        <p :if={@format == "chat_audio"}>
+          Choose a Chat Completions audio model such as <code>gpt-audio-1.5</code>.
+          <a
+            class="link link-primary"
+            href="https://www.dodorouter.com/docs/api/chat-completions/#audio-input-and-output"
+          >
+            Send a clip and save spoken audio
+          </a>
+        </p>
+        <p :if={@install}>
+          Install the client with <code class="text-base-content">{@install}</code>.
+        </p>
       </div>
 
       <div class="overflow-hidden rounded-lg border border-base-300">
         <div class="flex items-center justify-between gap-2 border-b border-base-300 bg-base-200/60 px-3">
           <span class="font-mono text-xs font-medium text-base-content/70">
-            {%{"curl" => "Terminal", "python" => "example.py", "node" => "example.mjs"}[@language]}
+            {%{
+              "curl" => "Terminal",
+              "websocket" => "Terminal",
+              "python" => "example.py",
+              "node" => "example.mjs"
+            }[@language]}
           </span>
           <.copy_button id="copy-snippet" text={@snippet} label="Copy request example" />
         </div>
@@ -186,8 +238,25 @@ defmodule DodoRouterWeb.RouterLive.Connect do
   end
 
   attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :url, :string, required: true
+
+  defp url_row(assigns) do
+    ~H"""
+    <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
+      <div class="min-w-0 flex-1">
+        <p id={@id <> "-label"} class="mb-0.5 text-xs font-medium text-base-content/70">{@label}</p>
+        <code id={@id} class="select-all break-all text-sm">{@url}</code>
+      </div>
+      <.copy_button id={"copy-" <> @id} text={@url} label="Copy URL" described_by={@id <> "-label"} />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
   attr :text, :string, required: true
   attr :label, :string, required: true
+  attr :described_by, :string, default: nil
 
   defp copy_button(assigns) do
     ~H"""
@@ -198,6 +267,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
       phx-update="ignore"
       data-copy={@text}
       aria-label={@label}
+      aria-describedby={@described_by}
       title={@label}
       class="inline-flex min-h-11 min-w-14 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content"
     >
@@ -206,18 +276,51 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     """
   end
 
-  defp connection_url("openai_chat", "curl", root), do: root <> "/v1/chat/completions"
+  defp connection_url("gemini_live", "node", root), do: root
+  # The Google Python SDK forces TLS. Use a native WebSocket on plain HTTP instances.
+  defp connection_url("gemini_live", "python", "https://" <> _ = root), do: root
+
+  defp connection_url(format, _language, root) when format in @live_formats do
+    suffix =
+      case format do
+        "openai_realtime" ->
+          "/v1/realtime"
+
+        "gemini_live" ->
+          "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+      end
+
+    uri = URI.new!(root <> suffix)
+    URI.to_string(%{uri | scheme: if(uri.scheme == "https", do: "wss", else: "ws")})
+  end
+
+  defp connection_url(format, "curl", root) when format in ~w(openai_chat chat_audio),
+    do: root <> "/v1/chat/completions"
+
   defp connection_url("openai_responses", "curl", root), do: root <> "/v1/responses"
   defp connection_url("anthropic", "curl", root), do: root <> "/v1/messages"
   # Anthropic SDKs append /v1/messages, OpenAI SDKs append an unversioned resource path.
   defp connection_url("anthropic", _language, root), do: root
   defp connection_url(_format, _language, root), do: root <> "/v1"
 
-  defp install_command("anthropic", "python"), do: "python -m pip install anthropic"
-  defp install_command("anthropic", "node"), do: "npm install @anthropic-ai/sdk"
-  defp install_command(_format, "python"), do: "python -m pip install openai"
-  defp install_command(_format, "node"), do: "npm install openai"
-  defp install_command(_format, "curl"), do: nil
+  defp install_command("gemini_live", "python", "ws://" <> _),
+    do: "python -m pip install websocket-client"
+
+  defp install_command("gemini_live", "python", _url), do: "python -m pip install google-genai"
+  defp install_command("gemini_live", "node", _url), do: "npm install @google/genai"
+
+  defp install_command("openai_realtime", "python", _url),
+    do: "python -m pip install websocket-client"
+
+  defp install_command("openai_realtime", "node", _url), do: "npm install ws"
+  defp install_command("anthropic", "python", _url), do: "python -m pip install anthropic"
+  defp install_command("anthropic", "node", _url), do: "npm install @anthropic-ai/sdk"
+  defp install_command(_format, "python", _url), do: "python -m pip install openai"
+  defp install_command(_format, "node", _url), do: "npm install openai"
+  defp install_command(_format, terminal, _url) when terminal in ["curl", "websocket"], do: nil
+
+  defp snippet(format, language, url) when format in ~w(openai_realtime gemini_live chat_audio),
+    do: AudioExamples.snippet(format, language, url)
 
   defp snippet("openai_chat", "curl", url) do
     """

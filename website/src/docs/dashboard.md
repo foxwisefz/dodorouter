@@ -23,7 +23,9 @@ The end-user spending table shows requests, tokens and spend for the selected ro
 
 Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Providers when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Providers.
 
-In **Connect your app**, choose the API format and client. Copy the request URL for cURL or the SDK base URL for Python or Node.js. Set `DODO_ROUTER_API_KEY` to an active key for this router and run the example. **Check your URL and key** gives you a terminal command that verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
+In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
+
+For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
 Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.
 

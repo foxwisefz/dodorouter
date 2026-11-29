@@ -59,6 +59,10 @@ key and a Live model. Point the Google Gen AI SDK at the router root
 (`https://api.dodorouter.com/r/<slug>`) with API version `v1beta` and the
 router's proxy API key. [SDK audio example](https://www.dodorouter.com/docs/api/gemini-live/).
 
+For a URL and client example specific to a router, open **Connect your app**
+on its dashboard page. Choose **OpenAI Realtime** or **Gemini Live** for a
+voice WebSocket, or **Chat audio clips** for audio over Chat Completions.
+
 An operator can try the same speech models in the dashboard Playground.
 Playground traffic is excluded from `list_logs` and production spend. To inspect
 a Playground turn, pass the ID from its **View log** link to `get_log`.

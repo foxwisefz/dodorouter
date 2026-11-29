@@ -78,6 +78,77 @@ defmodule DodoRouterWeb.RouterConnectionExamplesTest do
     assert has_element?(view, "#connect-credentials a[href='/api-keys#router-#{router.id}']")
   end
 
+  test "live clients can copy this router's WebSocket URL and a matching connection example",
+       ctx do
+    ws_root = String.replace_prefix(ctx.router_url, "http", "ws")
+
+    for {format, path, guide} <- [
+          {"openai_realtime", "/v1/realtime", "realtime"},
+          {"gemini_live",
+           "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+           "gemini-live"}
+        ] do
+      for client <- ~w(websocket python node) do
+        example = select_example(ctx.view, format, client)
+        assert has_element?(ctx.view, "#connect-client-#{client}[aria-pressed=true]")
+        refute has_element?(ctx.view, "#connect-client-curl")
+        assert has_element?(ctx.view, "#connect a[href$='/docs/api/#{guide}/']")
+        assert example =~ "DODO_ROUTER_API_KEY"
+
+        google_sdk? =
+          format == "gemini_live" and
+            (client == "node" or
+               (client == "python" and String.starts_with?(ctx.router_url, "https://")))
+
+        if google_sdk? do
+          assert has_element?(ctx.view, "#connect-url-label", "SDK base URL")
+          assert copied_text(ctx.view, "#copy-connect-url") == ctx.router_url
+          assert copied_text(ctx.view, "#copy-websocket-url") == ws_root <> path
+          assert example =~ ctx.router_url
+          assert example =~ "v1beta"
+        else
+          assert has_element?(ctx.view, "#connect-url-label", "WebSocket URL")
+          assert copied_text(ctx.view, "#copy-connect-url") == ws_root <> path
+          assert example =~ ws_root <> path
+        end
+      end
+    end
+  end
+
+  test "terminal selection switches between HTTP and WebSocket clients and rejects stale events",
+       %{view: view} do
+    view |> element("#connect-format-openai_realtime") |> render_click()
+    assert has_element?(view, "#connect-client-websocket[aria-pressed=true]")
+    render_click(view, "set_code_language", %{"language" => "curl"})
+    assert has_element?(view, "#connect-client-websocket[aria-pressed=true]")
+    view |> element("#connect-format-openai_chat") |> render_click()
+    assert has_element?(view, "#connect-client-curl[aria-pressed=true]")
+    render_click(view, "set_code_language", %{"language" => "websocket"})
+    assert has_element?(view, "#connect-client-curl[aria-pressed=true]")
+  end
+
+  test "audio clips use Chat Completions and request a spoken reply", ctx do
+    for client <- ~w(curl python node) do
+      example = select_example(ctx.view, "chat_audio", client)
+
+      url =
+        if client == "curl",
+          do: ctx.router_url <> "/v1/chat/completions",
+          else: ctx.router_url <> "/v1"
+
+      assert copied_text(ctx.view, "#copy-connect-url") == url
+      assert example =~ url
+      assert example =~ "modalities"
+      assert example =~ "audio"
+      assert example =~ "DODO_ROUTER_API_KEY"
+
+      assert has_element?(
+               ctx.view,
+               "#connect a[href$='/docs/api/chat-completions/#audio-input-and-output']"
+             )
+    end
+  end
+
   test "links a first failed call and its successful retry to their own traces", %{
     view: view,
     router: router,
