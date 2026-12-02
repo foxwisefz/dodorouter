@@ -5,6 +5,9 @@ defmodule DodoRouter.Proxy.RealtimeLog do
   alias DodoRouter.Models.AudioCost
   alias DodoRouter.Proxy.Fidelity
 
+  def playground_topic(router_id, playground_id),
+    do: "playground_voice:#{router_id}:#{playground_id}"
+
   def record_response(context, response) do
     # Keep the usage breakdown and terminal status. A conversation transcript
     # or audio buffer is neither needed for accounting nor replayable here.
@@ -49,7 +52,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       context
       |> attributes(at)
       |> Map.merge(%{status: "error", http_status: last.http_status || 502})
-      |> Logs.create_log()
+      |> create_log(context)
     end)
   end
 
@@ -76,7 +79,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         list_cost_usd: cost,
         response_body: Jason.encode!(summary)
       })
-      |> Logs.create_log()
+      |> create_log(context)
     end)
   end
 
@@ -95,14 +98,39 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       :final_model,
       :session_id,
       :session_name,
-      :end_user_id
+      :end_user_id,
+      :traffic_type
     ])
     |> Map.merge(%{
       request_id: Ecto.UUID.generate(),
       call_type: "realtime",
       attempted_steps: Enum.map(attempts, &Map.delete(&1, :fidelity_changes)),
       fidelity_changes: changes,
-      recording_id: Recordings.recording_id_at(context.router_id, at)
+      recording_id: recording_id(context, at)
     })
   end
+
+  defp recording_id(%{traffic_type: "playground"}, _at), do: nil
+  defp recording_id(context, at), do: Recordings.recording_id_at(context.router_id, at)
+
+  defp create_log(attrs, %{traffic_type: "playground", playground_id: id}) when is_binary(id) do
+    with {:ok, log} <- Logs.create_log(attrs) do
+      summary = %{
+        router_id: log.router_id,
+        id: log.id,
+        model: log.final_model,
+        status: log.status,
+        total_tokens: log.total_tokens,
+        cost_usd: log.estimated_cost_usd
+      }
+
+      Phoenix.PubSub.broadcast(
+        DodoRouter.PubSub,
+        playground_topic(log.router_id, id),
+        {:playground_voice_log, summary}
+      )
+    end
+  end
+
+  defp create_log(attrs, _context), do: Logs.create_log(attrs)
 end

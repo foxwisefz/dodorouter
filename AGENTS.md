@@ -27,6 +27,8 @@ Authentication is via the router's API key passed as `Bearer` token (handled by 
 
 There is also a legacy endpoint at `POST /v1/chat/completions` for backwards compatibility.
 
+The signed-in Playground opens `GET /playground/voice` in the authenticated and subscribed browser scope. Require a same-origin WebSocket upgrade and check ownership of both the selected router and the selected provider key before dialing. It uses one synthetic routing step like text Playground turns. Keep browser credentials out of the provider handshake and keep voice usage under `traffic_type: "playground"`. The operator can open individual logs from the Playground.
+
 ## Agent surface
 
 A coding agent working on a product whose traffic goes through DodoRouter can run the whole quality-vs-price loop itself: pick a request the product really made, replay it on other models, and read back a score and a price per candidate.

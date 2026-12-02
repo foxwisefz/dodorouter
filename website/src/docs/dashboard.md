@@ -23,7 +23,9 @@ The end-user spending table shows requests, tokens and spend for the selected ro
 
 Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Providers when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Providers.
 
-In **Connect your app**, choose the API format and client. Copy the request URL for cURL or the SDK base URL for Python or Node.js. Set `DODO_ROUTER_API_KEY` to an active key for this router and run the example. **Check your URL and key** gives you a terminal command that verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
+In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
+
+For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
 Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.
 
@@ -73,7 +75,17 @@ Open a request's **Evaluations** menu or a recording's **Benchmark this recordin
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 
-Every turn is a real dispatch through the proxy pipeline, so what the model receives is exactly what a client sending that request would have had forwarded, and each turn is stored as a request log with its bodies, fidelity record and cost. Playground turns are filed under the router chosen at the top of the page (**Log under**) but tagged as playground traffic, so they never count toward that router's request, spend or latency figures. The thread itself lives in the page: reload and it starts empty, while its turns remain in the logs.
+### Try a live voice model
+
+Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
+
+The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Live voice logs retain usage and status and omit microphone audio, spoken replies and transcripts.
+
+### Send an audio clip
+
+For an OpenAI Chat Completions audio model such as `gpt-audio-1.5`, attach one WAV or MP3 of up to 5 MB in the composer. Add a question if you like. Select **Spoken reply** to listen to the answer in the thread. You can also type a question and request a spoken reply without attaching audio. The thread holds up to 12 MB of audio. Use **Clear** to start a fresh thread when you reach that limit or want to switch an audio conversation to a text-only model. [Chat Completions audio](/docs/api/chat-completions/#audio-input-and-output).
+
+Playground turns use the selected provider key and can incur provider charges. **Log under** chooses the router that owns these logs. Playground traffic is excluded from the router’s production request, spend and latency figures. Reloading the page starts a fresh thread.
 
 ## Billing
 

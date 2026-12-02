@@ -2,9 +2,9 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   use DodoRouter.DataCase, async: false
   @behaviour WebSock
 
-  alias DodoRouter.{AccountsFixtures, ProvidersFixtures, Routers, RoutersFixtures}
+  alias DodoRouter.{AccountsFixtures, ProvidersFixtures, Recordings, Routers, RoutersFixtures}
   alias DodoRouter.Logs.RequestLog
-  alias DodoRouter.Proxy.RealtimeConnection
+  alias DodoRouter.Proxy.{RealtimeConnection, RealtimeLog}
 
   @audio_in ~s({"type":"input_audio_buffer.append","audio":"AAECAw=="})
   @audio_out ~s({"type":"response.output_audio.delta","delta":"BAUGBw=="})
@@ -15,6 +15,7 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
 
     provider = fn conn, _ ->
       send(receiver, {:dial, conn.query_string, Plug.Conn.get_req_header(conn, "authorization")})
+      send(receiver, {:upstream_headers, conn.req_headers})
 
       if conn.query_string == "model=gpt-realtime-mini" do
         Plug.Conn.send_resp(conn, 429, "quota exhausted")
@@ -53,7 +54,7 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
       {"x-dodo-user-id", "listener"}
     ]
 
-    %{router: router, key: key, url: url, headers: headers}
+    %{user: user, router: router, key: key, url: url, port: endpoint_port, headers: headers}
   end
 
   test "relays audio and logs the serving model, session and usage after handshake fallback",
@@ -79,13 +80,99 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   end
 
   test "records the exhausted handshake and returns a WebSocket error", ctx do
-    {:ok, client} = RealtimeConnection.connect(ctx.url, ctx.headers)
+    page_id = Ecto.UUID.generate()
+
+    Phoenix.PubSub.subscribe(
+      DodoRouter.PubSub,
+      RealtimeLog.playground_topic(ctx.router.id, page_id)
+    )
+
+    {:ok, client} =
+      RealtimeConnection.connect(ctx.url <> "&playground_id=" <> page_id, ctx.headers)
+
     assert [{:text, error}, {:close, 1011, _}] = receive_frames(client)
     assert Jason.decode!(error)["error"]["code"] == "upstream_unavailable"
 
     log = Repo.get_by!(RequestLog, router_id: ctx.router.id, session_id: "call-22")
     assert {log.status, log.final_model} == {"error", "gpt-realtime-mini"}
     assert [%{"http_status" => 429}] = log.attempted_steps
+    refute_received {:playground_voice_log, _}
+  end
+
+  test "a signed-in browser can speak to one selected key, with a private Playground log", ctx do
+    {:ok, _recording} = Recordings.start_recording(ctx.router)
+    playground_id = Ecto.UUID.generate()
+    topic = RealtimeLog.playground_topic(ctx.router.id, playground_id)
+    Phoenix.PubSub.subscribe(DodoRouter.PubSub, topic)
+
+    headers = [
+      {"cookie", dashboard_cookie(ctx.user)},
+      {"origin", "http://127.0.0.1:#{ctx.port}"},
+      {"x-browser-only", "private"},
+      {"x-voice-session", "public-traffic"}
+    ]
+
+    # The router's only configured step is gpt-realtime-mini, which this
+    # upstream rejects. Playground goes directly to the selected model.
+    query =
+      URI.encode_query(%{
+        router_id: ctx.router.id,
+        provider_key_id: ctx.key.id,
+        model: "gpt-realtime-2.1",
+        playground_id: playground_id
+      })
+
+    {:ok, client} =
+      RealtimeConnection.connect("ws://127.0.0.1:#{ctx.port}/playground/voice?" <> query, headers)
+
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, @audio_in})
+    assert_receive {:dial, "model=gpt-realtime-2.1", ["Bearer test-api-key"]}, 1_000
+    assert_receive {:upstream_headers, sent}
+
+    refute Enum.any?(sent, fn {header, _} ->
+             header in ["cookie", "origin", "x-browser-only", "x-voice-session"]
+           end)
+
+    assert [{:text, @audio_out}, {:text, @response_done}, {:close, 1000, _}] =
+             receive_frames(client)
+
+    assert_receive {:playground_voice_log, summary}, 1_000
+    log = Repo.get!(RequestLog, summary.id)
+
+    assert summary == %{
+             router_id: ctx.router.id,
+             id: log.id,
+             model: "gpt-realtime-2.1",
+             status: "success",
+             total_tokens: 12,
+             cost_usd: log.estimated_cost_usd
+           }
+
+    assert log.traffic_type == "playground"
+    assert [%{"provider_key_id" => id}] = log.attempted_steps
+    assert id == ctx.key.id
+    assert is_nil(log.session_id) and is_nil(log.recording_id)
+    assert is_nil(log.request_headers) and is_nil(log.request_body)
+  end
+
+  defp dashboard_cookie(user) do
+    {token, _hash} = AccountsFixtures.generate_user_magic_link_token(user)
+
+    conn =
+      Phoenix.ConnTest.dispatch(
+        Phoenix.ConnTest.build_conn(),
+        DodoRouterWeb.Endpoint,
+        :post,
+        "/users/log-in",
+        %{"user" => %{"token" => token}}
+      )
+
+    {name, %{value: value}} =
+      Enum.find(conn.resp_cookies, fn {name, _} ->
+        String.starts_with?(name, "_dodo_router_key")
+      end)
+
+    name <> "=" <> value
   end
 
   @impl WebSock

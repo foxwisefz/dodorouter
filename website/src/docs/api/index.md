@@ -26,7 +26,7 @@ Send the router key as `Authorization: Bearer …` or `x-api-key: …`. The key 
 | Google Gen AI SDK (Gemini Live) | `$DODO_ROUTER_URL`, API version `v1beta` | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 | Anthropic Messages | `$DODO_ROUTER_URL` | `/v1/messages` |
 
-The dashboard's **Connect your app** panel supplies the complete URL for your client and router. [Run a Python or Node.js example](/docs/api/sdks/).
+Open your router’s **Connect your app** panel to copy the URL and a matching client example. Choose **OpenAI Realtime** or **Gemini Live** for a voice WebSocket, or **Chat audio clips** for audio over Chat Completions. [Run a Python or Node.js example](/docs/api/sdks/).
 
 ## Verify your connection with the models list
 

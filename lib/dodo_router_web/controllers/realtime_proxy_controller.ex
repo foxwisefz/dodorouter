@@ -1,11 +1,78 @@
 defmodule DodoRouterWeb.RealtimeProxyController do
   use DodoRouterWeb, :controller
 
+  alias DodoRouter.{Playground, Replays, Routers}
   alias DodoRouter.Proxy.{Realtime, RealtimeLog}
-  alias DodoRouterWeb.{GeminiLiveSocket, RealtimeSocket}
+  alias DodoRouterWeb.{Endpoint, GeminiLiveSocket, RealtimeSocket}
 
   def connect(conn, _params), do: websocket(conn, :openai)
   def gemini(conn, _params), do: websocket(conn, :gemini)
+
+  # This dashboard route uses cookies. GET upgrades bypass Plug's CSRF
+  # token check, so require an actual same-origin browser handshake.
+  def playground(conn, params) do
+    cond do
+      get_req_header(conn, "origin") != [dashboard_origin(conn)] ->
+        error(conn, 403, "Connect from this Playground's origin.")
+
+      WebSockAdapter.UpgradeValidation.validate_upgrade(conn) != :ok ->
+        upgrade_required(conn)
+
+      true ->
+        playground_target(conn, params)
+    end
+  end
+
+  defp dashboard_origin(conn) do
+    case Endpoint.struct_url() do
+      # Production TLS terminates at the reverse proxy. Its public URL is
+      # trusted configuration; the caller's forwarded headers are not.
+      %URI{scheme: "https"} = public ->
+        URI.to_string(public)
+
+      _ ->
+        URI.to_string(%URI{scheme: Atom.to_string(conn.scheme), host: conn.host, port: conn.port})
+    end
+  end
+
+  defp playground_target(conn, params) do
+    user = conn.assigns.current_scope.user
+    model = params["model"]
+
+    with {:ok, router_id} <- uuid(params["router_id"]),
+         {:ok, key_id} <- uuid(params["provider_key_id"]),
+         %{} = router <- Routers.get_router(user, router_id),
+         {:ok, step} <- Replays.build_step(user, router.id, key_id, model),
+         protocol when protocol in [:openai, :gemini] <-
+           Realtime.protocol(step.provider_key.provider_slug, model) || :unsupported do
+      context = %{
+        router_id: router.id,
+        traffic_type: Playground.traffic_type(),
+        playground_id:
+          case uuid(params["playground_id"]) do
+            {:ok, id} -> id
+            :error -> nil
+          end
+      }
+
+      # The page is the client: none of its browser, dashboard or cookie
+      # headers belong on a provider request. Bind Gemini resumption handles
+      # to this surface so a Playground turn cannot resume production traffic.
+      upgrade_socket(conn, [step], protocol, context, [], "playground:" <> router.id)
+    else
+      :error ->
+        error(conn, 400, "Choose a router and provider key.")
+
+      :unsupported ->
+        error(conn, 400, "Choose a supported realtime voice model for this provider key.")
+
+      _ ->
+        error(conn, 404, "The selected router or provider key is unavailable.")
+    end
+  end
+
+  defp uuid(id) when is_binary(id) and byte_size(id) == 36, do: Ecto.UUID.cast(id)
+  defp uuid(_), do: :error
 
   defp websocket(conn, protocol) do
     router = conn.assigns.current_router
@@ -15,9 +82,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
     cond do
       WebSockAdapter.UpgradeValidation.validate_upgrade(conn) != :ok ->
-        conn
-        |> put_resp_header("upgrade", "websocket")
-        |> error(426, "Connect to this endpoint with a WebSocket client.")
+        upgrade_required(conn)
 
       get_req_header(conn, "idempotency-key") != [] ->
         error(conn, 400, "Idempotency-Key is unsupported on Realtime connections.")
@@ -46,9 +111,10 @@ defmodule DodoRouterWeb.RealtimeProxyController do
   end
 
   defp upgrade(conn, router, steps, protocol) do
-    context = log_context(conn, router)
-    headers = conn.req_headers
+    upgrade_socket(conn, steps, protocol, log_context(conn, router), conn.req_headers, router.id)
+  end
 
+  defp upgrade_socket(conn, steps, protocol, context, headers, resumption_scope) do
     {conn, socket, state} =
       case protocol do
         :openai ->
@@ -61,7 +127,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
             connect_gemini(steps, headers, context, target, configure)
           end
 
-          {conn, GeminiLiveSocket, %{connect: connect, router_id: router.id}}
+          {conn, GeminiLiveSocket, %{connect: connect, router_id: resumption_scope}}
       end
 
     conn
@@ -139,5 +205,11 @@ defmodule DodoRouterWeb.RealtimeProxyController do
     conn
     |> put_status(status)
     |> json(%{error: %{type: "invalid_request_error", message: message}})
+  end
+
+  defp upgrade_required(conn) do
+    conn
+    |> put_resp_header("upgrade", "websocket")
+    |> error(426, "Connect to this endpoint with a WebSocket client.")
   end
 end

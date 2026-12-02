@@ -37,6 +37,8 @@ With the OpenAI SDK, use `$DODO_ROUTER_URL/v1` as the base URL and call `chat.co
 
 ## Audio input and output
 
+To try a WAV or MP3 file and play back a spoken reply in the dashboard, choose a Chat Completions audio model in the Playground. [Playground audio clips](/docs/dashboard/#send-an-audio-clip).
+
 Choose an OpenAI Chat Completions audio model such as `gpt-audio-1.5` on the routing step. This Python example sends a WAV file and saves the spoken answer. Install the `openai` package and set the router URL and key as shown in the [API reference](/docs/api/#base-url-authentication).
 
 ```python

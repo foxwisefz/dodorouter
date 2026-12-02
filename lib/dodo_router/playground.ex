@@ -18,6 +18,7 @@ defmodule DodoRouter.Playground do
   alias DodoRouter.Logs.RequestLog
   alias DodoRouter.Models
   alias DodoRouter.Models.Model
+  alias DodoRouter.Playground.Audio
   alias DodoRouter.Providers.ProviderKey
   alias DodoRouter.Proxy
   alias DodoRouter.Proxy.Adapter.Registry
@@ -63,29 +64,63 @@ defmodule DodoRouter.Playground do
         do: [%{"role" => "system", "content" => system_prompt}],
         else: []
 
-    %{"model" => model, "messages" => system ++ Enum.flat_map(turns, &turn_message/1)}
+    messages = system ++ Enum.flat_map(turns, &turn_message(&1, opts[:audio_reference_key]))
+    request = %{"model" => model, "messages" => messages}
+
+    if opts[:spoken_reply] do
+      Map.merge(request, %{
+        "modalities" => ["text", "audio"],
+        "audio" => %{"voice" => "alloy", "format" => "mp3"}
+      })
+    else
+      request
+    end
   end
 
-  defp turn_message(%{role: :user, text: text, images: images}) when images in [nil, []] do
-    [%{"role" => "user", "content" => text}]
+  defp turn_message(%{role: :user, text: text, images: images} = turn, _key_id) do
+    content =
+      if images in [nil, []] and is_nil(turn[:audio]) do
+        text
+      else
+        text_parts =
+          if String.trim(text) == "", do: [], else: [%{"type" => "text", "text" => text}]
+
+        image_parts =
+          Enum.map(images || [], fn image ->
+            %{"type" => "image_url", "image_url" => %{"url" => image.data_url}}
+          end)
+
+        audio_parts =
+          for audio <- List.wrap(turn[:audio]) do
+            %{
+              "type" => "input_audio",
+              "input_audio" => %{"data" => audio.data, "format" => audio.format}
+            }
+          end
+
+        text_parts ++ image_parts ++ audio_parts
+      end
+
+    [%{"role" => "user", "content" => content}]
   end
 
-  defp turn_message(%{role: :user, text: text, images: images}) when is_list(images) do
-    text_parts = if String.trim(text) == "", do: [], else: [%{"type" => "text", "text" => text}]
+  defp turn_message(%{role: :assistant, status: :done, text: text} = turn, key_id)
+       when is_binary(text) do
+    # Provider audio IDs expire and are account-scoped. A transcript travels
+    # across keys and models, even when the destination accepts text only.
+    case turn do
+      %{audio: %{id: id, expires_at: expiry}, provider_key_id: ^key_id}
+      when is_binary(id) and is_integer(expiry) and not is_nil(key_id) ->
+        if expiry > System.system_time(:second),
+          do: [%{"role" => "assistant", "audio" => %{"id" => id}}],
+          else: [%{"role" => "assistant", "content" => text}]
 
-    image_parts =
-      Enum.map(images, fn image ->
-        %{"type" => "image_url", "image_url" => %{"url" => image.data_url}}
-      end)
-
-    [%{"role" => "user", "content" => text_parts ++ image_parts}]
+      _ ->
+        [%{"role" => "assistant", "content" => text}]
+    end
   end
 
-  defp turn_message(%{role: :assistant, status: :done, text: text}) when is_binary(text) do
-    [%{"role" => "assistant", "content" => text}]
-  end
-
-  defp turn_message(_turn), do: []
+  defp turn_message(_turn, _key_id), do: []
 
   @doc """
   Sends one turn: dispatches `request` to `target` on `router` and waits
@@ -118,11 +153,11 @@ defmodule DodoRouter.Playground do
           log_mode: :sync,
           request_id: request_id,
           traffic_type: @traffic_type
-        ] ++ stream_opts(opts[:on_delta])
+        ] ++ stream_opts(if(request["audio"], do: nil, else: opts[:on_delta]))
 
       case Proxy.dispatch(router, request, dispatch_opts) do
         {:ok, response, meta} ->
-          {:ok, reply(response, persisted(meta, request_id), step)}
+          {:ok, reply(response, persisted(meta, request_id), step, request, opts)}
 
         {:error, :all_providers_failed, attempts} ->
           {:error, failure(attempts, Logs.get_log_by_request_id(request_id), step)}
@@ -187,11 +222,22 @@ defmodule DodoRouter.Playground do
   defp persisted(%{log: %RequestLog{} = log}, _request_id), do: log
   defp persisted(_meta, request_id), do: Logs.get_log_by_request_id(request_id)
 
-  defp reply(response, log, step) do
+  defp reply(response, log, step, request, opts) do
     message = get_in(response, ["choices", Access.at(0), "message"]) || %{}
 
+    {audio, audio_notice} =
+      Audio.from_response(
+        message["audio"],
+        get_in(request, ["audio", "format"]),
+        Keyword.get(opts, :audio_room, Audio.clip_bytes())
+      )
+
+    transcript = get_in(message, ["audio", "transcript"])
+
     %{
-      text: flatten_text(message["content"]),
+      text: non_blank(flatten_text(message["content"])) || text_or_empty(transcript),
+      audio: audio,
+      audio_notice: audio_notice,
       reasoning: flatten_text(message["reasoning_content"] || message["reasoning"]),
       tool_calls: message["tool_calls"] || [],
       finish_reason: get_in(response, ["choices", Access.at(0), "finish_reason"]),
