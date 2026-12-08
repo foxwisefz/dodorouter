@@ -47,11 +47,18 @@ For a voice conversation, filter `list_logs` by its `session_id` and serving
 provider. For example, `list_logs { "session_id": "lesson-42", "provider": "google" }`
 returns that session's Google calls. A `realtime` row represents one finished
 voice turn. OpenAI reports usage in `response.done`. For Gemini Live, `get_log`
-with `logs:read_bodies` returns the terminal status and Google's `usageMetadata`
-at `turnComplete`. An interrupted turn can have missing token counts. A failed
-connection can also produce an error row. These rows have
-`not_evaluable_because: "realtime_session"` because the router stores usage
-metadata and omits the conversation frames. On Chat Completions requests, large
+with `logs:read_bodies` returns the terminal status and Google's reported
+`usageMetadata` at `turnComplete`. To read what was said, look for
+`response_body.transcript.input` (user) and `response_body.transcript.output`
+(Gemini). The router saves each side only when Gemini sends transcript text.
+Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn.
+Check the top-level `truncation_flags` for `input_transcript_truncated` or
+`output_transcript_truncated` before treating either side as complete.
+The entire `transcript` field is absent on older logs and turns without captured text.
+An interrupted turn can have missing token counts. A failed connection can also
+produce an error row. Even a turn with both sides transcribed has
+`not_evaluable_because: "realtime_session"` because the original audio is
+unavailable for replay. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null.
 
 To send Gemini Live traffic, configure a Google routing step with an AI Studio

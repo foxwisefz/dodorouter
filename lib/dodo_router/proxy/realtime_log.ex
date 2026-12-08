@@ -24,16 +24,21 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     record_turn(context, summary, :realtime, usage, counts)
   end
 
-  def record_gemini_turn(context, usage, status) do
-    counts = %{
+  def record_gemini_turn(context, usage, status, {transcript, flags} \\ {%{}, []}) do
+    attrs = %{
       prompt_tokens: usage["promptTokenCount"],
       completion_tokens: usage["responseTokenCount"],
       total_tokens: usage["totalTokenCount"],
-      cache_read_tokens: usage["cachedContentTokenCount"]
+      cache_read_tokens: usage["cachedContentTokenCount"],
+      truncation_flags: flags
     }
 
     summary = %{"status" => status, "usageMetadata" => usage}
-    record_turn(context, summary, :gemini_live, usage, counts)
+
+    summary =
+      if map_size(transcript) > 0, do: Map.put(summary, "transcript", transcript), else: summary
+
+    record_turn(context, summary, :gemini_live, usage, attrs)
   end
 
   def record_connection_failure(context, [_ | _] = attempts) do
@@ -56,7 +61,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end)
   end
 
-  defp record_turn(context, summary, format, usage, counts) do
+  defp record_turn(context, summary, format, usage, attrs) do
     at = DateTime.utc_now()
 
     status =
@@ -72,7 +77,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
       context
       |> attributes(at)
-      |> Map.merge(counts)
+      |> Map.merge(attrs)
       |> Map.merge(%{
         status: status,
         estimated_cost_usd: cost,

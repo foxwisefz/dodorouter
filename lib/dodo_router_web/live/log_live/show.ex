@@ -63,6 +63,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:req_messages, req_messages)
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
+      |> assign(:voice_transcript, voice_transcript(log))
       |> assign(:req_headers, req_headers)
       |> assign(:resp_headers, resp_headers)
       |> assign(:available_tools, available_tools)
@@ -827,7 +828,31 @@ defmodule DodoRouterWeb.LogLive.Show do
                     >
                     </a>
                   </div>
+                  <div :if={is_list(@voice_transcript)} id="voice-transcript">
+                    <p :if={@voice_transcript == []} class="text-sm text-base-content/60">
+                      No transcript was captured for this turn.
+                    </p>
+                    <dl :if={@voice_transcript != []} class="space-y-3" aria-label="Voice transcript">
+                      <div
+                        :for={{side, speaker, text} <- @voice_transcript}
+                        id={"voice-transcript-#{side}"}
+                        class={["flex flex-col gap-1", side == "input" && "items-end"]}
+                      >
+                        <dt class="px-1 text-xs font-semibold text-base-content/70">{speaker}</dt>
+                        <dd class={[
+                          "w-fit max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-2xl px-4 py-3",
+                          if(side == "input",
+                            do: "bg-primary text-primary-content",
+                            else: "bg-base-200 text-base-content"
+                          )
+                        ]}>
+                          {text}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
                   <.conversation
+                    :if={is_nil(@voice_transcript)}
                     messages={@req_messages}
                     response={@resp_message}
                     model={@log.final_model}
@@ -913,6 +938,22 @@ defmodule DodoRouterWeb.LogLive.Show do
     </Layouts.app>
     """
   end
+
+  defp voice_transcript(%{call_type: "realtime", final_provider: "google", response_body: body})
+       when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"transcript" => transcript}} when is_map(transcript) ->
+        for {side, speaker} <- [{"input", "You"}, {"output", "Gemini"}],
+            text = transcript[side],
+            is_binary(text) and text != "",
+            do: {side, speaker, text}
+
+      _ ->
+        []
+    end
+  end
+
+  defp voice_transcript(_log), do: nil
 
   defp parse_message_param(nil), do: nil
 

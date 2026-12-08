@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.RealtimeConnection
+  alias DodoRouter.Proxy.{GeminiLiveTranscript, RealtimeConnection}
   alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
   require Logger
 
@@ -107,13 +107,17 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
 
   # Most provider frames are unchanged audio chunks. Parse only potential
-  # accounting or resumability events. Escapes may occur in JSON key names.
+  # transcript, accounting or resumability events. Escapes may occur in JSON key names.
   @observed_fields [
     "usageMetadata",
     "usage_metadata",
     "turnComplete",
     "turn_complete",
     "interrupted",
+    "inputTranscription",
+    "input_transcription",
+    "outputTranscription",
+    "output_transcription",
     "sessionResumptionUpdate",
     "session_resumption_update",
     "\\"
@@ -146,19 +150,26 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     usage = message["usageMetadata"] || message["usage_metadata"] || state.usage
     content = message["serverContent"] || message["server_content"] || %{}
     interrupted = state.interrupted or content["interrupted"] == true
+    transcript = GeminiLiveTranscript.collect(Map.get(state, :transcript, %{}), content)
 
     if (content["turnComplete"] || content["turn_complete"]) == true do
-      report_turn(state.on_turn, usage, if(interrupted, do: "interrupted", else: "completed"))
-      %{state | usage: nil, interrupted: false}
+      status = if interrupted, do: "interrupted", else: "completed"
+      report_turn(state.on_turn, normalize_keys(usage), status, transcript)
+      Map.merge(state, %{usage: nil, interrupted: false, transcript: %{}})
     else
-      %{state | usage: usage, interrupted: interrupted}
+      Map.merge(state, %{usage: usage, interrupted: interrupted, transcript: transcript})
     end
   end
 
-  defp report_turn(on_turn, usage, status) do
-    on_turn.(normalize_keys(usage), status)
+  defp report_turn(on_turn, usage, status, transcript) do
+    # Sockets opened before a hot upgrade still have a usage-only callback.
+    if is_function(on_turn, 2) do
+      on_turn.(usage, status)
+    else
+      on_turn.(usage, status, GeminiLiveTranscript.finish(transcript))
+    end
   catch
-    _kind, _reason -> Logger.warning("Could not record Gemini Live turn usage")
+    _kind, _reason -> Logger.warning("Could not record Gemini Live turn")
   end
 
   defp normalize_keys(map) when is_map(map) do
