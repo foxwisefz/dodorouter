@@ -51,10 +51,12 @@ Website documentation changes on `main` automatically start **Deploy Website**;
 workflow-only changes require its **Run workflow** action.
 
 The **Build & Release** workflow publishes with `GITHUB_TOKEN`, whose release
-event does not trigger another workflow. Start **Deploy to Production** with
-**Run workflow**, select `main`, and enter the published version without its
-`v` prefix. Leave **Force full install** disabled for a normal hot upgrade;
-enable it only when required by an OTP/ERTS change. Confirm the running version
+event does not trigger another workflow. After the build publishes, open
+**Deploy to Production** on `main` and choose **Run workflow**. Leave the
+version blank to deploy the stable release GitHub marks **Latest**. To target
+a specific published release, enter its version with or without the `v`
+prefix. Leave **Force full install** disabled for a normal hot upgrade.
+Enable it when required by an OTP/ERTS change. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
 
 OAuth configuration caches are cleared during the application's hot-upgrade
