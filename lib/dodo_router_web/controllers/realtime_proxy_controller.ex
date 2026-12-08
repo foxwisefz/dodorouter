@@ -144,7 +144,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
     case Realtime.connect(steps, headers) do
       {:ok, upstream, step, attempts} ->
         context = serving_context(context, step, attempts)
-        {:ok, upstream, &RealtimeLog.record_response(context, &1)}
+        {:ok, upstream, RealtimeLog.openai_reporter(context)}
 
       {:error, attempts} ->
         connection_failure(context, attempts)

@@ -747,6 +747,8 @@ same-format preservation (`responses_request_test.exs`).
 
 ### 3. The response names the provider that answered
 
+**OpenAI Realtime.** Record status and usage once at `response.done` and retain available transcripts under the existing log body permission. Match input transcription to its conversation item, including completions received after the response. Preserve the client’s session settings and keep raw audio out of logs.
+
 **Gemini Live.** Use the Google routing step's key on the upstream WebSocket and its model in the first `setup`. Fallback ends at `setupComplete`. Resumption handles are scoped to the router, provider key and model. Relay native events in both directions. At each `turnComplete`, including interrupted turns, record terminal status, reported usage and any input or output transcript text Gemini already sent for that turn. Preserve the client's transcription settings and keep raw media out of logs. Read transcript text through the existing body-access permission. Exercise pre-ack fallback, both SDK credential formats, bidirectional audio and the MCP log through the public socket.
 
 Responses ingress also carries the full `reasoning` object, not just its derived

@@ -2,12 +2,16 @@ defmodule DodoRouterWeb.RealtimeSocket do
   @moduledoc false
   @behaviour WebSock
 
+  alias DodoRouter.Proxy.OpenAIRealtimeTranscript
   alias DodoRouterWeb.RealtimeRelay
   require Logger
 
   @impl true
   def init(%{connect: connect}) do
     case connect.() do
+      {:ok, upstream, reporter} when is_function(reporter, 2) ->
+        {:ok, %{upstream: upstream, reporter: reporter, transcript: []}}
+
       {:ok, upstream, on_response_done} ->
         {:ok, %{upstream: upstream, on_response_done: on_response_done}}
 
@@ -37,12 +41,25 @@ defmodule DodoRouterWeb.RealtimeSocket do
   def handle_info(_message, nil), do: {:ok, nil}
   def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
 
+  defp on_data({:text, data} = frame, %{reporter: reporter, transcript: transcript} = state) do
+    {transcript, reports} = OpenAIRealtimeTranscript.observe(transcript, data)
+    Enum.each(reports, fn {event, payload} -> report(reporter, event, payload) end)
+    {:ok, frame, %{state | transcript: transcript}}
+  end
+
+  # Connections that predate a hot upgrade still hold the usage-only callback.
   defp on_data({:text, data} = frame, state) do
     observe_response(data, state.on_response_done)
     {:ok, frame, state}
   end
 
   defp on_data({:binary, _}, _state), do: :error
+
+  defp report(reporter, event, payload) do
+    reporter.(event, payload)
+  catch
+    _kind, _reason -> Logger.warning("Could not record Realtime response")
+  end
 
   defp observe_response(data, on_response_done) do
     # Avoid parsing/copying routine base64 audio deltas. Escaped JSON strings

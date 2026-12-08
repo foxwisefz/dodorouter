@@ -1,15 +1,9 @@
-defmodule DodoRouter.Proxy.GeminiLiveTranscript do
-  @moduledoc false
+defmodule DodoRouter.Proxy.VoiceTranscript do
+  @moduledoc "Bounded, per-speaker transcript fragments for a realtime voice turn."
 
   @speaker_limit 64 * 1024
 
-  def collect(transcript, content) do
-    transcript
-    |> append("input", content["inputTranscription"] || content["input_transcription"])
-    |> append("output", content["outputTranscription"] || content["output_transcription"])
-  end
-
-  defp append(transcript, speaker, %{"text" => text}) when is_binary(text) and text != "" do
+  def append(transcript, speaker, text) when is_binary(text) and text != "" do
     {chunks, bytes, truncated?} = Map.get(transcript, speaker, {[], 0, false})
 
     if truncated? do
@@ -24,7 +18,7 @@ defmodule DodoRouter.Proxy.GeminiLiveTranscript do
     end
   end
 
-  defp append(transcript, _speaker, _event), do: transcript
+  def append(transcript, _speaker, _text), do: transcript
 
   def finish(transcript) do
     {entries, flags} =

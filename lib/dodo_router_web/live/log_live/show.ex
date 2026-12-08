@@ -939,11 +939,13 @@ defmodule DodoRouterWeb.LogLive.Show do
     """
   end
 
-  defp voice_transcript(%{call_type: "realtime", final_provider: "google", response_body: body})
-       when is_binary(body) do
+  defp voice_transcript(%{call_type: "realtime", final_provider: provider, response_body: body})
+       when provider in ["google", "openai"] and is_binary(body) do
     case Jason.decode(body) do
       {:ok, %{"transcript" => transcript}} when is_map(transcript) ->
-        for {side, speaker} <- [{"input", "You"}, {"output", "Gemini"}],
+        assistant = if provider == "google", do: "Gemini", else: "OpenAI"
+
+        for {side, speaker} <- [{"input", "You"}, {"output", assistant}],
             text = transcript[side],
             is_binary(text) and text != "",
             do: {side, speaker, text}

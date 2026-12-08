@@ -55,7 +55,7 @@ Combine **Router**, **Time range**, **Status** and **Favorites only** to investi
 
 Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Replay** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
 
-For a **Gemini Live** turn, open **Conversation** to read the transcript Gemini sent for **You**, **Gemini**, or both. Older logs and turns without transcript text carry only turn metadata. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).
+For a voice turn, open **Conversation** to read any transcript the provider supplied. **You** identifies the user’s speech and **OpenAI** or **Gemini** identifies the reply. Either speaker can appear on its own. Older turns and turns without captured text show a message explaining that no transcript was captured. [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs) · [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).
 
 The log page also shows a **Context breakdown**: input tokens bucketed by what the context was made of — system prompt, tool definitions, history, tool results (split per tool), pasted file contents — and how much of each sat in the cacheable prefix. "Tool results are 60% of this request's tokens, mostly one `Read`, and they sit after the cache breakpoint" is the sentence that tells you what to trim. Shares are allocated pro-rata against the billed total (no provider publishes its tokenizer), so trust the percentages and treat per-bucket absolutes as estimates. The same breakdown rides `get_log` and, summed per session, `get_session` on [agent access](/docs/agent-access/).
 
@@ -81,7 +81,7 @@ Attach up to four images to a turn to try a model's image support. The picker sh
 
 Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
 
-The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a Gemini Live turn to read any transcript Gemini supplied. OpenAI Realtime turns retain status and usage. Both protocols stream the audio without storing it.
+The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Both protocols stream the audio without storing it.
 
 ### Send an audio clip
 

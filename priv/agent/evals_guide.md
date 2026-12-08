@@ -46,11 +46,14 @@ Pick an evaluable one.
 For a voice conversation, filter `list_logs` by its `session_id` and serving
 provider. For example, `list_logs { "session_id": "lesson-42", "provider": "google" }`
 returns that session's Google calls. A `realtime` row represents one finished
-voice turn. OpenAI reports usage in `response.done`. For Gemini Live, `get_log`
-with `logs:read_bodies` returns the terminal status and Google's reported
-`usageMetadata` at `turnComplete`. To read what was said, look for
-`response_body.transcript.input` (user) and `response_body.transcript.output`
-(Gemini). The router saves each side only when Gemini sends transcript text.
+voice turn. With `logs:read_bodies`, `get_log` returns the terminal status and
+reported usage in `response_body`. OpenAI reports `usage` at `response.done`.
+Gemini reports `usageMetadata` at `turnComplete`. Read
+`response_body.transcript.input` for the user's speech and
+`response_body.transcript.output` for the model's reply. Each side is optional.
+OpenAI input transcription is a client option. If the transcript arrives after
+the reply, a later `get_log` can include it once the router matches the input
+conversation item to the logged response.
 Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn.
 Check the top-level `truncation_flags` for `input_transcript_truncated` or
 `output_transcript_truncated` before treating either side as complete.

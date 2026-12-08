@@ -238,9 +238,10 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "One request in full. Prompt and response text requires the logs:read_bodies scope; " <>
           "without it those fields come back marked as withheld rather than missing. " <>
-          "For Gemini Live, response_body holds the turn status, reported usageMetadata and any speech " <>
-          "Gemini transcribed in transcript.input (user) and transcript.output (Gemini). Each side is optional " <>
-          "and capped at 64 KiB per turn. truncation_flags identifies clipped sides. " <>
+          "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
+          "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
+          "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
+          "truncation_flags identifies clipped sides. " <>
           "token_attribution buckets the input tokens by what the context was made of " <>
           "(system / tools / history / tool_results with a by_tool split / file_contents) " <>
           "and by cache position — allocated pro-rata against the billed total, so shares " <>

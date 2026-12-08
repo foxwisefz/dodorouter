@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.{GeminiLiveTranscript, RealtimeConnection}
+  alias DodoRouter.Proxy.{RealtimeConnection, VoiceTranscript}
   alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
   require Logger
 
@@ -150,7 +150,17 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     usage = message["usageMetadata"] || message["usage_metadata"] || state.usage
     content = message["serverContent"] || message["server_content"] || %{}
     interrupted = state.interrupted or content["interrupted"] == true
-    transcript = GeminiLiveTranscript.collect(Map.get(state, :transcript, %{}), content)
+
+    transcript =
+      Map.get(state, :transcript, %{})
+      |> VoiceTranscript.append(
+        "input",
+        transcript_text(content["inputTranscription"] || content["input_transcription"])
+      )
+      |> VoiceTranscript.append(
+        "output",
+        transcript_text(content["outputTranscription"] || content["output_transcription"])
+      )
 
     if (content["turnComplete"] || content["turn_complete"]) == true do
       status = if interrupted, do: "interrupted", else: "completed"
@@ -166,11 +176,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     if is_function(on_turn, 2) do
       on_turn.(usage, status)
     else
-      on_turn.(usage, status, GeminiLiveTranscript.finish(transcript))
+      on_turn.(usage, status, VoiceTranscript.finish(transcript))
     end
   catch
     _kind, _reason -> Logger.warning("Could not record Gemini Live turn")
   end
+
+  defp transcript_text(%{"text" => text}), do: text
+  defp transcript_text(_), do: nil
 
   defp normalize_keys(map) when is_map(map) do
     Map.new(map, fn {key, value} ->
