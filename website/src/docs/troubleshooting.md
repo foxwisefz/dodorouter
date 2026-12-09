@@ -86,6 +86,19 @@ the original sequence when available.
 
 No — see [The model field is ignored](/docs/api/#the-model-field-is-ignored). DodoRouter always uses the model configured on the routing step it's attempting.
 
+## Production deployments
+
+### A blank-version deploy fails while waiting for Build & Release
+
+Open the **Build & Release** run for the commit you selected on `main`. If it
+failed, fix the build before deploying that commit. If the deploy timed out
+and the build is still running, let it publish, then run **Deploy to Production**
+again with the version blank. You can also enter a specific published version.
+
+Older deploy workflows could report “Target version … is not newer than current”
+with the same version on both sides when a merge was still building. Once the
+new release appears on GitHub, rerun the deploy with **Force full install** off.
+
 ## Agent access and OAuth
 
 ### 401 on `/mcp`, even with a valid router key

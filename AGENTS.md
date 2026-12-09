@@ -931,7 +931,7 @@ Releases are configured in `mix.exs` under the `releases:` key:
 
 ### Deployment Process
 
-1. After **Build & Release** publishes, run **Deploy to Production** manually. An empty version selects GitHub's latest stable release. An explicit version or a triggering release event selects that release.
+1. Run **Deploy to Production** manually. An empty version on `main` waits for the selected commit's **Build & Release** run and then selects GitHub's latest stable release. An explicit version or a triggering release event selects that release. A normal deploy to the running version skips installation and checks health.
 2. Downloads the release tarball from GitHub Releases
 3. Uses Tailscale VPN to connect to the Hetzner VPS
 4. SCPs tarball and `infra/deploy-server.sh` to the server
