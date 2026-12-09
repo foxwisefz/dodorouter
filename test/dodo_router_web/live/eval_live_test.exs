@@ -1021,6 +1021,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
       |> Repo.update!()
 
       live |> element("#retry-failed-button") |> render_click()
+      assert has_element?(live, "#flash-info", "Retry finished")
 
       run =
         Repo.one!(
@@ -1554,6 +1555,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
       assert has_element?(live, "#cancel-eval-button")
 
       live |> element("#cancel-eval-button") |> render_click()
+      assert has_element?(live, "#flash-info", "Benchmark cancelled")
 
       assert DodoRouter.Evaluations.get_evaluation!(user, evaluation.id).benchmark_status ==
                "cancelled"
@@ -1569,6 +1571,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
       assert has_element?(live, "#run-repetitions")
 
       live |> form("#run-eval-form", %{"repetitions" => "5"}) |> render_submit()
+      assert has_element?(live, "#flash-info", "Benchmark completed")
 
       assert DodoRouter.Evaluations.get_evaluation!(user, evaluation.id).repetitions == 5
     end
