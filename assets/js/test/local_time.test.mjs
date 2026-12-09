@@ -60,6 +60,15 @@ test("negative offsets show the previous local date", t => {
   })
 })
 
+test("voice timeline timestamps retain milliseconds in local time", t => {
+  inTimezone(t, "Asia/Dubai", () => {
+    const el = timeElement("2026-12-09T01:12:29.020Z", "time_ms")
+    LocalTime.mounted.call({el})
+    assert.equal(el.textContent, "05:12:29.020")
+    assert.match(el.getAttribute("aria-label"), /05:12:29\.020/)
+  })
+})
+
 test("DST changes use each timestamp's offset", t => {
   inTimezone(t, "America/New_York", () => {
     const el = timeElement("2026-03-08T06:59:59Z")

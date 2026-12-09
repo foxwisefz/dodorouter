@@ -156,7 +156,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       {:ok, {upstream, frames}, step, attempts} ->
         context = serving_context(context, step, attempts)
         target = %{provider_key_id: step.provider_key_id, model: step.model}
-        {:ok, upstream, frames, &RealtimeLog.record_gemini_turn(context, &1, &2, &3), target}
+        {:ok, upstream, frames, RealtimeLog.gemini_reporter(context), target}
 
       {:error, attempts} ->
         connection_failure(context, attempts)

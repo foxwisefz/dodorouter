@@ -984,7 +984,7 @@ defmodule DodoRouter.Logs do
 
     from(l in RequestLog,
       where: l.router_id == ^router.id and l.session_id == ^session_id,
-      order_by: [asc: l.inserted_at],
+      order_by: [asc: l.inserted_at, asc: l.id],
       limit: ^limit,
       offset: ^offset
     )
@@ -1054,6 +1054,12 @@ defmodule DodoRouter.Logs do
       where: l.router_id == ^router.id and l.session_id == ^session_id,
       select: %{
         request_count: count(l.id),
+        gemini_turn_count:
+          filter(
+            count(l.id),
+            l.call_type == "realtime" and l.final_provider == "google" and
+              l.status in ["success", "fallback"]
+          ),
         total_tokens: sum(l.total_tokens),
         prompt_tokens: sum(l.prompt_tokens),
         completion_tokens: sum(l.completion_tokens),

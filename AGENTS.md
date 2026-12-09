@@ -751,6 +751,8 @@ same-format preservation (`responses_request_test.exs`).
 
 **Gemini Live.** Use the Google routing step's key on the upstream WebSocket and its model in the first `setup`. Fallback ends at `setupComplete`. Resumption handles are scoped to the router, provider key and model. Relay native events in both directions. At each `turnComplete`, including interrupted turns, record terminal status, reported usage and any input or output transcript text Gemini already sent for that turn. Preserve the client's transcription settings and keep raw media out of logs. Read transcript text through the existing body-access permission. Exercise pre-ack fallback, both SDK credential formats, bidirectional audio and the MCP log through the public socket.
 
+The Gemini session timeline uses the router’s observation order. Record client text after a successful forward, transcript receipt, first reply audio receipt and turn completion. Preserve client text across formats and customers. Keep event text bounded and under the log body permission. For older turns, label the available completion time and show any saved transcript.
+
 Responses ingress also carries the full `reasoning` object, not just its derived
 `reasoning_effort`. The Responses adapter already honors that object; keeping
 only effort breaks Codex Responses-Lite's `reasoning.context` contract. A nil
@@ -929,7 +931,7 @@ Releases are configured in `mix.exs` under the `releases:` key:
 
 ### Deployment Process
 
-1. After **Build & Release** publishes, run **Deploy to Production** manually. An empty version selects GitHub's latest stable release. An explicit version or a triggering release event selects that release.
+1. Run **Deploy to Production** manually. An empty version on `main` waits for the selected commit's **Build & Release** run and then selects GitHub's latest stable release. An explicit version or a triggering release event selects that release. A normal deploy to the running version skips installation and checks health.
 2. Downloads the release tarball from GitHub Releases
 3. Uses Tailscale VPN to connect to the Hetzner VPS
 4. SCPs tarball and `infra/deploy-server.sh` to the server

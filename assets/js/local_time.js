@@ -20,13 +20,16 @@ function renderLocalTime(el) {
   }
 
   // Omitting timeZone uses the browser's timezone, including the date's DST offset.
+  const clock = el.dataset.format === "time_ms"
+    ? {...timeOptions, fractionalSecondDigits: 3}
+    : timeOptions
   const formatter = new Intl.DateTimeFormat(undefined, {
     ...(el.dataset.format === "datetime" ? dateOptions : {}),
-    ...timeOptions,
+    ...clock,
   })
   const fullFormatter = new Intl.DateTimeFormat(undefined, {
     ...dateOptions,
-    ...timeOptions,
+    ...clock,
     timeZoneName: "short",
   })
   const timezone = fullFormatter.resolvedOptions().timeZone

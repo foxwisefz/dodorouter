@@ -21,6 +21,9 @@ concurrency:
 
 jobs:
   deploy:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-22.04
     environment: production
     timeout-minutes: 15
@@ -35,6 +38,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -z "$RELEASE_TAG" ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+              bash .github/scripts/wait-for-release-build.sh
+            fi
             RELEASE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')
           fi
           VERSION=${RELEASE_TAG#v}
@@ -72,6 +78,11 @@ jobs:
           
           echo "Current running version: $CURRENT_VERSION"
           echo "Target version: $TARGET_VERSION"
+
+          if [ "$CURRENT_VERSION" = "$TARGET_VERSION" ]; then
+            echo "Production is already running v$TARGET_VERSION. Skipping installation and checking health." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           
           if [ "$CURRENT_VERSION" = "unknown" ]; then
             echo "No current version detected - will do full install"
@@ -125,6 +136,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download releases
+        if: steps.deploy_path.outputs.deploy_versions != ''
         run: |
           IFS=',' read -ra VERSIONS <<< "${{ steps.deploy_path.outputs.deploy_versions }}"
           
@@ -144,6 +156,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check pending migrations
+        if: steps.deploy_path.outputs.deploy_versions != ''
         run: |
           echo "Checking pending migrations..."
           ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
@@ -153,6 +166,7 @@ jobs:
           }
 
       - name: Deploy to server
+        if: steps.deploy_path.outputs.deploy_versions != ''
         run: |
           IFS=',' read -ra VERSIONS <<< "${{ steps.deploy_path.outputs.deploy_versions }}"
           FULL_INSTALL="${{ steps.deploy_path.outputs.full_install }}"

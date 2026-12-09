@@ -281,12 +281,21 @@ defmodule DodoRouterWeb.LogLiveTest do
           LogsFixtures.log_fixture(router, %{
             final_provider: provider,
             call_type: "realtime",
+            session_id: "voice-lesson",
             response_body: Jason.encode!(%{status: "completed", transcript: transcript})
           })
 
         {:ok, view, _html} = live(conn, ~p"/logs/#{log.id}")
         assert has_element?(view, "#voice-transcript-output dt", speaker)
         assert has_element?(view, "#voice-transcript-output dd", transcript["output"])
+
+        if provider == "google" do
+          assert has_element?(
+                   view,
+                   "#voice-session-link[href='/routers/#{router.id}/sessions/voice-lesson']",
+                   "View session conversation"
+                 )
+        end
 
         if input = transcript["input"] do
           assert has_element?(view, "#voice-transcript-input dt", "You")

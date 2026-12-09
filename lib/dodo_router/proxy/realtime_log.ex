@@ -10,8 +10,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     do: "playground_voice:#{router_id}:#{playground_id}"
 
   def openai_reporter(context) do
-    {:ok, writer} = RealtimeLogWriter.start()
-    submit = &RealtimeLogWriter.submit(writer, &1)
+    submit = ordered_submitter()
 
     fn
       :response_done, %{response: response, capture: capture, log_id: request_id} ->
@@ -20,6 +19,19 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       :input_transcript, %{log_id: request_id, text: text, flags: flags} ->
         submit.(fn -> update_input_transcript(context.router_id, request_id, text, flags) end)
     end
+  end
+
+  def gemini_reporter(context) do
+    submit = ordered_submitter()
+
+    fn usage, status, transcript, timeline ->
+      record_gemini_turn(context, usage, status, transcript, timeline, submit)
+    end
+  end
+
+  defp ordered_submitter do
+    {:ok, writer} = RealtimeLogWriter.start()
+    &RealtimeLogWriter.submit(writer, &1)
   end
 
   # Callback retained by sockets that were connected before a hot upgrade.
@@ -43,18 +55,31 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     record_turn(context, summary, :realtime, usage, attrs, submit)
   end
 
-  def record_gemini_turn(context, usage, status, {transcript, flags} \\ {%{}, []}) do
+  # Retain the entry point held by sockets opened before the timeline was added.
+  def record_gemini_turn(context, usage, status, capture \\ {%{}, []}) do
+    record_gemini_turn(context, usage, status, capture, {[], []}, &BackgroundTask.start/1)
+  end
+
+  defp record_gemini_turn(
+         context,
+         usage,
+         status,
+         {transcript, flags},
+         {timeline, timeline_flags},
+         submit
+       ) do
     attrs = %{
       prompt_tokens: usage["promptTokenCount"],
       completion_tokens: usage["responseTokenCount"],
       total_tokens: usage["totalTokenCount"],
       cache_read_tokens: usage["cachedContentTokenCount"],
-      truncation_flags: flags
+      truncation_flags: flags ++ timeline_flags
     }
 
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
+    summary = if timeline == [], do: summary, else: Map.put(summary, "timeline", timeline)
 
-    record_turn(context, summary, :gemini_live, usage, attrs)
+    record_turn(context, summary, :gemini_live, usage, attrs, submit)
   end
 
   defp put_transcript(summary, transcript) when map_size(transcript) == 0, do: summary
@@ -101,7 +126,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end)
   end
 
-  defp record_turn(context, summary, format, usage, attrs, submit \\ &BackgroundTask.start/1) do
+  defp record_turn(context, summary, format, usage, attrs, submit) do
     at = DateTime.utc_now()
 
     status =

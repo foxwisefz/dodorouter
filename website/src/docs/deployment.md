@@ -51,9 +51,12 @@ Website documentation changes on `main` automatically start **Deploy Website**;
 workflow-only changes require its **Run workflow** action.
 
 The **Build & Release** workflow publishes with `GITHUB_TOKEN`, whose release
-event does not trigger another workflow. After the build publishes, open
-**Deploy to Production** on `main` and choose **Run workflow**. Leave the
-version blank to deploy the stable release GitHub marks **Latest**. To target
+event does not trigger another workflow. Open **Deploy to Production** on
+`main` and choose **Run workflow**. Leave the version blank to deploy the
+stable release GitHub marks **Latest**. You can start the deploy as soon as
+you merge. It waits up to five minutes for the build of the selected `main`
+commit before looking up the release. If production already serves the
+target version, a normal deploy skips installation and checks health. To target
 a specific published release, enter its version with or without the `v`
 prefix. Leave **Force full install** disabled for a normal hot upgrade.
 Enable it when required by an OTP/ERTS change. Confirm the running version

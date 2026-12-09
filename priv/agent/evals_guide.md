@@ -64,6 +64,18 @@ produce an error row. Even a turn with both sides transcribed has
 unavailable for replay. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null.
 
+To find what a client sent just before Gemini replied, open the turn with
+`get_log` and `logs:read_bodies`. Read `response_body.timeline` in array order.
+Find `first_reply_audio`, then look back for `text_forwarded`. The latter gives
+you the forwarded text and its source. Subtract the two `offset_ms` values
+(audio minus text) for the interval in milliseconds. Each event’s `at` is UTC.
+`input_transcript` and `output_transcript` mark receipt of transcript text,
+and `turn_completed` marks the end of the turn. Use these times to describe
+what the router observed. They cannot establish when a person spoke or why
+the model chose to answer. Check `truncation_flags` for `timeline_truncated`
+before saying a message was absent. Older logs can contain speech transcripts
+without event timing. [Gemini Live timeline fields and limits](https://www.dodorouter.com/docs/api/gemini-live/#session-timeline).
+
 To send Gemini Live traffic, configure a Google routing step with an AI Studio
 key and a Live model. Point the Google Gen AI SDK at the router root
 (`https://api.dodorouter.com/r/<slug>`) with API version `v1beta` and the

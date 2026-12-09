@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.{RealtimeConnection, VoiceTranscript}
+  alias DodoRouter.Proxy.{GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
   alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
   require Logger
 
@@ -94,7 +94,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
 
       {:ok, msg} when is_map(msg) ->
-        RealtimeRelay.forward({opcode, data}, state)
+        with {:ok, state} <- RealtimeRelay.forward({opcode, data}, state) do
+          timeline = GeminiLiveTimeline.forwarded(timeline(state), msg)
+          {:ok, Map.put(state, :timeline, timeline)}
+        end
 
       _ ->
         {:stop, :normal, {1007, "Expected a Gemini Live JSON message."}, state}
@@ -123,9 +126,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     "\\"
   ]
   defp on_data({opcode, data} = frame, state) do
-    if String.contains?(data, @observed_fields) do
+    observe_audio? =
+      !timeline(state).audio? and String.contains?(data, ["inlineData", "inline_data"])
+
+    if observe_audio? or String.contains?(data, @observed_fields) do
+      at = GeminiLiveTimeline.clock()
+
       with {:ok, message} when is_map(message) <- Jason.decode(data) do
-        state = observe_turn(message, state)
+        state = observe_turn(message, state, at)
         update = Map.take(message, ["sessionResumptionUpdate", "session_resumption_update"])
 
         if map_size(update) == 0 do
@@ -146,37 +154,61 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     end
   end
 
-  defp observe_turn(message, state) do
-    usage = message["usageMetadata"] || message["usage_metadata"] || state.usage
-    content = message["serverContent"] || message["server_content"] || %{}
+  # Live sockets can cross a code upgrade before their first new observation.
+  defp timeline(state), do: Map.get(state, :timeline, %GeminiLiveTimeline{})
+
+  defp observe_turn(message, state, at) do
+    usage = message["usageMetadata"] || message["usage_metadata"]
+    usage = if is_map(usage), do: usage, else: state.usage
+    content = message["serverContent"] || message["server_content"]
+    content = if is_map(content), do: content, else: %{}
     interrupted = state.interrupted or content["interrupted"] == true
+    input = transcript_text(content["inputTranscription"] || content["input_transcription"])
+    output = transcript_text(content["outputTranscription"] || content["output_transcription"])
 
     transcript =
       Map.get(state, :transcript, %{})
-      |> VoiceTranscript.append(
-        "input",
-        transcript_text(content["inputTranscription"] || content["input_transcription"])
-      )
-      |> VoiceTranscript.append(
-        "output",
-        transcript_text(content["outputTranscription"] || content["output_transcription"])
-      )
+      |> VoiceTranscript.append("input", input)
+      |> VoiceTranscript.append("output", output)
+
+    timeline = GeminiLiveTimeline.received(timeline(state), content, input, output, at)
 
     if (content["turnComplete"] || content["turn_complete"]) == true do
       status = if interrupted, do: "interrupted", else: "completed"
-      report_turn(state.on_turn, normalize_keys(usage), status, transcript)
-      Map.merge(state, %{usage: nil, interrupted: false, transcript: %{}})
+      report_turn(state.on_turn, normalize_keys(usage), status, transcript, timeline, at)
+
+      Map.merge(state, %{
+        usage: nil,
+        interrupted: false,
+        transcript: %{},
+        timeline: %GeminiLiveTimeline{}
+      })
     else
-      Map.merge(state, %{usage: usage, interrupted: interrupted, transcript: transcript})
+      Map.merge(state, %{
+        usage: usage,
+        interrupted: interrupted,
+        transcript: transcript,
+        timeline: timeline
+      })
     end
   end
 
-  defp report_turn(on_turn, usage, status, transcript) do
-    # Sockets opened before a hot upgrade still have a usage-only callback.
-    if is_function(on_turn, 2) do
-      on_turn.(usage, status)
-    else
-      on_turn.(usage, status, VoiceTranscript.finish(transcript))
+  defp report_turn(on_turn, usage, status, transcript, timeline, at) do
+    # Before a hot upgrade a socket may have a usage-only or transcript-only reporter.
+    cond do
+      is_function(on_turn, 2) ->
+        on_turn.(usage, status)
+
+      is_function(on_turn, 3) ->
+        on_turn.(usage, status, VoiceTranscript.finish(transcript))
+
+      true ->
+        on_turn.(
+          usage,
+          status,
+          VoiceTranscript.finish(transcript),
+          GeminiLiveTimeline.finish(timeline, at)
+        )
     end
   catch
     _kind, _reason -> Logger.warning("Could not record Gemini Live turn")
