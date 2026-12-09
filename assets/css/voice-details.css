@@ -1,0 +1,124 @@
+/* The session inspector adapts to the space its reading pane leaves it. */
+.voice-details-card {
+  --voice-details-muted: color-mix(in srgb, var(--color-base-content) 73%, var(--color-base-100));
+  min-width: 0;
+  padding: 1.15rem;
+  color: var(--color-base-content);
+  background-color: var(--color-base-100);
+  border: 1px solid var(--color-base-300);
+  border-radius: 1rem;
+}
+
+.voice-details-card + .voice-details-card { margin-top: .875rem; }
+.voice-details-card h2 {
+  margin: 0;
+  font-size: .94rem;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+
+.voice-token-meter { margin: 1.15rem 0 .95rem; }
+.voice-detail-label, .voice-detail-list dt, .voice-token-legend dt, .voice-index-key {
+  color: var(--voice-details-muted);
+  font-size: .79rem;
+}
+.voice-token-total {
+  color: var(--color-base-content);
+  font-size: 1.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  letter-spacing: -.055em;
+}
+.voice-token-total.voice-unavailable { font-size: 1rem; font-weight: 500; letter-spacing: normal; }
+.voice-token-bar {
+  margin: .8rem 0 .6rem;
+  height: .35rem;
+  display: flex;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-primary) 33%, var(--color-base-100));
+}
+.voice-token-bar span, .voice-token-swatch { background: var(--color-primary); }
+.voice-token-swatch {
+  display: inline-block;
+  width: .47rem;
+  height: .47rem;
+  border-radius: 50%;
+}
+.voice-token-swatch.voice-output {
+  background: color-mix(in srgb, var(--color-primary) 33%, var(--color-base-100));
+}
+.voice-token-legend, .voice-token-legend > div, .voice-detail-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .5rem;
+}
+.voice-token-legend > div { align-items: center; gap: .38rem; }
+.voice-token-legend dt, .voice-index-key { display: inline-flex; align-items: center; gap: .33rem; }
+.voice-token-legend dt, .voice-token-legend dd { font-size: .72rem; }
+.voice-token-legend dd, .voice-detail-list dd { font-variant-numeric: tabular-nums; }
+.voice-detail-list { border-top: 1px solid var(--color-base-300); padding-top: .8rem; }
+.voice-detail-list > div + div { margin-top: .5rem; }
+.voice-detail-list dd { font-size: .8rem; font-weight: 550; }
+.voice-details-card .voice-unavailable { color: var(--voice-details-muted); }
+.voice-detail-list .voice-detail-note, .voice-details-coverage {
+  flex-basis: 100%;
+  color: var(--voice-details-muted);
+  font-size: .72rem;
+  font-weight: 400;
+}
+.voice-turn-index-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(2.15rem, 1fr));
+  gap: .35rem;
+  max-height: 16rem;
+  margin: .8rem -.2rem -.2rem;
+  padding: .2rem;
+  overflow-y: auto;
+}
+.voice-turn-anchor {
+  position: relative;
+  display: grid;
+  place-content: center;
+  min-height: 2.15rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: .45rem;
+  background: var(--color-base-200);
+  color: var(--color-base-content);
+  font-size: .75rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.voice-turn-anchor:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-base-100));
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-base-300));
+}
+.voice-turn-anchor:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.voice-turn-anchor[aria-current="location"] {
+  border-color: color-mix(in srgb, var(--color-primary) 62%, var(--color-base-300));
+  background: color-mix(in srgb, var(--color-primary) 13%, var(--color-base-100));
+  color: color-mix(in srgb, var(--color-primary) 65%, var(--color-base-content));
+  font-weight: 700;
+}
+.voice-turn-interrupted::after, .voice-interruption-marker {
+  content: "";
+  width: .36rem;
+  height: .36rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-warning) 72%, var(--color-base-content));
+}
+.voice-turn-interrupted::after { position: absolute; top: .23rem; right: .23rem; }
+.voice-index-key { margin-top: .65rem; font-size: .72rem; }
+@media (pointer: coarse) {
+  .voice-turn-index-grid { grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr)); }
+  .voice-turn-anchor { min-height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-turn-anchor { transition: none; }
+}

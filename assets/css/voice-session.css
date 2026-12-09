@@ -1,0 +1,189 @@
+/* Size the workspace to the space left by the dashboard navigation. */
+#voice-session, #session-detail {
+  --session-muted: color-mix(in srgb, var(--color-base-content) 70%, var(--color-base-100));
+  --session-line: color-mix(in srgb, var(--color-base-content) 14%, var(--color-base-100));
+  --session-tint: color-mix(in srgb, var(--color-primary) 10%, var(--color-base-100));
+  --session-ink: color-mix(in srgb, var(--color-primary) 72%, var(--color-base-content));
+}
+#voice-session {
+  container: voice-session / inline-size;
+  max-width: 79rem;
+  margin-inline: auto;
+  padding-bottom: 2rem;
+}
+.session-masthead { padding: .35rem 0 1.5rem; }
+.session-crumbs, .session-metadata, .session-title-line, .session-identity, .session-id,
+.session-name-form, .voice-reader-bar, .voice-view-switch, .voice-view-switch a,
+#session-details-toggle { display: flex; align-items: center; }
+.session-crumbs {
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-bottom: 1.15rem;
+  color: var(--session-muted);
+  font-size: .8rem;
+}
+.session-crumbs a { overflow-wrap: anywhere; }
+.session-crumbs a:hover { color: var(--color-base-content); text-decoration: underline; }
+.session-crumbs > span { opacity: .65; }
+.session-identity { align-items: flex-start; gap: .85rem; }
+.session-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3.2rem;
+  height: 3.2rem;
+  margin-top: .15rem;
+  border-radius: .95rem;
+  color: var(--session-ink);
+  background: var(--session-tint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 18%, transparent);
+}
+.session-identity-text { min-width: 0; }
+.session-title-line { gap: .5rem; }
+.session-title-line h1 {
+  min-width: 0;
+  font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+  line-height: 1.17;
+  font-weight: 660;
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+.session-icon-button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  color: var(--session-muted);
+  border-radius: .45rem;
+  cursor: pointer;
+}
+.session-icon-button:hover, .session-id:hover { color: var(--color-base-content); background: var(--color-base-200); }
+.session-metadata { flex-wrap: wrap; gap: 0 .55rem; margin-top: .25rem; color: var(--session-muted); font-size: .775rem; }
+.session-id {
+  max-width: 100%;
+  min-height: 1.6rem;
+  border-radius: .3rem;
+  gap: .4rem;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+.session-id span:first-child { overflow-wrap: anywhere; }
+.session-meta-separator { opacity: .65; }
+.session-name-form { flex-wrap: wrap; gap: .5rem; }
+.session-name-form .fieldset { padding: 0; }
+.voice-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(14.75rem, 22cqi, 18rem);
+  grid-template-areas: "reader details";
+  align-items: start;
+  gap: 1.25rem;
+}
+.voice-reader-column { grid-area: reader; min-width: 0; }
+#session-details { grid-area: details; min-width: 0; }
+/* The sticky panels follow the document below the fixed dashboard header. */
+#main-content:has(#voice-session) { overflow: visible; min-width: 0; }
+@container voice-session (min-width: 52.01rem) {
+  #session-details { position: sticky; top: 4.6rem; }
+}
+.voice-reader {
+  background: var(--color-base-100);
+  border: 1px solid var(--session-line);
+  border-radius: 1rem;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--color-base-content) 4%, transparent);
+}
+.voice-reader-bar {
+  position: sticky;
+  top: 3.65rem;
+  z-index: 4;
+  background-color: var(--color-base-100);
+  border-radius: 1rem 1rem 0 0;
+  border-bottom: 1px solid var(--session-line);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .85rem 1.3rem;
+}
+.voice-view-switch {
+  gap: .125rem;
+  padding: .1875rem;
+  border-radius: .65rem;
+  background: var(--color-base-200);
+}
+.voice-view-switch a {
+  gap: .45rem;
+  justify-content: center;
+  padding: .48rem .8rem;
+  min-height: 2.15rem;
+  border-radius: .48rem;
+  color: var(--session-muted);
+  font-size: .825rem;
+  font-weight: 560;
+  white-space: nowrap;
+  transition: color 120ms, background-color 120ms;
+}
+.voice-view-switch a:hover { color: var(--color-base-content); }
+.voice-view-switch a[aria-current="page"] {
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-base-content) 16%, transparent);
+}
+.voice-view-switch a[aria-current="page"] span { color: var(--session-ink); }
+.voice-turn-count { color: var(--session-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.voice-reader > nav { margin: 0; padding: 1rem; border-top: 1px solid var(--session-line); }
+.voice-reader-body { padding: .125rem clamp(.85rem, 2.4cqi, 1.9rem) .5rem; }
+#voice-session .voice-turn, #voice-session #session-timeline > a { scroll-margin-top: 8.4rem; }
+#session-detail #session-timeline > a { scroll-margin-top: 5rem; }
+#voice-session .voice-turn:target .voice-turn-header h3 { color: var(--session-ink); }
+#voice-session[data-view="conversation"] [data-log-view="events"],
+#voice-session[data-view="events"] [data-log-view="conversation"] { display: none; }
+.voice-reader #session-timeline > a { margin: .75rem 1.25rem; }
+.voice-reader #session-timeline > a > div { flex-wrap: wrap; gap: .35rem .8rem; }
+.voice-reader #session-timeline > a > div > div { flex-wrap: wrap; min-width: 0; }
+.voice-reader #session-timeline > a .font-mono { overflow-wrap: anywhere; }
+#session-details-toggle {
+  display: none;
+  grid-area: toggle;
+  gap: .45rem;
+  min-height: 2.4rem;
+  justify-self: start;
+  padding: .25rem .6rem;
+  border: 1px solid var(--session-line);
+  background: var(--color-base-100);
+  border-radius: .5rem;
+  font-weight: 550;
+  font-size: .8rem;
+  cursor: pointer;
+}
+#session-details-toggle[aria-expanded="true"] .session-details-chevron { rotate: 180deg; }
+#voice-session :where(a, button, summary):focus-visible,
+.session-masthead :where(a, button):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+@container voice-session (max-width: 52rem) {
+  .voice-workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "toggle" "details" "reader"; gap: 0; }
+  #session-details-toggle { display: flex; margin-bottom: .85rem; }
+  .voice-workspace[data-details-open="false"] #session-details { display: none; }
+  #session-details { margin-bottom: 1rem; }
+  .session-masthead { padding-bottom: .9rem; }
+}
+@container voice-session (max-width: 32rem) {
+  .voice-reader-bar { padding: .65rem .7rem; gap: .45rem; }
+  .voice-view-switch a { padding: .38rem .58rem; }
+  .voice-turn-count { font-size: .72rem; }
+  .session-mark { width: 2.5rem; height: 2.5rem; border-radius: .7rem; }
+  .session-mark > span { width: 1.25rem; height: 1.25rem; }
+  .session-identity { gap: .6rem; }
+  .session-crumbs { margin-bottom: .75rem; }
+}
+@media (max-width: 35rem) {
+  #main-content:has(#voice-session) { padding-inline: .8rem; }
+}
+@media (pointer: coarse) {
+  .voice-view-switch a, #session-details-toggle { min-height: 2.75rem; }
+  .session-icon-button { min-width: 2.75rem; min-height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-view-switch a { transition: none; }
+}

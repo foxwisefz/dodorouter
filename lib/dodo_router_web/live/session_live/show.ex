@@ -7,12 +7,12 @@ defmodule DodoRouterWeb.SessionLive.Show do
   alias DodoRouter.Routers
   alias DodoRouter.TextDiff
   alias DodoRouterWeb.Components.Charts
-  alias DodoRouterWeb.SessionLive.GeminiTurn
+  alias DodoRouterWeb.SessionLive.{GeminiTurn, VoiceDetails}
 
   @per_page 100
 
   @impl true
-  def mount(%{"router_id" => router_id, "session_id" => session_id} = params, _session, socket) do
+  def mount(%{"router_id" => router_id, "session_id" => session_id}, _session, socket) do
     router = Routers.get_router!(socket.assigns.current_user, router_id)
 
     if connected?(socket) do
@@ -25,15 +25,27 @@ defmodule DodoRouterWeb.SessionLive.Show do
       |> assign(:session_id, session_id)
       |> assign(:page_title, "Session #{session_id}")
       |> assign(:editing_name, false)
-      |> assign(:page, page_number(params["page"]))
+      |> assign(:details_open, false)
       |> stream_configure(:session_rows, dom_id: &"turn-#{&1.log.id}")
-      |> load_data()
 
     {:ok, socket}
   end
 
   def mount(_params, _socket_session, socket) do
     {:ok, redirect(socket, to: ~p"/routers")}
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    view = if params["view"] == "events", do: "events", else: "conversation"
+    page = page_number(params["page"])
+    # The voice reader already has the event order and both log destinations.
+    # Switching views should keep the reader's place and open disclosures.
+    if socket.assigns[:voice_only] && page == socket.assigns.page do
+      {:noreply, assign(socket, :view, view)}
+    else
+      {:noreply, socket |> assign(page: page, view: view) |> load_data()}
+    end
   end
 
   @impl true
@@ -48,6 +60,10 @@ defmodule DodoRouterWeb.SessionLive.Show do
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_event("toggle_details", _params, socket) do
+    {:noreply, assign(socket, :details_open, !socket.assigns.details_open)}
+  end
+
   def handle_event("edit_name", _params, socket) do
     {:noreply, assign(socket, :editing_name, true)}
   end
@@ -72,41 +88,84 @@ defmodule DodoRouterWeb.SessionLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div>
-        <div class="flex items-center gap-3 mb-6">
-          <a href={~p"/routers/#{@router.id}/sessions"} class="btn btn-ghost btn-sm btn-circle">←</a>
-          <div class="flex-1">
-            <%= if @editing_name do %>
-              <form phx-submit="save_name" class="flex items-center gap-2">
-                <input
-                  type="text"
-                  name="session_name"
-                  value={@session_name || ""}
-                  placeholder="Session name"
-                  class="input input-sm input-bordered w-full max-w-xs"
-                  phx-mounted={JS.focus()}
+      <div id={if @has_voice_turns, do: "voice-session", else: "session-detail"} data-view={@view}>
+        <header class="session-masthead">
+          <nav aria-label="Breadcrumb" class="session-crumbs">
+            <.link navigate={~p"/routers/#{@router.id}"}>{@router.name}</.link>
+            <.icon name="hero-chevron-right" class="size-3" />
+            <.link navigate={~p"/routers/#{@router.id}/sessions"}>Sessions</.link>
+          </nav>
+          <div class="session-identity">
+            <div :if={@has_voice_turns} class="session-mark" aria-hidden="true">
+              <.icon name="hero-microphone" class="size-6" />
+            </div>
+            <div class="session-identity-text">
+              <%= if @editing_name do %>
+                <.form
+                  for={%{}}
+                  id="session-name-form"
+                  phx-submit="save_name"
+                  class="session-name-form"
+                >
+                  <.input
+                    type="text"
+                    name="session_name"
+                    value={@session_name || ""}
+                    id="session-name-input"
+                    aria-label="Session name"
+                    placeholder="Session name"
+                    phx-mounted={JS.focus()}
+                  />
+                  <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                  <button type="button" phx-click="cancel_edit" class="btn btn-sm btn-ghost">
+                    Cancel
+                  </button>
+                </.form>
+              <% else %>
+                <div class="session-title-line">
+                  <h1>
+                    {if @session_name not in [nil, ""],
+                      do: @session_name,
+                      else: if(@voice_only, do: "Gemini Live session", else: "Session")}
+                  </h1>
+                  <button
+                    type="button"
+                    phx-click="edit_name"
+                    class="session-icon-button"
+                    aria-label="Edit session name"
+                    title="Edit session name"
+                  >
+                    <.icon name="hero-pencil" class="size-3.5" />
+                  </button>
+                </div>
+              <% end %>
+              <div class="session-metadata">
+                <button
+                  id="copy-session-id"
+                  type="button"
+                  phx-hook="CopyButton"
+                  phx-update="ignore"
+                  data-copy={@session_id}
+                  aria-label={"Copy session ID #{@session_id}"}
+                  title="Copy session ID"
+                  class="session-id"
+                >
+                  <span>{@session_id}</span>
+                  <.icon name="hero-square-2-stack" class="size-3.5 shrink-0" />
+                </button>
+                <span :if={@stats.first_request} class="session-meta-separator" aria-hidden="true">
+                  ·
+                </span>
+                <.local_time
+                  id="session-first-record"
+                  datetime={@stats.first_request}
+                  format="datetime"
                 />
-                <button type="submit" class="btn btn-sm btn-primary">Save</button>
-                <button type="button" phx-click="cancel_edit" class="btn btn-sm btn-ghost">
-                  Cancel
-                </button>
-              </form>
-            <% else %>
-              <div class="flex items-center gap-2">
-                <h1 class="text-xl font-bold">
-                  {if @session_name, do: @session_name, else: "Session"}
-                </h1>
-                <button phx-click="edit_name" class="btn btn-ghost btn-xs" title="Edit name">
-                  <.icon name="hero-pencil" class="size-3" />
-                </button>
               </div>
-            <% end %>
-            <p class="text-sm font-mono text-base-content/50">{@session_id}</p>
+            </div>
           </div>
-        </div>
-        
-    <!-- Stats -->
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+        </header>
+        <div :if={!@has_voice_turns} class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
           <Charts.stat_tile
             id="session-requests"
             label="Requests"
@@ -128,8 +187,10 @@ defmodule DodoRouterWeb.SessionLive.Show do
           <Charts.stat_tile
             id="session-latency"
             label="p95 Latency"
-            value={"#{format_latency(@latency_percentiles.p95)}ms"}
-            subtext={"p50 #{format_latency(@latency_percentiles.p50)}ms"}
+            value={format_latency(@latency_percentiles.p95)}
+            subtext={
+              if @latency_percentiles.p50, do: "p50 #{format_latency(@latency_percentiles.p50)}"
+            }
           />
           <Charts.stat_tile
             id="session-success"
@@ -142,150 +203,224 @@ defmodule DodoRouterWeb.SessionLive.Show do
           />
         </div>
 
-        <.cache_regression_notice :if={@cache_regression} finding={@cache_regression} />
-        
+        <div
+          class={@has_voice_turns && "voice-workspace"}
+          data-details-open={to_string(@details_open)}
+        >
+          <button
+            :if={@has_voice_turns}
+            id="session-details-toggle"
+            type="button"
+            phx-click="toggle_details"
+            aria-controls="session-details"
+            aria-expanded={to_string(@details_open)}
+          >
+            <.icon name="hero-adjustments-horizontal" class="size-4" /> Session details
+            <.icon name="hero-chevron-down" class="session-details-chevron size-3.5" />
+          </button>
+          <aside
+            :if={@has_voice_turns}
+            id="session-details"
+            aria-label="Session details and turn navigation"
+          >
+            <VoiceDetails.panel
+              stats={@stats}
+              turns={@voice_turn_index}
+              latency_percentiles={@latency_percentiles}
+            />
+          </aside>
+          <div class={@has_voice_turns && "voice-reader-column"}>
+            <.cache_regression_notice :if={@cache_regression} finding={@cache_regression} />
+            
     <!-- What the session's input tokens were made of. Shares are pro-rata
        allocations of the billed totals (no provider tokenizer is public),
        so the percentages are the trustworthy part. -->
-        <div :if={attribution_rows(@token_attribution) != []} class="mb-6">
-          <h2 class="text-lg font-semibold mb-3">Context breakdown</h2>
-          <div
-            id="session-token-attribution"
-            class="bg-base-100 border border-base-300 rounded-lg p-4 space-y-2 text-xs max-w-xl"
-          >
-            <div :for={row <- attribution_rows(@token_attribution)} class="space-y-0.5">
-              <div class="flex justify-between">
-                <span class="text-base-content/60">{row.label}</span>
-                <span class="font-mono">
-                  {row.pct}% <span class="text-base-content/40">· ~{row.tokens}</span>
-                  <span
-                    :if={row.cached_pct > 0}
-                    class="text-success"
-                    title="Share of this segment that sat in the cacheable prefix"
-                  >
-                    {row.cached_pct}% cached
-                  </span>
-                </span>
-              </div>
-              <div class="h-1 rounded-full bg-base-300/60 overflow-hidden">
-                <div class="h-full rounded-full bg-primary/70" style={"width: #{row.pct}%"}></div>
-              </div>
-              <div :if={row.by_tool != []} class="text-[10px] text-base-content/45 text-right">
-                {Enum.map_join(row.by_tool, " · ", fn {tool, tokens} -> "#{tool} ~#{tokens}" end)}
-              </div>
-            </div>
-            <p class="text-[10px] text-base-content/40 pt-1">
-              Summed across {@token_attribution["rows"]} requests · shares of
-              ~{@token_attribution["basis_tokens"]} billed input tokens, allocated pro-rata
-            </p>
-          </div>
-        </div>
-        
-    <!-- Request timeline -->
-        <h2 class="text-lg font-semibold mb-1">
-          {if @has_voice_turns, do: "Session conversation", else: "Requests"}
-        </h2>
-        <p :if={@voice_only} class="text-xs text-base-content/65 mb-3">Gemini Live</p>
-        <div id="session-timeline" phx-update="stream" class="space-y-2">
-          <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?}} <- @streams.session_rows do %>
-            <GeminiTurn.turn
-              :if={GeminiTurn.matches?(log)}
-              id={dom_id}
-              log={log}
-              show_prompt?={show_prompt?}
-              label={if @voice_only, do: "Turn #{index}", else: "Gemini Live turn"}
-              href={~p"/logs/#{log.id}?#{[return_to: @session_path]}"}
-            />
-            <a
-              :if={!GeminiTurn.matches?(log)}
-              id={dom_id}
-              href={~p"/logs/#{log.id}?#{[return_to: @session_path]}"}
-              class={[
-                "block p-3 rounded-lg text-sm transition-colors",
-                log.status == "pending" && "bg-info/10 animate-pulse",
-                log.status == "success" && "bg-success/10 hover:bg-success/20",
-                log.status == "fallback" && "bg-warning/10 hover:bg-warning/20",
-                log.status == "error" && "bg-error/10 hover:bg-error/20",
-                diverging_turn?(@cache_regression, log) && "ring-2 ring-warning/60"
-              ]}
-            >
+            <div :if={attribution_rows(@token_attribution) != []} class="mb-6">
+              <h2 class="text-lg font-semibold mb-3">Context breakdown</h2>
               <div
-                :if={diverging_turn?(@cache_regression, log)}
-                class="flex items-center gap-1.5 text-xs font-medium text-warning mb-2"
+                id="session-token-attribution"
+                class="bg-base-100 border border-base-300 rounded-lg p-4 space-y-2 text-xs max-w-xl"
               >
-                <.icon name="hero-scissors" class="size-3.5" /> Cache stopped hitting here
-              </div>
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-3">
-                  <span class={[
-                    "w-2 h-2 rounded-full shrink-0",
-                    log.status == "pending" && "bg-info",
-                    log.status == "success" && "bg-success",
-                    log.status == "fallback" && "bg-warning",
-                    log.status == "error" && "bg-error"
-                  ]}>
-                  </span>
-                  <div class="flex items-center gap-2">
-                    <div class="w-4 h-4 rounded flex items-center justify-center shrink-0 bg-base-200">
-                      <.provider_logo slug={normalize_slug(log.final_provider)} class="w-3 h-3" />
-                    </div>
-                    <span class="font-mono text-base-content/80">
-                      {log.final_provider}/{log.final_model}
+                <div :for={row <- attribution_rows(@token_attribution)} class="space-y-0.5">
+                  <div class="flex justify-between">
+                    <span class="text-base-content/60">{row.label}</span>
+                    <span class="font-mono">
+                      {row.pct}% <span class="text-base-content/40">· ~{row.tokens}</span>
+                      <span
+                        :if={row.cached_pct > 0}
+                        class="text-success"
+                        title="Share of this segment that sat in the cacheable prefix"
+                      >
+                        {row.cached_pct}% cached
+                      </span>
                     </span>
                   </div>
-                  <span
-                    :if={log.call_type}
-                    class="px-1.5 py-0.5 rounded text-xs font-medium bg-base-300/50 text-base-content/70"
-                  >
-                    {call_type_name(log.call_type)}
-                  </span>
-                  <span class={[
-                    "px-1.5 py-0.5 rounded text-xs font-medium",
-                    status_badge_class(log.status)
-                  ]}>
-                    {log.status}
-                  </span>
+                  <div class="h-1 rounded-full bg-base-300/60 overflow-hidden">
+                    <div class="h-full rounded-full bg-primary/70" style={"width: #{row.pct}%"}></div>
+                  </div>
+                  <div :if={row.by_tool != []} class="text-[10px] text-base-content/45 text-right">
+                    {Enum.map_join(row.by_tool, " · ", fn {tool, tokens} -> "#{tool} ~#{tokens}" end)}
+                  </div>
                 </div>
-                <div class="flex items-center gap-4 text-base-content/50 text-sm shrink-0">
-                  <.log_cost log={log} />
-                  <span :if={Map.get(log, :latency_ms)} class="font-mono">{log.latency_ms}ms</span>
-                  <.local_time
-                    id={"log-time-#{log.id}"}
-                    datetime={log.inserted_at}
-                    class="font-mono text-xs"
-                  />
-                </div>
+                <p class="text-[10px] text-base-content/40 pt-1">
+                  Summed across {@token_attribution["rows"]} requests · shares of
+                  ~{@token_attribution["basis_tokens"]} billed input tokens, allocated pro-rata
+                </p>
               </div>
-              <div
-                :if={last_message_preview(log)}
-                class="mt-2 text-xs text-base-content/60 truncate pl-5"
+            </div>
+
+            <section
+              aria-labelledby="session-conversation-heading"
+              class={@has_voice_turns && "voice-reader"}
+            >
+              <h2
+                id="session-conversation-heading"
+                class={if @has_voice_turns, do: "sr-only", else: "text-lg font-semibold mb-1"}
               >
-                {last_message_preview(log)}
+                {cond do
+                  !@has_voice_turns -> "Requests"
+                  @view == "events" -> "Event timeline"
+                  true -> "Session conversation"
+                end}
+              </h2>
+              <header :if={@has_voice_turns} class="voice-reader-bar">
+                <nav class="voice-view-switch" aria-label="Session view">
+                  <.link
+                    id="view-conversation"
+                    patch={session_path(@router, @session_id, @page, "conversation")}
+                    aria-current={if @view == "conversation", do: "page"}
+                  >
+                    <.icon name="hero-chat-bubble-left-right" class="size-4" /> Conversation
+                  </.link>
+                  <.link
+                    id="view-events"
+                    patch={session_path(@router, @session_id, @page, "events")}
+                    aria-current={if @view == "events", do: "page"}
+                  >
+                    <.icon name="hero-list-bullet" class="size-4" /> Event timeline
+                  </.link>
+                </nav>
+                <span class="voice-turn-count">
+                  {@stats.request_count} {if @voice_only,
+                    do: ngettext("turn", "turns", @stats.request_count),
+                    else: ngettext("request", "requests", @stats.request_count)}
+                </span>
+              </header>
+              <div class={@has_voice_turns && "voice-reader-body"}>
+                <div
+                  id="session-timeline"
+                  phx-update="stream"
+                  class={if !@has_voice_turns, do: "space-y-2"}
+                >
+                  <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?}} <- @streams.session_rows do %>
+                    <GeminiTurn.turn
+                      :if={GeminiTurn.matches?(log)}
+                      id={dom_id}
+                      log={log}
+                      show_prompt?={show_prompt?}
+                      label={if @voice_only, do: "Turn #{index}", else: "Gemini Live turn"}
+                      href={~p"/logs/#{log.id}?#{[return_to: @conversation_path <> "#" <> dom_id]}"}
+                      events_href={~p"/logs/#{log.id}?#{[return_to: @events_path <> "#" <> dom_id]}"}
+                    />
+                    <a
+                      :if={!GeminiTurn.matches?(log)}
+                      id={dom_id}
+                      href={~p"/logs/#{log.id}?#{[return_to: @session_path <> "#" <> dom_id]}"}
+                      class={[
+                        "block p-3 rounded-lg text-sm transition-colors",
+                        log.status == "pending" && "bg-info/10 animate-pulse",
+                        log.status == "success" && "bg-success/10 hover:bg-success/20",
+                        log.status == "fallback" && "bg-warning/10 hover:bg-warning/20",
+                        log.status == "error" && "bg-error/10 hover:bg-error/20",
+                        diverging_turn?(@cache_regression, log) && "ring-2 ring-warning/60"
+                      ]}
+                    >
+                      <div
+                        :if={diverging_turn?(@cache_regression, log)}
+                        class="flex items-center gap-1.5 text-xs font-medium text-warning mb-2"
+                      >
+                        <.icon name="hero-scissors" class="size-3.5" /> Cache stopped hitting here
+                      </div>
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                          <span class={[
+                            "w-2 h-2 rounded-full shrink-0",
+                            log.status == "pending" && "bg-info",
+                            log.status == "success" && "bg-success",
+                            log.status == "fallback" && "bg-warning",
+                            log.status == "error" && "bg-error"
+                          ]}>
+                          </span>
+                          <div class="flex items-center gap-2">
+                            <div class="w-4 h-4 rounded flex items-center justify-center shrink-0 bg-base-200">
+                              <.provider_logo
+                                slug={normalize_slug(log.final_provider)}
+                                class="w-3 h-3"
+                              />
+                            </div>
+                            <span class="font-mono text-base-content/80">
+                              {log.final_provider}/{log.final_model}
+                            </span>
+                          </div>
+                          <span
+                            :if={log.call_type}
+                            class="px-1.5 py-0.5 rounded text-xs font-medium bg-base-300/50 text-base-content/70"
+                          >
+                            {call_type_name(log.call_type)}
+                          </span>
+                          <span class={[
+                            "px-1.5 py-0.5 rounded text-xs font-medium",
+                            status_badge_class(log.status)
+                          ]}>
+                            {log.status}
+                          </span>
+                        </div>
+                        <div class="flex items-center gap-4 text-base-content/50 text-sm shrink-0">
+                          <.log_cost log={log} />
+                          <span :if={Map.get(log, :latency_ms)} class="font-mono">
+                            {log.latency_ms}ms
+                          </span>
+                          <.local_time
+                            id={"log-time-#{log.id}"}
+                            datetime={log.inserted_at}
+                            class="font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div
+                        :if={last_message_preview(log)}
+                        class="mt-2 text-xs text-base-content/60 truncate pl-5"
+                      >
+                        {last_message_preview(log)}
+                      </div>
+                    </a>
+                  <% end %>
+                </div>
               </div>
-            </a>
-          <% end %>
+              <nav
+                :if={@pages > 1}
+                aria-label="Session timeline pages"
+                class="flex items-center justify-center gap-3 mt-4"
+              >
+                <a
+                  :if={@page > 1}
+                  href={session_path(@router, @session_id, @page - 1, @view)}
+                  class="btn btn-sm btn-ghost"
+                >
+                  Previous
+                </a>
+                <span class="text-sm tabular-nums">Page {@page} of {@pages}</span>
+                <a
+                  :if={@page < @pages}
+                  href={session_path(@router, @session_id, @page + 1, @view)}
+                  class="btn btn-sm btn-ghost"
+                >
+                  Next
+                </a>
+              </nav>
+            </section>
+          </div>
         </div>
-        <nav
-          :if={@pages > 1}
-          aria-label="Session timeline pages"
-          class="flex items-center justify-center gap-3 mt-4"
-        >
-          <a
-            :if={@page > 1}
-            href={session_path(@router, @session_id, @page - 1)}
-            class="btn btn-sm btn-ghost"
-          >
-            Previous
-          </a>
-          <span class="text-sm tabular-nums">Page {@page} of {@pages}</span>
-          <a
-            :if={@page < @pages}
-            href={session_path(@router, @session_id, @page + 1)}
-            class="btn btn-sm btn-ghost"
-          >
-            Next
-          </a>
-        </nav>
       </div>
     </Layouts.app>
     """
@@ -448,29 +583,45 @@ defmodule DodoRouterWeb.SessionLive.Show do
         _ -> nil
       end
 
+    voice_only = stats.gemini_turn_count > 0 && stats.gemini_turn_count == stats.request_count
+    conversation_path = session_path(router, session_id, page, "conversation")
+    events_path = session_path(router, session_id, page, "events")
+
+    path =
+      if voice_only || socket.assigns.view == "conversation",
+        do: conversation_path,
+        else: events_path
+
     socket
     |> assign(:stats, stats)
     |> assign(:page, page)
     |> assign(:pages, pages)
-    |> assign(:session_path, session_path(router, session_id, page))
-    |> assign(:has_voice_turns, stats.gemini_turn_count > 0)
-    |> stream_timeline(
-      logs,
-      offset,
-      stats.gemini_turn_count > 0 && stats.gemini_turn_count == stats.request_count
+    |> assign(
+      :voice_turn_index,
+      if(voice_only,
+        do: VoiceDetails.turn_index(logs, offset, socket.assigns[:voice_turn_index] || []),
+        else: []
+      )
     )
+    |> assign(:conversation_path, conversation_path)
+    |> assign(:events_path, events_path)
+    |> assign(:has_voice_turns, stats.gemini_turn_count > 0)
+    |> stream_timeline(logs, offset, voice_only, path)
     |> assign(:session_name, session_name)
     |> assign(:cache_regression, if(page == 1, do: cache_regression(first_page)))
-    |> assign(:latency_percentiles, latency_percentiles(first_page))
+    |> assign(
+      :latency_percentiles,
+      latency_percentiles(Enum.reject(first_page, &(&1.call_type == "realtime")))
+    )
     |> assign(:token_attribution, Logs.session_token_attribution(router, session_id))
   end
 
   # Completed logs are immutable here. On an ordinary append, keep the earlier
   # rows in the browser, including any disclosure the reader has opened.
-  defp stream_timeline(socket, logs, offset, voice_only) do
+  defp stream_timeline(socket, logs, offset, voice_only, path) do
     ids = Enum.map(logs, & &1.id)
     old_ids = socket.assigns[:timeline_ids] || []
-    same_order? = List.starts_with?(ids, old_ids)
+    same_order? = List.starts_with?(ids, old_ids) && socket.assigns[:session_path] == path
 
     keep =
       if same_order? && socket.assigns[:voice_only] == voice_only, do: length(old_ids), else: 0
@@ -486,14 +637,16 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
     socket
     |> assign(:voice_only, voice_only)
+    |> assign(:session_path, path)
     |> assign(:timeline_ids, ids)
     |> stream(:session_rows, Enum.drop(rows, keep), reset: !same_order?)
   end
 
-  defp session_path(router, session_id, 1), do: ~p"/routers/#{router.id}/sessions/#{session_id}"
-
-  defp session_path(router, session_id, page),
-    do: ~p"/routers/#{router.id}/sessions/#{session_id}?page=#{page}"
+  defp session_path(router, session_id, page, view) do
+    query = if page > 1, do: [page: page], else: []
+    query = if view == "events", do: query ++ [view: "events"], else: query
+    ~p"/routers/#{router.id}/sessions/#{session_id}?#{query}"
+  end
 
   defp page_number(page) when is_binary(page) and byte_size(page) <= 9 do
     case Integer.parse(page) do
@@ -591,9 +744,8 @@ defmodule DodoRouterWeb.SessionLive.Show do
     "#{role}: #{content}#{tools}"
   end
 
-  defp format_latency(nil), do: "0"
-  defp format_latency(%Decimal{} = ms), do: ms |> Decimal.round(0) |> Decimal.to_integer()
-  defp format_latency(ms), do: round(ms)
+  defp format_latency(nil), do: "Unavailable"
+  defp format_latency(ms), do: "#{round(ms)}ms"
 
   defp status_badge_class("success"), do: "bg-success/20 text-success"
   defp status_badge_class("fallback"), do: "bg-warning/20 text-warning"

@@ -1060,6 +1060,10 @@ defmodule DodoRouter.Logs do
             l.call_type == "realtime" and l.final_provider == "google" and
               l.status in ["success", "fallback"]
           ),
+        token_request_count: count(l.total_tokens),
+        split_token_request_count:
+          filter(count(l.id), not is_nil(l.prompt_tokens) and not is_nil(l.completion_tokens)),
+        cost_request_count: count(l.estimated_cost_usd),
         total_tokens: sum(l.total_tokens),
         prompt_tokens: sum(l.prompt_tokens),
         completion_tokens: sum(l.completion_tokens),

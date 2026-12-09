@@ -83,7 +83,7 @@ An empty `request_body.setup` means the accepted setup supplied no instruction t
 
 ### Session timeline
 
-Open the router’s **Sessions** page and select the conversation to follow its turns in order. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).
+Open the router’s **Sessions** page and select the session. **Conversation** shows each exchange with forwarded client text in place. Choose **Event timeline** to inspect the order and timestamps of the underlying observations. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).
 
 | Event type | What the router observed |
 | --- | --- |

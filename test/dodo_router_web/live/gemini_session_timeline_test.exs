@@ -37,7 +37,7 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
 
     assert has_element?(
              view,
-             "#turn-#{latest.id} a[href='#{~p"/logs/#{latest.id}?#{[return_to: ctx.path]}"}']"
+             "#turn-#{latest.id} a[href='#{~p"/logs/#{latest.id}?#{[return_to: ctx.path <> "#turn-#{latest.id}"]}"}']"
            )
 
     turn = element(view, "#turn-#{latest.id}") |> render() |> LazyHTML.from_fragment()
@@ -104,7 +104,7 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
 
     assert has_element?(
              next_view,
-             "#turn-#{last.id} a[href='#{~p"/logs/#{last.id}?#{[return_to: ctx.path <> "?page=2"]}"}']"
+             "#turn-#{last.id} a[href='#{~p"/logs/#{last.id}?#{[return_to: ctx.path <> "?page=2#turn-#{last.id}"]}"}']"
            )
   end
 
@@ -121,6 +121,52 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     assert has_element?(view, "#turn-#{next.id} h3", "Turn 2")
     assert has_element?(view, "#turn-#{next.id}", "No transcript was captured")
     assert has_element?(view, "#turn-#{next.id}", "First reply audio received")
+  end
+
+  test "consecutive transcript fragments share a speaker row and keep their exact event times",
+       ctx do
+    log =
+      turn(ctx.router, %{
+        "timeline" => [
+          event("output_transcript", 10, %{"text" => "You're "}),
+          event("output_transcript", 20, %{"text" => "welcome."}),
+          event("text_forwarded", 25, %{"text" => "Quiet background", "source" => "clientContent"}),
+          event("output_transcript", 30, %{"text" => " Anything else?"})
+        ]
+      })
+
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+    turn = view |> element("#turn-#{log.id}") |> render() |> LazyHTML.from_fragment()
+    rows = LazyHTML.query(turn, "[data-speaker='Gemini']")
+
+    assert Enum.map(rows, fn row ->
+             row |> LazyHTML.query(".voice-words") |> Enum.map_join(&LazyHTML.text/1)
+           end) == ["You're welcome.", " Anything else?"]
+
+    assert turn |> LazyHTML.query("time[data-format=time_ms]") |> LazyHTML.attribute("datetime") ==
+             ~w(2026-12-09T01:12:29.010Z 2026-12-09T01:12:29.020Z 2026-12-09T01:12:29.025Z 2026-12-09T01:12:29.030Z)
+  end
+
+  test "a clipped timeline keeps transcript text whose event times were lost", ctx do
+    log =
+      turn(
+        ctx.router,
+        %{
+          "timeline" => [
+            event("input_transcript", 0, %{"text" => "Thanks"}),
+            event("turn_completed", 220)
+          ],
+          "transcript" => %{"input" => "Thanks again.", "output" => "You're welcome."}
+        },
+        %{truncation_flags: ["timeline_truncated"]}
+      )
+
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+    id = "#turn-#{log.id}"
+    assert has_element?(view, "#{id} [data-untimed-transcript]", "again.")
+    assert has_element?(view, "#{id} [data-untimed-transcript]", "You're welcome.")
+    refute has_element?(view, "#{id} [data-untimed-transcript] time")
+    assert has_element?(view, "#{id} [data-event-type=input_transcript]", "Thanks")
   end
 
   test "sessions show each change in captured system instructions before its first turn", ctx do
