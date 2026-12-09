@@ -10,12 +10,24 @@ defmodule DodoRouterWeb.ProviderIconsTest do
   # renders a broken icon and logs a console error on every page load.
   @path_data ~r/\sd="([^"]+)"/
 
+  test "two Gemini logos can share a page without duplicating DOM IDs" do
+    logo = render_component(&ProviderIcons.provider_logo/1, %{slug: "google"})
+    ids = Regex.scan(~r/\sid="[^"]+"/, logo <> logo)
+    assert ids == Enum.uniq(ids)
+  end
+
   test "every provider icon has parseable SVG path data" do
     for slug <- ~w(openai anthropic deepseek google groq mistral moonshot xai zai cohere) do
       html =
         render_component(&ProviderIcons.provider_logo/1, %{slug: slug})
 
-      for [d] <- Regex.scan(@path_data, html, capture: :all_but_first) do
+      svg =
+        case Regex.run(~r/src="(\/images\/[\w-]+\.svg)"/, html) do
+          [_, path] -> File.read!(Application.app_dir(:dodo_router, "priv/static" <> path))
+          nil -> html
+        end
+
+      for [d] <- Regex.scan(@path_data, svg, capture: :all_but_first) do
         refute String.contains?(d, "..."),
                "#{slug} icon path contains a literal '...' (truncated path data)"
 
