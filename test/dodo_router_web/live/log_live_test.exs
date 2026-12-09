@@ -266,6 +266,64 @@ defmodule DodoRouterWeb.LogLiveTest do
   end
 
   describe "Show" do
+    test "the Conversation tab shows the available speakers for each voice provider", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _key} = RoutersFixtures.router_fixture(user)
+
+      for {provider, speaker} <- [{"google", "Gemini"}, {"openai", "OpenAI"}],
+          transcript <- [
+            %{"input" => "Can you hear me?", "output" => "Loud and clear."},
+            %{"output" => "Hello!"}
+          ] do
+        log =
+          LogsFixtures.log_fixture(router, %{
+            final_provider: provider,
+            call_type: "realtime",
+            response_body: Jason.encode!(%{status: "completed", transcript: transcript})
+          })
+
+        {:ok, view, _html} = live(conn, ~p"/logs/#{log.id}")
+        assert has_element?(view, "#voice-transcript-output dt", speaker)
+        assert has_element?(view, "#voice-transcript-output dd", transcript["output"])
+
+        if input = transcript["input"] do
+          assert has_element?(view, "#voice-transcript-input dt", "You")
+          assert has_element?(view, "#voice-transcript-input dd", input)
+        else
+          refute has_element?(view, "#voice-transcript-input")
+        end
+      end
+    end
+
+    test "usage-only voice rows explain the missing transcript", %{conn: conn, user: user} do
+      {router, _key} = RoutersFixtures.router_fixture(user)
+
+      for {provider, usage} <- [
+            {"google", %{usageMetadata: %{totalTokenCount: 50}}},
+            {"openai", %{usage: %{total_tokens: 50}}}
+          ] do
+        log =
+          LogsFixtures.log_fixture(router, %{
+            final_provider: provider,
+            call_type: "realtime",
+            response_body: Jason.encode!(Map.put(usage, :status, "completed"))
+          })
+
+        {:ok, view, _html} = live(conn, ~p"/logs/#{log.id}")
+
+        assert has_element?(
+                 view,
+                 "#log-content-panel",
+                 "No transcript was captured for this turn."
+               )
+
+        refute has_element?(view, "#voice-transcript-input")
+        refute has_element?(view, "#voice-transcript-output")
+      end
+    end
+
     test "left rail groups boxes by task, not by data source", %{conn: conn, user: user} do
       {router, _api_key} = RoutersFixtures.router_fixture(user)
 

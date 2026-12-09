@@ -2,16 +2,27 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   use DodoRouter.DataCase, async: false
   @behaviour WebSock
 
-  alias DodoRouter.{AccountsFixtures, ProvidersFixtures, Recordings, Routers, RoutersFixtures}
+  alias DodoRouter.{
+    AccountsFixtures,
+    Models,
+    ProvidersFixtures,
+    Recordings,
+    Routers,
+    RoutersFixtures
+  }
+
+  alias DodoRouter.Agents.Principal
   alias DodoRouter.Logs.RequestLog
+  alias DodoRouter.MCP.Tools
   alias DodoRouter.Proxy.{RealtimeConnection, RealtimeLog}
 
   @audio_in ~s({"type":"input_audio_buffer.append","audio":"AAECAw=="})
   @audio_out ~s({"type":"response.output_audio.delta","delta":"BAUGBw=="})
   @response_done ~s({"type":"response.done","response":{"id":"resp_voice","status":"completed","usage":{"input_tokens":5,"output_tokens":7,"total_tokens":12}}})
 
-  setup do
+  setup context do
     receiver = self()
+    provider_state = if context[:scripted], do: {:scripted, receiver}, else: receiver
 
     provider = fn conn, _ ->
       send(receiver, {:dial, conn.query_string, Plug.Conn.get_req_header(conn, "authorization")})
@@ -20,7 +31,7 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
       if conn.query_string == "model=gpt-realtime-mini" do
         Plug.Conn.send_resp(conn, 429, "quota exhausted")
       else
-        WebSockAdapter.upgrade(conn, __MODULE__, receiver, [])
+        WebSockAdapter.upgrade(conn, __MODULE__, provider_state, [])
       end
     end
 
@@ -97,6 +108,117 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
     assert {log.status, log.final_model} == {"error", "gpt-realtime-mini"}
     assert [%{"http_status" => 429}] = log.attempted_steps
     refute_received {:playground_voice_log, _}
+  end
+
+  @tag :scripted
+  test "provider transcripts survive late input completion and are readable only with body access",
+       ctx do
+    model = "gpt-realtime-2.1"
+    add_step(ctx.router, ctx.key, model)
+
+    {:ok, _} =
+      Models.create_model(%{
+        provider_slug: "openai",
+        model_id: model,
+        display_name: "Voice",
+        audio_input_price_per_million: 32,
+        audio_output_price_per_million: 64
+      })
+
+    {:ok, client} = RealtimeConnection.connect(ctx.url, ctx.headers)
+    assert_receive {:provider_ready, provider}, 1_000
+
+    update =
+      Jason.encode!(%{
+        type: "session.update",
+        session: %{
+          type: "realtime",
+          audio: %{input: %{transcription: %{model: "gpt-4o-mini-transcribe"}}}
+        }
+      })
+
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, update})
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, @audio_in})
+    assert_receive {:client_frame, first_frame}, 1_000
+    assert first_frame == update
+    assert_receive {:client_frame, @audio_in}, 1_000
+
+    user_item = %{
+      id: "item_user",
+      type: "message",
+      role: "user",
+      status: "completed",
+      content: [%{type: "input_audio", transcript: nil}]
+    }
+
+    reply = %{
+      id: "item_reply",
+      type: "message",
+      role: "assistant",
+      status: "completed",
+      content: [%{type: "output_audio", transcript: "Turn left."}]
+    }
+
+    usage = %{
+      "input_tokens" => 5,
+      "output_tokens" => 7,
+      "total_tokens" => 12,
+      "input_token_details" => %{"audio_tokens" => 5},
+      "output_token_details" => %{"audio_tokens" => 7}
+    }
+
+    response = %{
+      id: "resp_voice",
+      conversation_id: "conv_voice",
+      output: [reply],
+      status: "completed",
+      usage: usage
+    }
+
+    frames =
+      [
+        %{type: "input_audio_buffer.committed", item_id: user_item.id, previous_item_id: nil},
+        %{type: "conversation.item.added", item: user_item, previous_item_id: nil},
+        %{
+          type: "conversation.item.added",
+          item: %{reply | status: "in_progress", content: []},
+          previous_item_id: user_item.id
+        },
+        Jason.decode!(@audio_out),
+        %{type: "response.done", response: response},
+        %{
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id: user_item.id,
+          content_index: 0,
+          transcript: "Which way?"
+        }
+      ]
+      |> Enum.map(&{:text, Jason.encode!(&1)})
+
+    send(provider, {:finish, frames})
+    assert receive_frames(client) == frames ++ [{:close, 1000, ""}]
+
+    log = Repo.get_by!(RequestLog, router_id: ctx.router.id, session_id: "call-22")
+    assert {log.prompt_tokens, log.completion_tokens, log.total_tokens} == {5, 7, 12}
+    assert Decimal.equal?(log.estimated_cost_usd, "0.000608")
+    assert is_nil(log.request_body)
+
+    principal = Principal.from_oauth(%{scope: ["logs:read", "logs:read_bodies"]}, ctx.user)
+
+    assert {:ok, detail, %{returned_bodies: true}} =
+             Tools.call(principal, "get_log", %{"id" => log.id})
+
+    assert detail.response_body == %{
+             "id" => response.id,
+             "status" => "completed",
+             "usage" => usage,
+             "transcript" => %{"input" => "Which way?", "output" => "Turn left."}
+           }
+
+    reader = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
+
+    assert {:ok, %{response_body: %{withheld: _}}, %{returned_bodies: false}} =
+             Tools.call(reader, "get_log", %{"id" => log.id})
   end
 
   test "a signed-in browser can speak to one selected key, with a private Playground log", ctx do
@@ -176,15 +298,28 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   end
 
   @impl WebSock
+  def init({:scripted, receiver} = state) do
+    send(receiver, {:provider_ready, self()})
+    {:ok, state}
+  end
+
   def init(receiver), do: {:ok, receiver}
 
   @impl WebSock
+  def handle_in({data, opcode: :text}, {:scripted, receiver} = state) do
+    send(receiver, {:client_frame, data})
+    {:ok, state}
+  end
+
   def handle_in({input, opcode: :text}, receiver) do
     send(receiver, {:provider_audio, input})
     {:stop, :normal, 1000, [{:text, @audio_out}, {:text, @response_done}], receiver}
   end
 
   @impl WebSock
+  def handle_info({:finish, frames}, {:scripted, _} = state),
+    do: {:stop, :normal, 1000, frames, state}
+
   def handle_info(_message, receiver), do: {:ok, receiver}
 
   defp receive_frames(client, previous \\ []) do

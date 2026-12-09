@@ -1,39 +1,84 @@
 defmodule DodoRouter.Proxy.RealtimeLog do
   @moduledoc "Records terminal turns and connection failures for realtime voice sessions."
 
-  alias DodoRouter.{BackgroundTask, Logs, Models, Recordings}
+  alias DodoRouter.{BackgroundTask, Logs, Models, Recordings, Repo}
+  alias DodoRouter.Logs.RequestLog
   alias DodoRouter.Models.AudioCost
-  alias DodoRouter.Proxy.Fidelity
+  alias DodoRouter.Proxy.{Fidelity, RealtimeLogWriter}
 
   def playground_topic(router_id, playground_id),
     do: "playground_voice:#{router_id}:#{playground_id}"
 
+  def openai_reporter(context) do
+    {:ok, writer} = RealtimeLogWriter.start()
+    submit = &RealtimeLogWriter.submit(writer, &1)
+
+    fn
+      :response_done, %{response: response, capture: capture, log_id: request_id} ->
+        record_response(context, response, capture, request_id, submit)
+
+      :input_transcript, %{log_id: request_id, text: text, flags: flags} ->
+        submit.(fn -> update_input_transcript(context.router_id, request_id, text, flags) end)
+    end
+  end
+
+  # Callback retained by sockets that were connected before a hot upgrade.
   def record_response(context, response) do
-    # Keep the usage breakdown and terminal status. A conversation transcript
-    # or audio buffer is neither needed for accounting nor replayable here.
-    summary = Map.take(response, ["id", "status", "usage"])
+    record_response(context, response, {%{}, []}, Ecto.UUID.generate(), &BackgroundTask.start/1)
+  end
+
+  defp record_response(context, response, {transcript, flags}, request_id, submit) do
+    summary = response |> Map.take(["id", "status", "usage"]) |> put_transcript(transcript)
     usage = summary["usage"]
 
-    counts = %{
+    attrs = %{
+      request_id: request_id,
+      truncation_flags: flags,
       prompt_tokens: usage["input_tokens"],
       completion_tokens: usage["output_tokens"],
       total_tokens: usage["total_tokens"],
       cache_read_tokens: get_in(usage, ["input_token_details", "cached_tokens"])
     }
 
-    record_turn(context, summary, :realtime, usage, counts)
+    record_turn(context, summary, :realtime, usage, attrs, submit)
   end
 
-  def record_gemini_turn(context, usage, status) do
-    counts = %{
+  def record_gemini_turn(context, usage, status, {transcript, flags} \\ {%{}, []}) do
+    attrs = %{
       prompt_tokens: usage["promptTokenCount"],
       completion_tokens: usage["responseTokenCount"],
       total_tokens: usage["totalTokenCount"],
-      cache_read_tokens: usage["cachedContentTokenCount"]
+      cache_read_tokens: usage["cachedContentTokenCount"],
+      truncation_flags: flags
     }
 
-    summary = %{"status" => status, "usageMetadata" => usage}
-    record_turn(context, summary, :gemini_live, usage, counts)
+    summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
+
+    record_turn(context, summary, :gemini_live, usage, attrs)
+  end
+
+  defp put_transcript(summary, transcript) when map_size(transcript) == 0, do: summary
+  defp put_transcript(summary, transcript), do: Map.put(summary, "transcript", transcript)
+
+  defp update_input_transcript(router_id, request_id, text, flags) do
+    if log =
+         Repo.get_by(RequestLog,
+           router_id: router_id,
+           request_id: request_id,
+           call_type: "realtime",
+           final_provider: "openai"
+         ) do
+      summary = Jason.decode!(log.response_body)
+      transcript = Map.put(summary["transcript"] || %{}, "input", text)
+      flags = Enum.uniq(((log.truncation_flags || []) -- ["input_transcript_truncated"]) ++ flags)
+
+      log
+      |> Ecto.Changeset.change(
+        response_body: Jason.encode!(put_transcript(summary, transcript)),
+        truncation_flags: flags
+      )
+      |> Repo.update!()
+    end
   end
 
   def record_connection_failure(context, [_ | _] = attempts) do
@@ -56,7 +101,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end)
   end
 
-  defp record_turn(context, summary, format, usage, counts) do
+  defp record_turn(context, summary, format, usage, attrs, submit \\ &BackgroundTask.start/1) do
     at = DateTime.utc_now()
 
     status =
@@ -66,13 +111,13 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         true -> "success"
       end
 
-    BackgroundTask.start(fn ->
+    submit.(fn ->
       model = Models.get_model_by_id(context.final_provider, context.final_model)
       cost = AudioCost.estimate(model, format, usage)
 
       context
       |> attributes(at)
-      |> Map.merge(counts)
+      |> Map.merge(attrs)
       |> Map.merge(%{
         status: status,
         estimated_cost_usd: cost,

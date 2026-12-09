@@ -46,12 +46,22 @@ Pick an evaluable one.
 For a voice conversation, filter `list_logs` by its `session_id` and serving
 provider. For example, `list_logs { "session_id": "lesson-42", "provider": "google" }`
 returns that session's Google calls. A `realtime` row represents one finished
-voice turn. OpenAI reports usage in `response.done`. For Gemini Live, `get_log`
-with `logs:read_bodies` returns the terminal status and Google's `usageMetadata`
-at `turnComplete`. An interrupted turn can have missing token counts. A failed
-connection can also produce an error row. These rows have
-`not_evaluable_because: "realtime_session"` because the router stores usage
-metadata and omits the conversation frames. On Chat Completions requests, large
+voice turn. With `logs:read_bodies`, `get_log` returns the terminal status and
+reported usage in `response_body`. OpenAI reports `usage` at `response.done`.
+Gemini reports `usageMetadata` at `turnComplete`. Read
+`response_body.transcript.input` for the user's speech and
+`response_body.transcript.output` for the model's reply. Each side is optional.
+OpenAI input transcription is a client option. If the transcript arrives after
+the reply, a later `get_log` can include it once the router matches the input
+conversation item to the logged response.
+Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn.
+Check the top-level `truncation_flags` for `input_transcript_truncated` or
+`output_transcript_truncated` before treating either side as complete.
+The entire `transcript` field is absent on older logs and turns without captured text.
+An interrupted turn can have missing token counts. A failed connection can also
+produce an error row. Even a turn with both sides transcribed has
+`not_evaluable_because: "realtime_session"` because the original audio is
+unavailable for replay. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null.
 
 To send Gemini Live traffic, configure a Google routing step with an AI Studio

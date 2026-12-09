@@ -14,7 +14,6 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
   @setup_complete ~s({"setupComplete":{}})
   @input ~s({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":"AAEC/w=="}}})
   @output ~s({"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AwQFBg=="}}]}}})
-  @turn_complete ~s({"serverContent":{"turnComplete":true}})
 
   setup do
     parent = self()
@@ -96,7 +95,24 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
         }
       })
 
-    frames = [{:binary, @output}, {:text, usage}, {:text, @turn_complete}, {:binary, next_turn}]
+    # The client did not request transcription. Retain just the transcript
+    # fragments that arrive, even when Google attaches one to the final frame.
+    input_fragment = ~s({"serverContent":{"inputTranscription":{"text":"What "}}})
+
+    both_sides =
+      ~s({"server_content":{"input_transcription":{"text":"time?"},"output_transcription":{"text":"It's "}}})
+
+    finish = ~s({"serverContent":{"outputTranscription":{"text":"noon."},"turnComplete":true}})
+
+    frames = [
+      {:binary, @output},
+      {:text, input_fragment},
+      {:binary, both_sides},
+      {:text, usage},
+      {:text, finish},
+      {:binary, next_turn}
+    ]
+
     send(backup, {:finish, frames})
     {client, received} = receive_frames(client, :close)
     assert received == frames ++ [{:close, 1000, "finished"}]
@@ -119,7 +135,22 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       assert {:ok, detail, %{returned_bodies: true}} =
                Tools.call(ctx.principal, "get_log", %{"id" => summary.id})
 
-      assert detail.response_body != nil
+      if summary.prompt_tokens == 6 do
+        assert detail.response_body["transcript"] == %{
+                 "input" => "What time?",
+                 "output" => "It's noon."
+               }
+
+        assert detail.response_body["usageMetadata"]["totalTokenCount"] == 9
+      else
+        refute Map.has_key?(detail.response_body, "transcript")
+      end
+
+      metadata_only = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
+
+      assert {:ok, %{response_body: %{withheld: _}}, %{returned_bodies: false}} =
+               Tools.call(metadata_only, "get_log", %{"id" => summary.id})
+
       row = Repo.get!(RequestLog, summary.id)
       assert [%{"status" => "error"}, %{"status" => "success"}] = row.attempted_steps
 
@@ -152,6 +183,34 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert code != 1000
     refute_received {:dial, _, _, _}
     RealtimeConnection.close(client)
+  end
+
+  test "an interrupted turn retains a bounded UTF-8 prefix of the available speaker", ctx do
+    add_step(ctx, @primary, "provider-secret")
+    headers = [{"x-goog-api-key", ctx.router_key}, {"x-trace-id", "abc"}]
+    {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, ~s({"setup":{}})})
+    provider = assert_provider_setup(%{}, @primary, "provider-secret", ctx.router_key)
+
+    prefix = String.duplicate("a", 64 * 1024 - 1)
+
+    frames = [
+      {:text, @setup_complete},
+      {:text, Jason.encode!(%{serverContent: %{inputTranscription: %{text: prefix}}})},
+      {:text, ~s({"serverContent":{"inputTranscription":{"text":"🌍"},"interrupted":true}})},
+      {:text, ~s({"serverContent":{"inputTranscription":{"text":"!"},"turnComplete":true}})}
+    ]
+
+    send(provider, {:finish, frames})
+    {client, received} = receive_frames(client, :close)
+    assert received == frames ++ [{:close, 1000, "finished"}]
+    RealtimeConnection.close(client)
+
+    assert {:ok, %{logs: [log]}, _} = Tools.call(ctx.principal, "list_logs", %{})
+    assert {:ok, detail, _} = Tools.call(ctx.principal, "get_log", %{"id" => log.id})
+    assert detail.response_body["transcript"] == %{"input" => prefix}
+    assert detail.response_body["status"] == "interrupted"
+    assert detail.truncation_flags == ["input_transcript_truncated"]
   end
 
   test "a resumed session returns to its original Google key and model", ctx do
