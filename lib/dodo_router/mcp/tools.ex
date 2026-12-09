@@ -246,6 +246,9 @@ defmodule DodoRouter.MCP.Tools do
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio and turn_completed. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
+          "Read the Gemini Live setup prompt in request_body.setup.systemInstruction.parts[].text with body access. " <>
+          "An empty setup supplied no instruction text on this connection. Older turns can have a null request body. " <>
+          "truncation_flags includes gemini_system_instruction_truncated when the captured prompt was clipped. " <>
           "token_attribution buckets the input tokens by what the context was made of " <>
           "(system / tools / history / tool_results with a by_tool split / file_contents) " <>
           "and by cache position — allocated pro-rata against the billed total, so shares " <>

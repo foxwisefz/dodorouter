@@ -187,11 +187,12 @@ defmodule DodoRouterWeb.SessionLive.Show do
         </h2>
         <p :if={@voice_only} class="text-xs text-base-content/65 mb-3">Gemini Live</p>
         <div id="session-timeline" phx-update="stream" class="space-y-2">
-          <%= for {dom_id, %{log: log, index: index}} <- @streams.session_rows do %>
+          <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?}} <- @streams.session_rows do %>
             <GeminiTurn.turn
               :if={GeminiTurn.matches?(log)}
               id={dom_id}
               log={log}
+              show_prompt?={show_prompt?}
               label={if @voice_only, do: "Turn #{index}", else: "Gemini Live turn"}
               href={~p"/logs/#{log.id}?#{[return_to: @session_path]}"}
             />
@@ -474,16 +475,19 @@ defmodule DodoRouterWeb.SessionLive.Show do
     keep =
       if same_order? && socket.assigns[:voice_only] == voice_only, do: length(old_ids), else: 0
 
-    rows =
+    {rows, _last_prompt} =
       logs
-      |> Enum.drop(keep)
-      |> Enum.with_index(offset + keep + 1)
-      |> Enum.map(fn {log, i} -> %{log: log, index: i} end)
+      |> Enum.with_index(offset + 1)
+      |> Enum.map_reduce(nil, fn {log, index}, last_prompt ->
+        prompt = GeminiTurn.system_prompt_key(log)
+        row = %{log: log, index: index, show_prompt?: !is_nil(prompt) && prompt != last_prompt}
+        {row, prompt || last_prompt}
+      end)
 
     socket
     |> assign(:voice_only, voice_only)
     |> assign(:timeline_ids, ids)
-    |> stream(:session_rows, rows, reset: !same_order?)
+    |> stream(:session_rows, Enum.drop(rows, keep), reset: !same_order?)
   end
 
   defp session_path(router, session_id, 1), do: ~p"/routers/#{router.id}/sessions/#{session_id}"

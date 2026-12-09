@@ -93,12 +93,14 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
   end
 
   test "later turns can be opened from a paged session and return to their page", ctx do
-    for _ <- 1..100, do: turn(ctx.router, %{})
-    last = turn(ctx.router, %{"transcript" => %{"output" => "Last answer"}})
+    setup = %{request_body: prompt(["Voice instructions"])}
+    for _ <- 1..100, do: turn(ctx.router, %{}, setup)
+    last = turn(ctx.router, %{"transcript" => %{"output" => "Last answer"}}, setup)
     {:ok, view, _} = live(ctx.conn, ctx.path)
     assert has_element?(view, "a[href='#{ctx.path}?page=2']")
     {:ok, next_view, _} = live(ctx.conn, ctx.path <> "?page=2")
     assert has_element?(next_view, "#turn-#{last.id} h3", "Turn 101")
+    assert has_element?(next_view, "#turn-#{last.id} details pre", "Voice instructions")
 
     assert has_element?(
              next_view,
@@ -121,12 +123,97 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     assert has_element?(view, "#turn-#{next.id}", "First reply audio received")
   end
 
-  defp turn(router, body) do
-    LogsFixtures.log_with_session(router, "voice", %{
-      final_provider: "google",
-      call_type: "realtime",
-      response_body: Jason.encode!(Map.put_new(body, "status", "completed"))
+  test "sessions show each change in captured system instructions before its first turn", ctx do
+    texts = ["\nFirst line\n  second line\n", "<em>literal</em>"]
+    setup = %{request_body: prompt(texts)}
+    first = turn(ctx.router, %{}, setup)
+    repeated = turn(ctx.router, %{}, setup)
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+
+    assert has_element?(view, "#turn-#{first.id} details:not([open]) summary", "System prompt")
+    assert has_element?(view, "#turn-#{first.id} details ~ header h3", "Turn 1")
+    refute has_element?(view, "#turn-#{first.id} pre em")
+
+    assert view
+           |> element("#turn-#{first.id}")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("details pre")
+           |> Enum.map(&LazyHTML.text/1) == texts
+
+    refute has_element?(view, "#turn-#{repeated.id} details")
+    same = turn(ctx.router, %{}, setup)
+    assert has_element?(view, "#turn-#{same.id}")
+    refute has_element?(view, "#turn-#{same.id} details")
+
+    clipped =
+      turn(
+        ctx.router,
+        %{},
+        Map.put(setup, :truncation_flags, ["gemini_system_instruction_truncated"])
+      )
+
+    assert has_element?(view, "#turn-#{clipped.id} details summary", "Truncated")
+
+    changed = turn(ctx.router, %{}, %{request_body: prompt(["Updated instructions"])})
+    assert has_element?(view, "#turn-#{changed.id} details pre", "Updated instructions")
+  end
+
+  test "an uncaptured prompt is distinct from setup without instructions", ctx do
+    legacy = turn(ctx.router, %{})
+    absent = turn(ctx.router, %{}, %{request_body: Jason.encode!(%{"setup" => %{}})})
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+    assert has_element?(view, "#turn-#{legacy.id}", "System prompt was not recorded")
+
+    assert has_element?(
+             view,
+             "#turn-#{absent.id}",
+             "No system prompt text was supplied in this setup"
+           )
+  end
+
+  test "individual Gemini turns show their system prompt before the transcript, including Playground",
+       ctx do
+    log =
+      LogsFixtures.log_fixture(ctx.router, %{
+        final_provider: "google",
+        call_type: "realtime",
+        traffic_type: "playground",
+        request_body: prompt(["Answer concisely"]),
+        response_body: Jason.encode!(%{"transcript" => %{"output" => "Hi"}})
+      })
+
+    {:ok, view, _} = live(ctx.conn, ~p"/logs/#{log.id}")
+    assert has_element?(view, "#gemini-system-prompt summary", "System prompt")
+    assert has_element?(view, "#gemini-system-prompt pre", "Answer concisely")
+    assert has_element?(view, "#gemini-system-prompt ~ #voice-transcript", "Hi")
+
+    for attrs <- [%{status: "error"}, %{final_provider: "openai"}] do
+      other = turn(ctx.router, %{}, attrs)
+      {:ok, other_view, _} = live(ctx.conn, ~p"/logs/#{other.id}")
+      refute has_element?(other_view, "#gemini-system-prompt")
+    end
+  end
+
+  defp prompt(texts) do
+    Jason.encode!(%{
+      "setup" => %{"systemInstruction" => %{"parts" => Enum.map(texts, &%{"text" => &1})}}
     })
+  end
+
+  defp turn(router, body, attrs \\ %{}) do
+    LogsFixtures.log_with_session(
+      router,
+      "voice",
+      Map.merge(
+        %{
+          final_provider: "google",
+          call_type: "realtime",
+          response_body: Jason.encode!(Map.put_new(body, "status", "completed"))
+        },
+        attrs
+      )
+    )
   end
 
   defp event(type, ms, fields \\ %{}) do

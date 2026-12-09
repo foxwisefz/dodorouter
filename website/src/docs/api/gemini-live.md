@@ -73,6 +73,14 @@ Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **
 
 In MCP, filter `list_logs` by `provider: "google"` and `session_id`, then call `get_log` with body access. The turn’s text appears in `response_body.transcript.input` and `response_body.transcript.output`. Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn. If text was clipped, the log’s top-level `truncation_flags` includes `input_transcript_truncated` or `output_transcript_truncated` for each affected speaker. A turn without captured text, including a log from before transcript capture, has no `transcript` field. [Agent access](/docs/agent-access/).
 
+### System prompt
+
+Open a turn’s **Conversation** tab and expand **System prompt** to read the instruction text your client sent in the setup Gemini accepted. The session view shows the prompt before the first visible Gemini turn and again when it changes. To inspect the saved JSON, open the turn’s **Trace** tab and expand **Captured fields from Gemini Live setup** under **You sent**. A resumed connection can omit a new instruction even when Gemini retains earlier context.
+
+With `logs:read_bodies`, MCP `get_log` exposes the captured text in `request_body.setup.systemInstruction.parts[].text` on completed and interrupted turns. The router keeps the text parts in order, up to 128 nonempty parts and 64 KiB of UTF-8 text in total. If either limit clips the prompt, `truncation_flags` includes `gemini_system_instruction_truncated`. The captured request body contains only this subset of setup. Logging uses the existing setup frame and requires no additional Gemini call.
+
+An empty `request_body.setup` means the accepted setup supplied no instruction text. A null `request_body` on an older turn means its setup was never captured.
+
 ### Session timeline
 
 Open the router’s **Sessions** page and select the conversation to follow its turns in order. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).

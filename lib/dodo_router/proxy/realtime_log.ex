@@ -4,7 +4,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
   alias DodoRouter.{BackgroundTask, Logs, Models, Recordings, Repo}
   alias DodoRouter.Logs.RequestLog
   alias DodoRouter.Models.AudioCost
-  alias DodoRouter.Proxy.{Fidelity, RealtimeLogWriter}
+  alias DodoRouter.Proxy.{Fidelity, GeminiLiveSetup, RealtimeLogWriter}
 
   def playground_topic(router_id, playground_id),
     do: "playground_voice:#{router_id}:#{playground_id}"
@@ -21,6 +21,11 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end
   end
 
+  def gemini_reporter(context, setup) do
+    gemini_reporter(Map.put(context, :captured_setup, GeminiLiveSetup.capture(setup)))
+  end
+
+  # A setup callback already running during a hot upgrade can still enter here.
   def gemini_reporter(context) do
     submit = ordered_submitter()
 
@@ -68,12 +73,15 @@ defmodule DodoRouter.Proxy.RealtimeLog do
          {timeline, timeline_flags},
          submit
        ) do
+    {request_body, setup_flags} = Map.get(context, :captured_setup, {nil, []})
+
     attrs = %{
+      request_body: request_body,
       prompt_tokens: usage["promptTokenCount"],
       completion_tokens: usage["responseTokenCount"],
       total_tokens: usage["totalTokenCount"],
       cache_read_tokens: usage["cachedContentTokenCount"],
-      truncation_flags: flags ++ timeline_flags
+      truncation_flags: flags ++ timeline_flags ++ setup_flags
     }
 
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)

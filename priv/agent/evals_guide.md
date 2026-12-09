@@ -64,6 +64,15 @@ produce an error row. Even a turn with both sides transcribed has
 unavailable for replay. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null.
 
+To read the system instruction sent when a Gemini Live connection opened, use
+`get_log` with `logs:read_bodies` on a completed or interrupted turn. Read
+`request_body.setup.systemInstruction.parts[].text` in order. Check
+`truncation_flags` for `gemini_system_instruction_truncated` before quoting the
+prompt as complete. An empty `setup` means this connection supplied no
+instruction text. A resumed connection may retain earlier context. A null
+request body on an older turn means its setup was never captured.
+[System prompt fields and limits](https://www.dodorouter.com/docs/api/gemini-live/#system-prompt).
+
 To find what a client sent just before Gemini replied, open the turn with
 `get_log` and `logs:read_bodies`. Read `response_body.timeline` in array order.
 Find `first_reply_audio`, then look back for `text_forwarded`. The latter gives

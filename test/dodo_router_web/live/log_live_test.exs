@@ -1298,6 +1298,30 @@ defmodule DodoRouterWeb.LogLiveTest do
       assert has_element?(live, "#trace-node-client-request", "not stored")
     end
 
+    test "Gemini Live trace identifies the captured setup fields and any truncation", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _key} = RoutersFixtures.router_fixture(user)
+
+      log =
+        LogsFixtures.log_fixture(router, %{
+          call_type: "realtime",
+          final_provider: "google",
+          request_body:
+            Jason.encode!(%{setup: %{systemInstruction: %{parts: [%{text: "Speak slowly"}]}}}),
+          truncation_flags: ["gemini_system_instruction_truncated"],
+          attempted_steps: [%{"provider" => "google", "status" => "success", "position" => 0}]
+        })
+
+      {:ok, live, _html} = live(conn, ~p"/logs/#{log.request_id}")
+      live |> element("[role=tab][phx-value-tab=trace]") |> render_click()
+
+      assert has_element?(live, "#trace-gemini-setup", "Speak slowly")
+      assert has_element?(live, "#trace-gemini-setup summary", "System prompt truncated")
+      refute has_element?(live, "#trace-normalized-request")
+    end
+
     test "an Anthropic client is not labelled openai", %{conn: conn, user: user} do
       # The logged response body is the proxy's OpenAI-shaped IR, not the bytes
       # the egress wrote — reading it alone renamed every Anthropic client's

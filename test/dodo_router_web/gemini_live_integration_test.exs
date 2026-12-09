@@ -57,7 +57,12 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     setup = %{
       "model" => "models/other-model",
       "generationConfig" => %{"responseModalities" => ["AUDIO"]},
-      "systemInstruction" => %{"parts" => [%{"text" => "Repeat what you hear"}]}
+      "system_instruction" => %{
+        "parts" => [
+          %{"text" => "Repeat what you hear"},
+          %{"text" => "Keep the original language.\nPreserve punctuation."}
+        ]
+      }
     }
 
     {:ok, client} =
@@ -165,6 +170,10 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       assert {:ok, detail, %{returned_bodies: true}} =
                Tools.call(ctx.principal, "get_log", %{"id" => summary.id})
 
+      assert detail.request_body == %{
+               "setup" => %{"systemInstruction" => setup["system_instruction"]}
+             }
+
       if summary.prompt_tokens == 6 do
         assert detail.response_body["transcript"] == %{
                  "input" => "What time?",
@@ -210,7 +219,8 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
       metadata_only = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
 
-      assert {:ok, %{response_body: %{withheld: _}}, %{returned_bodies: false}} =
+      assert {:ok, %{request_body: %{withheld: _}, response_body: %{withheld: _}},
+              %{returned_bodies: false}} =
                Tools.call(metadata_only, "get_log", %{"id" => summary.id})
 
       row = Repo.get!(RequestLog, summary.id)
@@ -218,6 +228,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
       stored =
         Jason.encode!([
+          detail.request_body,
           detail.response_body,
           row.attempted_steps,
           row.fidelity_changes,
@@ -252,10 +263,10 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     add_step(ctx, @primary, "provider-secret")
     headers = [{"x-goog-api-key", ctx.router_key}, {"x-trace-id", "abc"}]
     {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
-    {:ok, client} = RealtimeConnection.send_frame(client, {:text, ~s({"setup":{}})})
-    provider = assert_provider_setup(%{}, @primary, "provider-secret", ctx.router_key)
-
     prefix = String.duplicate("a", 64 * 1024 - 1)
+    setup = %{"systemInstruction" => %{"parts" => [%{"text" => prefix <> "🌍"}]}}
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, Jason.encode!(%{setup: setup})})
+    provider = assert_provider_setup(setup, @primary, "provider-secret", ctx.router_key)
 
     frames = [
       {:text, @setup_complete},
@@ -271,10 +282,16 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
     assert {:ok, %{logs: [log]}, _} = Tools.call(ctx.principal, "list_logs", %{})
     assert {:ok, detail, _} = Tools.call(ctx.principal, "get_log", %{"id" => log.id})
+
+    assert detail.request_body == %{
+             "setup" => %{"systemInstruction" => %{"parts" => [%{"text" => prefix}]}}
+           }
+
     assert detail.response_body["transcript"] == %{"input" => prefix}
     assert detail.response_body["status"] == "interrupted"
 
     assert Enum.sort(detail.truncation_flags) == [
+             "gemini_system_instruction_truncated",
              "input_transcript_truncated",
              "timeline_truncated"
            ]
@@ -315,9 +332,17 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
     provider_setup = %{"sessionResumption" => %{"handle" => "google-handle"}}
     backup = assert_provider_setup(provider_setup, @backup, "backup-key", ctx.router_key)
-    send(backup, {:finish, [{:text, @setup_complete}]})
-    {resumed, [{:text, @setup_complete}, {:close, 1000, _}]} = receive_frames(resumed, :close)
+    turn = ~s({"serverContent":{"turnComplete":true}})
+    send(backup, {:finish, [{:text, @setup_complete}, {:text, turn}]})
+
+    {resumed, [{:text, @setup_complete}, {:text, ^turn}, {:close, 1000, _}]} =
+      receive_frames(resumed, :close)
+
     RealtimeConnection.close(resumed)
+
+    assert {:ok, %{logs: [log]}, _} = Tools.call(ctx.principal, "list_logs", %{})
+    assert {:ok, detail, _} = Tools.call(ctx.principal, "get_log", %{"id" => log.id})
+    assert detail.request_body == %{"setup" => %{}}
   end
 
   defp assert_provider_setup(original, model, key, router_key) do

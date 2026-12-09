@@ -6,8 +6,70 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
   def matches?(_log), do: false
 
+  def system_prompt_key(log) do
+    if matches?(log), do: {log.request_body, prompt_truncated?(log)}
+  end
+
   attr :id, :string, required: true
   attr :log, :map, required: true
+
+  def system_prompt(assigns) do
+    assigns =
+      assign(assigns,
+        parts: system_prompt_parts(assigns.log.request_body),
+        truncated?: prompt_truncated?(assigns.log)
+      )
+
+    ~H"""
+    <details id={@id} class="system-block group mb-3 rounded-lg border border-base-300">
+      <summary class="flex cursor-pointer list-none items-center gap-2 rounded-lg bg-base-200/40 px-3 py-2 text-sm hover:bg-base-200 transition-colors [&::-webkit-details-marker]:hidden">
+        <.icon
+          name="hero-chevron-right"
+          class="size-4 shrink-0 text-base-content/65 transition-transform motion-reduce:transition-none group-open:rotate-90"
+        />
+        <span class="font-medium">System prompt</span>
+        <span :if={is_nil(@parts)} class="text-xs text-base-content/65">Not recorded</span>
+        <span :if={@parts == []} class="text-xs text-base-content/65">None supplied in setup</span>
+        <span :if={@truncated?} class="text-xs text-base-content/65">Truncated</span>
+      </summary>
+      <div class="space-y-2 border-t border-base-300 px-3 py-2">
+        <p :if={is_nil(@parts)} class="text-sm text-base-content/65">
+          System prompt was not recorded for this turn.
+        </p>
+        <p :if={@parts == []} class="text-sm text-base-content/65">
+          No system prompt text was supplied in this setup. A resumed session may use earlier instructions.
+        </p>
+        <pre
+          :for={text <- @parts || []}
+          class="whitespace-pre-wrap [overflow-wrap:anywhere] rounded bg-base-200 p-2 text-xs"
+        ><span>{text}</span></pre>
+      </div>
+    </details>
+    """
+  end
+
+  defp prompt_truncated?(log) do
+    "gemini_system_instruction_truncated" in (log.truncation_flags || [])
+  end
+
+  defp system_prompt_parts(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"setup" => %{"systemInstruction" => %{"parts" => parts}}}} when is_list(parts) ->
+        for %{"text" => text} <- parts, is_binary(text) and text != "", do: text
+
+      {:ok, %{"setup" => setup}} when is_map(setup) and map_size(setup) == 0 ->
+        []
+
+      _ ->
+        nil
+    end
+  end
+
+  defp system_prompt_parts(_body), do: nil
+
+  attr :id, :string, required: true
+  attr :log, :map, required: true
+  attr :show_prompt?, :boolean, required: true
   attr :label, :string, required: true
   attr :href, :string, required: true
 
@@ -36,6 +98,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
     ~H"""
     <article id={@id} class="border-t border-base-300 py-4">
+      <.system_prompt :if={@show_prompt?} id={"#{@id}-system-prompt"} log={@log} />
       <header class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 class="text-sm font-semibold">{@label}</h3>
         <span :if={@interrupted?} class="text-xs text-base-content/65">Interrupted</span>
