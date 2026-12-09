@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to deploy (e.g., 0.1.1)'
-        required: true
+        description: 'Version to deploy (leave blank for the latest published release)'
+        required: false
         type: string
       full_install:
         description: 'Force full install (stop, replace, restart) instead of hot upgrade. Required when the release was built with a different OTP/ERTS than the running node.'
@@ -28,16 +28,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get version
+      - name: Resolve release version
         id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            VERSION=${{ github.event.release.tag_name }}
-            VERSION=${VERSION#v}
-          else
-            VERSION=${{ inputs.version }}
+          if [[ -z "$RELEASE_TAG" ]]; then
+            RELEASE_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')
           fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          VERSION=${RELEASE_TAG#v}
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a release version such as 0.1.123 or v0.1.123."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Deploying version: $VERSION"
 
       - name: Setup Tailscale

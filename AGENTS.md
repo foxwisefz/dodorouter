@@ -929,7 +929,7 @@ Releases are configured in `mix.exs` under the `releases:` key:
 
 ### Deployment Process
 
-1. `.github/workflows/deploy.yml` triggers on release publication
+1. After **Build & Release** publishes, run **Deploy to Production** manually. An empty version selects GitHub's latest stable release. An explicit version or a triggering release event selects that release.
 2. Downloads the release tarball from GitHub Releases
 3. Uses Tailscale VPN to connect to the Hetzner VPS
 4. SCPs tarball and `infra/deploy-server.sh` to the server
