@@ -75,6 +75,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert json_response(conn, 401)["error"] == "invalid_token"
     end
 
+    @tag :capture_log
     test "GET and DELETE are 405 — those were the removed session verbs", %{
       conn: conn,
       token: token
@@ -162,6 +163,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert json_response(conn, 200)["result"]["tools"]
     end
 
+    @tag :capture_log
     test "reports every version it serves when asked for one it does not", %{
       conn: conn,
       token: token
@@ -174,6 +176,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert error["data"]["requested"] == "1999-01-01"
     end
 
+    @tag :capture_log
     test "rejects a protocol version header that disagrees with the body", %{
       conn: conn,
       token: token
@@ -184,6 +187,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert json_response(conn, 400)["error"]["code"] == -32_020
     end
 
+    @tag :capture_log
     test "rejects an Mcp-Method header that disagrees with the body", %{conn: conn, token: token} do
       conn = rpc(conn, token, "tools/list", nil, method_header: "tools/call")
 
@@ -192,6 +196,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert error["message"] =~ "Mcp-Method"
     end
 
+    @tag :capture_log
     test "rejects an Mcp-Name header that disagrees with the body", %{conn: conn, token: token} do
       params = %{"name" => "list_routers", "arguments" => %{}}
       conn = rpc(conn, token, "tools/call", params, name_header: "get_log")
@@ -217,6 +222,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert response(conn, 202) == ""
     end
 
+    @tag :capture_log
     test "an unimplemented method is 404 with -32601 and says what exists", %{
       conn: conn,
       token: token
@@ -228,6 +234,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert "tools/call" in error["data"]["implemented"]
     end
 
+    @tag :capture_log
     test "a foreign Origin is refused", %{conn: conn, token: token} do
       conn = rpc(conn, token, "tools/list", nil, origin: "https://evil.example")
 
@@ -242,8 +249,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
   describe "tools/list" do
     test "lists every tool, marking the ones this token cannot use", %{
       conn: conn,
-      user: user,
-      router: router
+      user: user
     } do
       limited = AuthZFixtures.access_token(user, scopes: ["logs:read"])
 

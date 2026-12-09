@@ -380,8 +380,6 @@ defmodule DodoRouter.Proxy.Adapters.MoonshotTest do
     end
 
     test "preserves existing reasoning_content" do
-      IO.inspect("test 178")
-
       request = %{
         "messages" => [
           %{"role" => "user", "content" => "Hello"},
