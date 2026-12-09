@@ -72,3 +72,18 @@ Gemini’s `turnComplete` creates a **Realtime** log with the serving model, ses
 Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. Audio stays on the live connection.
 
 In MCP, filter `list_logs` by `provider: "google"` and `session_id`, then call `get_log` with body access. The turn’s text appears in `response_body.transcript.input` and `response_body.transcript.output`. Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn. If text was clipped, the log’s top-level `truncation_flags` includes `input_transcript_truncated` or `output_transcript_truncated` for each affected speaker. A turn without captured text, including a log from before transcript capture, has no `transcript` field. [Agent access](/docs/agent-access/).
+
+### Session timeline
+
+Open the router’s **Sessions** page and select the conversation to follow its turns in order. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).
+
+| Event type | What the router observed |
+| --- | --- |
+| `text_forwarded` | The router forwarded a `clientContent.turns[].parts[].text` part or a `realtimeInput.text` message. The event carries its `text`, the `source` (`clientContent` or `realtimeInput`) and, for `clientContent`, the boolean `turn_complete` when supplied. |
+| `input_transcript`, `output_transcript` | Gemini sent `text` transcribing the user or its reply. Consecutive fragments from the same speaker share an entry timed at the first fragment. |
+| `first_reply_audio` | The router received the first audio chunk of the reply. Only the marker is retained. |
+| `turn_completed` | The router observed Gemini’s `turnComplete` signal. |
+
+To measure how long before the reply the client sent text, subtract the forwarded event’s `offset_ms` from the first audio event’s `offset_ms` in the same turn. Events observed in the same frame can share a timestamp. The router can measure when it received a reply. Microphone capture, client playback and the model’s decision to answer happen outside its view.
+
+The timeline retains up to 128 text entries and 64 KiB of text per turn, plus the audio and completion markers when observed. Check the log’s top-level `truncation_flags` for `timeline_truncated` before drawing conclusions about missing events. Logs created before timeline capture can still have a transcript and turn completion time. Individual event times are available only on turns recorded with timeline capture.

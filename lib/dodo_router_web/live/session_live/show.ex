@@ -7,9 +7,12 @@ defmodule DodoRouterWeb.SessionLive.Show do
   alias DodoRouter.Routers
   alias DodoRouter.TextDiff
   alias DodoRouterWeb.Components.Charts
+  alias DodoRouterWeb.SessionLive.GeminiTurn
+
+  @per_page 100
 
   @impl true
-  def mount(%{"router_id" => router_id, "session_id" => session_id}, _session, socket) do
+  def mount(%{"router_id" => router_id, "session_id" => session_id} = params, _session, socket) do
     router = Routers.get_router!(socket.assigns.current_user, router_id)
 
     if connected?(socket) do
@@ -22,6 +25,8 @@ defmodule DodoRouterWeb.SessionLive.Show do
       |> assign(:session_id, session_id)
       |> assign(:page_title, "Session #{session_id}")
       |> assign(:editing_name, false)
+      |> assign(:page, page_number(params["page"]))
+      |> stream_configure(:session_rows, dom_id: &"turn-#{&1.log.id}")
       |> load_data()
 
     {:ok, socket}
@@ -177,12 +182,23 @@ defmodule DodoRouterWeb.SessionLive.Show do
         </div>
         
     <!-- Request timeline -->
-        <h2 class="text-lg font-semibold mb-3">Requests</h2>
-        <div class="space-y-2">
-          <%= for log <- @logs do %>
+        <h2 class="text-lg font-semibold mb-1">
+          {if @has_voice_turns, do: "Session conversation", else: "Requests"}
+        </h2>
+        <p :if={@voice_only} class="text-xs text-base-content/65 mb-3">Gemini Live</p>
+        <div id="session-timeline" phx-update="stream" class="space-y-2">
+          <%= for {dom_id, %{log: log, index: index}} <- @streams.session_rows do %>
+            <GeminiTurn.turn
+              :if={GeminiTurn.matches?(log)}
+              id={dom_id}
+              log={log}
+              label={if @voice_only, do: "Turn #{index}", else: "Gemini Live turn"}
+              href={~p"/logs/#{log.id}?#{[return_to: @session_path]}"}
+            />
             <a
-              id={"turn-#{log.id}"}
-              href={~p"/logs/#{log.id}" <> "?return_to=" <> URI.encode_www_form("/routers/#{@router.id}/sessions/#{@session_id}")}
+              :if={!GeminiTurn.matches?(log)}
+              id={dom_id}
+              href={~p"/logs/#{log.id}?#{[return_to: @session_path]}"}
               class={[
                 "block p-3 rounded-lg text-sm transition-colors",
                 log.status == "pending" && "bg-info/10 animate-pulse",
@@ -248,6 +264,27 @@ defmodule DodoRouterWeb.SessionLive.Show do
             </a>
           <% end %>
         </div>
+        <nav
+          :if={@pages > 1}
+          aria-label="Session timeline pages"
+          class="flex items-center justify-center gap-3 mt-4"
+        >
+          <a
+            :if={@page > 1}
+            href={session_path(@router, @session_id, @page - 1)}
+            class="btn btn-sm btn-ghost"
+          >
+            Previous
+          </a>
+          <span class="text-sm tabular-nums">Page {@page} of {@pages}</span>
+          <a
+            :if={@page < @pages}
+            href={session_path(@router, @session_id, @page + 1)}
+            class="btn btn-sm btn-ghost"
+          >
+            Next
+          </a>
+        </nav>
       </div>
     </Layouts.app>
     """
@@ -394,22 +431,74 @@ defmodule DodoRouterWeb.SessionLive.Show do
     session_id = socket.assigns.session_id
 
     stats = Logs.session_stats(router, session_id)
-    logs = Logs.list_logs_by_session(router, session_id, limit: 100)
+    first_page = Logs.list_logs_by_session(router, session_id, limit: @per_page)
+    pages = max(ceil(stats.request_count / @per_page), 1)
+    page = min(socket.assigns.page, pages)
+    offset = (page - 1) * @per_page
+
+    logs =
+      if page == 1,
+        do: first_page,
+        else: Logs.list_logs_by_session(router, session_id, limit: @per_page, offset: offset)
 
     session_name =
-      case logs do
+      case first_page do
         [first | _] -> first.session_name
         _ -> nil
       end
 
     socket
     |> assign(:stats, stats)
-    |> assign(:logs, logs)
+    |> assign(:page, page)
+    |> assign(:pages, pages)
+    |> assign(:session_path, session_path(router, session_id, page))
+    |> assign(:has_voice_turns, stats.gemini_turn_count > 0)
+    |> stream_timeline(
+      logs,
+      offset,
+      stats.gemini_turn_count > 0 && stats.gemini_turn_count == stats.request_count
+    )
     |> assign(:session_name, session_name)
-    |> assign(:cache_regression, cache_regression(logs))
-    |> assign(:latency_percentiles, latency_percentiles(logs))
+    |> assign(:cache_regression, if(page == 1, do: cache_regression(first_page)))
+    |> assign(:latency_percentiles, latency_percentiles(first_page))
     |> assign(:token_attribution, Logs.session_token_attribution(router, session_id))
   end
+
+  # Completed logs are immutable here. On an ordinary append, keep the earlier
+  # rows in the browser, including any disclosure the reader has opened.
+  defp stream_timeline(socket, logs, offset, voice_only) do
+    ids = Enum.map(logs, & &1.id)
+    old_ids = socket.assigns[:timeline_ids] || []
+    same_order? = List.starts_with?(ids, old_ids)
+
+    keep =
+      if same_order? && socket.assigns[:voice_only] == voice_only, do: length(old_ids), else: 0
+
+    rows =
+      logs
+      |> Enum.drop(keep)
+      |> Enum.with_index(offset + keep + 1)
+      |> Enum.map(fn {log, i} -> %{log: log, index: i} end)
+
+    socket
+    |> assign(:voice_only, voice_only)
+    |> assign(:timeline_ids, ids)
+    |> stream(:session_rows, rows, reset: !same_order?)
+  end
+
+  defp session_path(router, session_id, 1), do: ~p"/routers/#{router.id}/sessions/#{session_id}"
+
+  defp session_path(router, session_id, page),
+    do: ~p"/routers/#{router.id}/sessions/#{session_id}?page=#{page}"
+
+  defp page_number(page) when is_binary(page) and byte_size(page) <= 9 do
+    case Integer.parse(page) do
+      {n, ""} when n > 0 -> n
+      _ -> 1
+    end
+  end
+
+  defp page_number(_), do: 1
 
   # A session is small enough that a per-session DB percentile query is
   # overkill — the logs are already loaded for the timeline, so the

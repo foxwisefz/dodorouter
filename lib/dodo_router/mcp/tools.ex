@@ -242,6 +242,10 @@ defmodule DodoRouter.MCP.Tools do
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
           "truncation_flags identifies clipped sides. " <>
+          "With logs:read_bodies, new Gemini Live turns include response_body.timeline in router-observed order. " <>
+          "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio and turn_completed. " <>
+          "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
+          "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
           "token_attribution buckets the input tokens by what the context was made of " <>
           "(system / tools / history / tool_results with a by_tool split / file_contents) " <>
           "and by cache position — allocated pro-rata against the billed total, so shares " <>

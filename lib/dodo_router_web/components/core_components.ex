@@ -38,20 +38,27 @@ defmodule DodoRouterWeb.CoreComponents do
   """
   attr :id, :string, required: true
   attr :datetime, :any, required: true
-  attr :format, :string, default: "time", values: ~w(time datetime)
+  attr :format, :string, default: "time", values: ~w(time time_ms datetime)
   attr :class, :any, default: nil
 
   def local_time(assigns) do
     datetime = assigns.datetime && DateTime.shift_zone!(assigns.datetime, "Etc/UTC")
 
+    clock =
+      if datetime && assigns.format == "time_ms",
+        do: DateTime.truncate(datetime, :millisecond),
+        else: datetime
+
+    clock_format = if assigns.format == "time_ms", do: "%H:%M:%S.%f UTC", else: "%H:%M:%S UTC"
+
     fallback_format =
-      if assigns.format == "datetime", do: "%b %d, %Y, %H:%M:%S UTC", else: "%H:%M:%S UTC"
+      if assigns.format == "datetime", do: "%b %d, %Y, " <> clock_format, else: clock_format
 
     assigns =
       assigns
       |> assign(:iso8601, datetime && DateTime.to_iso8601(datetime))
-      |> assign(:fallback, datetime && Calendar.strftime(datetime, fallback_format))
-      |> assign(:utc_label, datetime && Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S UTC"))
+      |> assign(:fallback, clock && Calendar.strftime(clock, fallback_format))
+      |> assign(:utc_label, clock && Calendar.strftime(clock, "%Y-%m-%d " <> clock_format))
 
     ~H"""
     <time

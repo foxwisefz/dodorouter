@@ -27,7 +27,7 @@ defmodule DodoRouter.Proxy.RealtimeLogWriter do
     try do
       write.()
     catch
-      _kind, _reason -> Logger.warning("Could not write OpenAI Realtime turn log")
+      _kind, _reason -> Logger.warning("Could not write realtime turn log")
     end
 
     {:noreply, monitor}

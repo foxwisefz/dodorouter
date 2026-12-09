@@ -99,6 +99,37 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     # fragments that arrive, even when Google attaches one to the final frame.
     input_fragment = ~s({"serverContent":{"inputTranscription":{"text":"What "}}})
 
+    send(backup, {:reply, {:text, input_fragment}})
+    {client, [{:text, ^input_fragment}]} = receive_frames(client, {:frame, input_fragment})
+
+    context_text = "Meeting ends at 15:00\nremaining_ms=800"
+
+    context_frame =
+      Jason.encode!(%{
+        "clientContent" => %{
+          "turnComplete" => false,
+          "turns" => [
+            %{
+              "role" => "user",
+              "parts" => [
+                %{"text" => context_text},
+                %{"inlineData" => %{"mimeType" => "image/png", "data" => "PrivateImageBytes"}}
+              ]
+            }
+          ]
+        }
+      })
+
+    {:ok, client} = RealtimeConnection.send_frame(client, {:binary, context_frame})
+    assert_receive {:upstream_frame, ^backup, :binary, ^context_frame}, 2_000
+
+    send(backup, {:reply, {:binary, @output}})
+    {client, [{:binary, @output}]} = receive_frames(client, {:frame, @output})
+
+    followup = ~s({"realtime_input":{"text":"Meeting extended"}})
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, followup})
+    assert_receive {:upstream_frame, ^backup, :text, ^followup}, 2_000
+
     both_sides =
       ~s({"server_content":{"input_transcription":{"text":"time?"},"output_transcription":{"text":"It's "}}})
 
@@ -106,7 +137,6 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
     frames = [
       {:binary, @output},
-      {:text, input_fragment},
       {:binary, both_sides},
       {:text, usage},
       {:text, finish},
@@ -142,8 +172,40 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
                }
 
         assert detail.response_body["usageMetadata"]["totalTokenCount"] == 9
+
+        timeline = detail.response_body["timeline"]
+
+        assert [
+                 %{"type" => "input_transcript", "text" => "What "},
+                 %{
+                   "type" => "text_forwarded",
+                   "source" => "clientContent",
+                   "turn_complete" => false,
+                   "text" => ^context_text
+                 },
+                 %{"type" => "first_reply_audio"},
+                 %{
+                   "type" => "text_forwarded",
+                   "source" => "realtimeInput",
+                   "text" => "Meeting extended"
+                 },
+                 %{"type" => "input_transcript", "text" => "time?"},
+                 %{"type" => "output_transcript", "text" => "It's noon."},
+                 %{"type" => "turn_completed"}
+               ] = timeline
+
+        assert [0 | _] = offsets = Enum.map(timeline, &Map.fetch!(&1, "offset_ms"))
+        assert Enum.all?(offsets, &is_integer/1)
+        assert Enum.sort(offsets) == offsets
+
+        for event <- timeline do
+          assert {:ok, _timestamp, 0} = DateTime.from_iso8601(event["at"])
+        end
       else
         refute Map.has_key?(detail.response_body, "transcript")
+
+        assert [%{"type" => "turn_completed", "offset_ms" => 0}] =
+                 detail.response_body["timeline"]
       end
 
       metadata_only = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
@@ -166,6 +228,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
             ctx.router_key,
             "primary-provider-secret",
             "backup-provider-secret",
+            "PrivateImageBytes",
             "AAEC/w==",
             "AwQFBg=="
           ] do
@@ -210,7 +273,13 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert {:ok, detail, _} = Tools.call(ctx.principal, "get_log", %{"id" => log.id})
     assert detail.response_body["transcript"] == %{"input" => prefix}
     assert detail.response_body["status"] == "interrupted"
-    assert detail.truncation_flags == ["input_transcript_truncated"]
+
+    assert Enum.sort(detail.truncation_flags) == [
+             "input_transcript_truncated",
+             "timeline_truncated"
+           ]
+
+    assert List.last(detail.response_body["timeline"])["type"] == "turn_completed"
   end
 
   test "a resumed session returns to its original Google key and model", ctx do
@@ -272,6 +341,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
         if Enum.any?(frames, fn
              {:close, _, _} -> true
              {_opcode, @setup_complete} -> until == :setup
+             {_opcode, data} -> until == {:frame, data}
              _ -> false
            end) do
           {client, received}
