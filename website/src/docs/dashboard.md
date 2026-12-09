@@ -59,11 +59,17 @@ For a voice turn, open **Conversation** to read any transcript the provider supp
 
 The log page also shows a **Context breakdown**: input tokens bucketed by what the context was made of — system prompt, tool definitions, history, tool results (split per tool), pasted file contents — and how much of each sat in the cacheable prefix. "Tool results are 60% of this request's tokens, mostly one `Read`, and they sit after the cache breakpoint" is the sentence that tells you what to trim. Shares are allocated pro-rata against the billed total (no provider publishes its tokenizer), so trust the percentages and treat per-bucket absolutes as estimates. The same breakdown rides `get_log` and, summed per session, `get_session` on [agent access](/docs/agent-access/).
 
+For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. In the session view, expand **System prompt** before the first turn or where the prompt changes. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
+
 ## Sessions & Recordings
 
 Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
-Open a Gemini Live session to read its turns in order. If you already have one turn open, choose **View session conversation** in its **Conversation** tab. To see what text your client sent before a reply, find **First reply audio received** and expand the preceding **Text forwarded to Gemini** event. It shows the forwarded text, its timestamp and the interval to the first reply audio when available. **Transcript received** marks the arrival of transcribed words at the router. Older turns show any saved transcript and the recorded turn completion time. Open an individual turn to inspect its log. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).
+Open a Gemini Live session in **Conversation** to read the exchange. Expand **System prompt** for the accepted setup instructions, or **Text forwarded to Gemini** to read the context your client sent at that point in the turn. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
+
+Choose **Event timeline** for the exact order, local timestamps and elapsed milliseconds. **Transcript received** marks when the router received transcribed words. Older turns show the transcript and completion time if available. **View log** opens the underlying request and its trace. You can also reach the session from a turn’s **View session conversation** link. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).
+
+**Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In an all-Gemini Live session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
 
 Use **Recordings** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
 

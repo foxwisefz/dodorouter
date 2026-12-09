@@ -220,6 +220,13 @@ defmodule DodoRouterWeb.SessionLiveTest do
       refute html =~ "Avg Latency"
     end
 
+    test "sessions with no request latency show unavailable", %{conn: conn, router: router} do
+      LogsFixtures.log_with_session(router, "no-latency", %{latency_ms: nil})
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions/no-latency")
+      assert has_element?(view, "#session-latency", "Unavailable")
+      refute has_element?(view, "#session-latency", "0ms")
+    end
+
     test "KPI row renders via the shared stat_tile component", %{conn: conn, router: router} do
       session_id = "stat-tile-session"
       LogsFixtures.log_with_session(router, session_id)
@@ -256,6 +263,48 @@ defmodule DodoRouterWeb.SessionLiveTest do
       # Verify in database
       logs = DodoRouter.Logs.list_logs_by_session(router, session_id)
       assert Enum.all?(logs, &(&1.session_name == new_name))
+    end
+
+    test "voice sessions open in reading mode and preserve the selected view when inspecting a log",
+         %{
+           conn: conn,
+           router: router
+         } do
+      log =
+        LogsFixtures.log_with_session(router, "voice-reader", %{
+          call_type: "realtime",
+          final_provider: "google",
+          latency_ms: nil,
+          response_body: Jason.encode!(%{transcript: %{output: "Hello"}})
+        })
+
+      path = ~p"/routers/#{router.id}/sessions/voice-reader"
+      {:ok, view, _html} = live(conn, path)
+
+      assert has_element?(
+               view,
+               "#voice-session[data-view=conversation] h1",
+               "Gemini Live session"
+             )
+
+      assert has_element?(view, "a[aria-current=page]", "Conversation")
+      assert has_element?(view, "#session-details")
+      refute has_element?(view, "#session-latency", "0ms")
+      view |> element("#view-events") |> render_click()
+      assert_patch(view, path <> "?view=events")
+
+      assert has_element?(
+               view,
+               "#voice-session[data-view=events] #view-events[aria-current=page]"
+             )
+
+      assert has_element?(
+               view,
+               "#turn-#{log.id} a[href='#{~p"/logs/#{log.id}?#{[return_to: path <> "?view=events#turn-#{log.id}"]}"}']"
+             )
+
+      {:ok, direct, _} = live(conn, path <> "?view=events")
+      assert has_element?(direct, "#voice-session[data-view=events]")
     end
   end
 

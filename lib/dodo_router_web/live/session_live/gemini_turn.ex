@@ -6,10 +6,73 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
   def matches?(_log), do: false
 
+  def system_prompt_key(log) do
+    if matches?(log), do: {log.request_body, prompt_truncated?(log)}
+  end
+
   attr :id, :string, required: true
   attr :log, :map, required: true
+
+  def system_prompt(assigns) do
+    assigns =
+      assign(assigns,
+        parts: system_prompt_parts(assigns.log.request_body),
+        truncated?: prompt_truncated?(assigns.log)
+      )
+
+    ~H"""
+    <details id={@id} class="system-block voice-prompt group">
+      <summary class="voice-prompt-summary">
+        <span class="voice-prompt-icon" aria-hidden="true">
+          <.icon name="hero-document-text" class="size-4" />
+        </span>
+        <span class="font-semibold">System prompt</span>
+        <span :if={is_nil(@parts)} class="voice-prompt-note">Not recorded</span>
+        <span :if={@parts == []} class="voice-prompt-note">None supplied in setup</span>
+        <span :if={@truncated?} class="voice-prompt-note">Truncated</span>
+        <.icon name="hero-chevron-right" class="voice-chevron ms-auto size-3.5 shrink-0" />
+      </summary>
+      <div class="voice-prompt-content space-y-2 border-t border-base-300 p-3">
+        <p :if={is_nil(@parts)} class="text-sm text-base-content/65">
+          System prompt was not recorded for this turn.
+        </p>
+        <p :if={@parts == []} class="text-sm text-base-content/65">
+          No system prompt text was supplied in this setup. A resumed session may use earlier instructions.
+        </p>
+        <pre
+          :for={text <- @parts || []}
+          class="whitespace-pre-wrap [overflow-wrap:anywhere] rounded bg-base-200 p-2 text-xs"
+        ><span>{text}</span></pre>
+      </div>
+    </details>
+    """
+  end
+
+  defp prompt_truncated?(log) do
+    "gemini_system_instruction_truncated" in (log.truncation_flags || [])
+  end
+
+  defp system_prompt_parts(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"setup" => %{"systemInstruction" => %{"parts" => parts}}}} when is_list(parts) ->
+        for %{"text" => text} <- parts, is_binary(text) and text != "", do: text
+
+      {:ok, %{"setup" => setup}} when is_map(setup) and map_size(setup) == 0 ->
+        []
+
+      _ ->
+        nil
+    end
+  end
+
+  defp system_prompt_parts(_body), do: nil
+
+  attr :id, :string, required: true
+  attr :log, :map, required: true
+  attr :show_prompt?, :boolean, required: true
   attr :label, :string, required: true
   attr :href, :string, required: true
+  attr :events_href, :string, required: true
 
   def turn(assigns) do
     body =
@@ -20,117 +83,228 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
     events = body["timeline"] || []
     transcript = body["transcript"] || %{}
+    flags = assigns.log.truncation_flags || []
+    clipped? = "timeline_truncated" in flags
     first_audio = Enum.find(events, &(&1["type"] == "first_reply_audio"))
 
     assigns =
       assign(assigns,
-        events: events,
+        event_groups: group_events(events),
         audio_offset: first_audio && first_audio["offset_ms"],
         transcript: transcript,
+        untimed: if(clipped?, do: untimed_remainder(events, transcript), else: []),
         has_transcript?:
-          map_size(transcript) > 0 ||
+          Enum.any?(transcript, fn {_side, text} -> is_binary(text) && text != "" end) ||
             Enum.any?(events, &(&1["type"] in ["input_transcript", "output_transcript"])),
         interrupted?: body["status"] == "interrupted",
-        truncated?: "timeline_truncated" in (assigns.log.truncation_flags || [])
+        truncated?: clipped?
       )
 
     ~H"""
-    <article id={@id} class="border-t border-base-300 py-4">
-      <header class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 class="text-sm font-semibold">{@label}</h3>
-        <span :if={@interrupted?} class="text-xs text-base-content/65">Interrupted</span>
-        <a href={@href} class="link text-xs ms-auto">View log</a>
+    <article id={@id} class="voice-turn" tabindex="-1" aria-labelledby={"#{@id}-title"}>
+      <.system_prompt :if={@show_prompt?} id={"#{@id}-system-prompt"} log={@log} />
+      <header class="voice-turn-header">
+        <h3 id={"#{@id}-title"}>{@label}</h3>
+        <span :if={@interrupted?} class="voice-interrupted">
+          <.icon name="hero-pause-solid" class="size-3" /> Interrupted
+        </span>
+        <span aria-hidden="true" class="voice-turn-rule"></span>
+        <a
+          :for={{view, href} <- [{"conversation", @href}, {"events", @events_href}]}
+          href={href}
+          data-log-view={view}
+          class="voice-log-link"
+          aria-label={"View log for #{@label}"}
+        >
+          View log <.icon name="hero-arrow-up-right" class="size-3" />
+        </a>
       </header>
-      <p :if={!@has_transcript?} class="mt-2 text-sm text-base-content/65">
-        No transcript was captured for this turn.
-      </p>
-      <div :if={@events == []} class="space-y-3 mt-2">
-        <.speech
-          :for={{side, speaker} <- [{"input", "You"}, {"output", "Gemini"}]}
-          :if={is_binary(@transcript[side]) && @transcript[side] != ""}
-          speaker={speaker}
-          text={@transcript[side]}
-        />
-        <.stamp id={"log-time-#{@log.id}"} at={@log.inserted_at} label="Turn completed (log time)" />
-      </div>
-      <ol :if={@events != []} class="mt-2 space-y-3" aria-label="Turn events">
-        <li :for={{event, i} <- Enum.with_index(@events)} data-event-type={event["type"]}>
-          <.event event={event} id={"#{@id}-event-#{i}"} audio_offset={@audio_offset} />
-        </li>
-      </ol>
-      <p :if={@truncated?} class="mt-2 text-xs text-base-content/65">
+
+      <p :if={!@has_transcript?} class="voice-empty">No transcript was captured for this turn.</p>
+      <%= if @event_groups == [] do %>
+        <div class="voice-legacy">
+          <.speech_row
+            :for={{side, speaker} <- [{"input", "You"}, {"output", "Gemini"}]}
+            :if={is_binary(@transcript[side]) && @transcript[side] != ""}
+            speaker={speaker}
+          >
+            <span class="voice-words">{@transcript[side]}</span>
+          </.speech_row>
+          <.stamp
+            id={"log-time-#{@log.id}"}
+            at={@log.inserted_at}
+            label="Turn completed (log time)"
+          />
+        </div>
+      <% else %>
+        <ol
+          class={["voice-event-list", !@has_transcript? && "voice-audio-only"]}
+          aria-label="Turn events"
+        >
+          <.event_group
+            :for={items <- @event_groups}
+            items={items}
+            turn_id={@id}
+            audio_offset={@audio_offset}
+          />
+        </ol>
+      <% end %>
+      <p :if={@truncated?} class="voice-capture-note">
+        <.icon name="hero-information-circle" class="size-4 shrink-0" />
         This turn reached the timeline capture limit. Some text or events were omitted.
       </p>
+      <div :if={@untimed != []} data-untimed-transcript class="voice-legacy">
+        <p class="voice-empty">Additional transcript · timing unavailable</p>
+        <.speech_row :for={{speaker, text} <- @untimed} speaker={speaker}>
+          <span class="voice-words">{text}</span>
+        </.speech_row>
+      </div>
     </article>
     """
   end
 
-  defp event(assigns) do
-    assigns = assign(assigns, :at, parse_at(assigns.event["at"]))
+  # Adjacent fragments share a reading row. Keeping their indices lets the
+  # same markup reveal every timestamp when the reader switches to events.
+  defp group_events(events) do
+    events
+    |> Enum.with_index()
+    |> Enum.chunk_by(fn
+      {%{"type" => type}, _} when type in ["input_transcript", "output_transcript"] -> type
+      {_, index} -> index
+    end)
+  end
+
+  defp untimed_remainder([], _transcript), do: []
+
+  defp untimed_remainder(events, transcript) do
+    timed = Enum.group_by(events, & &1["type"], & &1["text"])
+
+    for {side, speaker} <- [{"input", "You"}, {"output", "Gemini"}],
+        full = transcript[side],
+        is_binary(full) and full != "",
+        captured = Enum.join(Map.get(timed, side <> "_transcript", [])),
+        tail = String.replace_prefix(full, captured, ""),
+        tail != "",
+        do: {speaker, tail}
+  end
+
+  defp event_group(%{items: [{%{"type" => type}, _} | _]} = assigns)
+       when type in ["input_transcript", "output_transcript"] do
+    assigns = assign(assigns, :speaker, if(type == "input_transcript", do: "You", else: "Gemini"))
+
+    ~H"""
+    <li class="voice-speech-item">
+      <.speech_row speaker={@speaker}>
+        <.fragment :for={{event, i} <- @items} event={event} id={"#{@turn_id}-event-#{i}"} />
+      </.speech_row>
+    </li>
+    """
+  end
+
+  defp event_group(%{items: [{event, index}]} = assigns) do
+    assigns =
+      assign(assigns,
+        event: event,
+        id: "#{assigns.turn_id}-event-#{index}",
+        at: parse_at(event["at"])
+      )
 
     ~H"""
     <%= case @event["type"] do %>
-      <% type when type in ["input_transcript", "output_transcript"] -> %>
-        <.speech
-          speaker={if type == "input_transcript", do: "You", else: "Gemini"}
-          text={@event["text"]}
-        >
-          <.stamp id={@id} at={@at} label="Transcript received" />
-        </.speech>
       <% "text_forwarded" -> %>
-        <details id={"#{@id}-text"} class="group rounded-lg border border-base-300 bg-base-100">
-          <summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 p-3 text-sm hover:bg-base-200/50 [&::-webkit-details-marker]:hidden">
-            <.icon
-              name="hero-chevron-right"
-              class="size-4 shrink-0 text-base-content/65 transition-transform motion-reduce:transition-none group-open:rotate-90"
-            />
-            <span>Text forwarded to Gemini</span>
-            <span class="ms-auto text-xs tabular-nums text-base-content/65">
-              {audio_delta(@event["offset_ms"], @audio_offset)}
-            </span>
-          </summary>
-          <div class="space-y-1 border-t border-base-300 p-3">
-            <.stamp id={@id} at={@at} label="Forwarded" />
-            <div class="font-mono text-xs text-base-content/65">
-              {@event["source"]}<span :if={is_boolean(@event["turn_complete"])}> · turnComplete = {to_string(@event["turn_complete"])}</span>
+        <li class="voice-context-item" data-event-type="text_forwarded">
+          <details class="voice-context" id={"#{@id}-text"}>
+            <summary>
+              <span class="voice-context-icon" aria-hidden="true">
+                <.icon name="hero-document-arrow-up" class="size-4" />
+              </span>
+              <span class="voice-context-title">Text forwarded to Gemini</span>
+              <span :if={audio_delta(@event["offset_ms"], @audio_offset)} class="voice-context-delta">
+                {audio_delta(@event["offset_ms"], @audio_offset)}
+              </span>
+              <span class="voice-context-preview">{context_excerpt(@event["text"])}</span>
+              <.icon name="hero-chevron-right" class="voice-chevron size-3.5" />
+              <.stamp id={@id} at={@at} offset={@event["offset_ms"]} label="Forwarded" />
+            </summary>
+            <div class="voice-context-content">
+              <div class="voice-source">
+                {@event["source"]}<span :if={is_boolean(@event["turn_complete"])}> · turnComplete = {to_string(@event["turn_complete"])}</span>
+              </div>
+              <pre><span>{@event["text"]}</span></pre>
             </div>
-            <pre class="whitespace-pre-wrap [overflow-wrap:anywhere] rounded bg-base-200 p-2 text-xs">{@event["text"]}</pre>
-          </div>
-        </details>
-      <% "first_reply_audio" -> %>
-        <.stamp id={@id} at={@at} label="First reply audio received" />
-      <% "turn_completed" -> %>
-        <.stamp id={@id} at={@at} label="Turn completed" />
+          </details>
+        </li>
+      <% type when type in ["first_reply_audio", "turn_completed"] -> %>
+        <li class="voice-marker" data-event-type={type}>
+          <.icon
+            name={if type == "first_reply_audio", do: "hero-speaker-wave", else: "hero-check"}
+            class="size-4 shrink-0"
+          />
+          <.stamp
+            id={@id}
+            at={@at}
+            offset={@event["offset_ms"]}
+            label={
+              if type == "first_reply_audio", do: "First reply audio received", else: "Turn completed"
+            }
+          />
+        </li>
       <% _ -> %>
     <% end %>
     """
   end
 
-  attr :speaker, :string, required: true
-  attr :text, :string, required: true
-  slot :inner_block
+  defp context_excerpt(text) when is_binary(text) do
+    case String.split_at(text, 120) do
+      {prefix, ""} -> prefix
+      {prefix, _rest} -> prefix <> "…"
+    end
+  end
 
-  defp speech(assigns) do
+  defp context_excerpt(_), do: nil
+
+  defp fragment(assigns) do
     ~H"""
-    <div class={["flex flex-col gap-1", if(@speaker == "You", do: "items-end", else: "items-start")]}>
-      <span class="text-xs font-medium text-base-content/70">{@speaker}</span>
-      <p class={[
-        "max-w-[94%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-sm",
-        if(@speaker == "You", do: "rounded-br-sm bg-primary/10", else: "rounded-bl-sm bg-base-200")
-      ]}>
-        {@text}
-      </p>
-      {render_slot(@inner_block)}
+    <span class="voice-fragment" data-event-type={@event["type"]} phx-no-format><.stamp id={@id} at={parse_at(@event["at"])} offset={@event["offset_ms"]} label="Transcript received" /><span class="voice-words">{@event["text"]}</span></span>
+    """
+  end
+
+  attr :speaker, :string, required: true
+  slot :inner_block, required: true
+
+  defp speech_row(assigns) do
+    ~H"""
+    <div class="voice-speech" data-speaker={@speaker}>
+      <span class="voice-avatar" aria-hidden="true">
+        <.icon :if={@speaker == "You"} name="hero-user" class="size-4" />
+        <img :if={@speaker == "Gemini"} src={~p"/images/gemini.svg"} alt="" class="size-[18px]" />
+      </span>
+      <div class="min-w-0">
+        <div class="voice-speaker">{@speaker}</div>
+        <div class="voice-fragments" phx-no-format>{render_slot(@inner_block)}</div>
+      </div>
     </div>
     """
   end
 
+  attr :id, :string, required: true
+  attr :at, :any, required: true
+  attr :label, :string, required: true
+  attr :offset, :integer, default: nil
+
   defp stamp(assigns) do
     ~H"""
-    <p class="flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums text-base-content/65">
-      <.local_time id={@id} datetime={@at} format="time_ms" />
+    <span class="voice-stamp">
       <span>{@label}</span>
-    </p>
+      <.local_time id={@id} datetime={@at} format="time_ms" />
+      <span
+        :if={is_integer(@offset)}
+        class="voice-offset"
+        title="Time since the first observed event in this turn"
+      >
+        +{@offset} ms
+      </span>
+    </span>
     """
   end
 

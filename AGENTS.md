@@ -753,6 +753,8 @@ same-format preservation (`responses_request_test.exs`).
 
 The Gemini session timeline uses the router’s observation order. Record client text after a successful forward, transcript receipt, first reply audio receipt and turn completion. Preserve client text across formats and customers. Keep event text bounded and under the log body permission. For older turns, label the available completion time and show any saved transcript.
 
+On terminal turns, store instruction text from the setup Gemini accepted under `request_body.setup.systemInstruction.parts[].text`, subject to the log body permission. Keep the first 64 KiB of UTF-8 text across at most 128 nonempty parts and flag clipping with `gemini_system_instruction_truncated`. An empty `setup` records that this connection supplied no instruction text. Resumption can carry earlier context. Preserve null request bodies on older turns with unknown setup.
+
 Responses ingress also carries the full `reasoning` object, not just its derived
 `reasoning_effort`. The Responses adapter already honors that object; keeping
 only effort breaks Codex Responses-Lite's `reasoning.context` contract. A nil

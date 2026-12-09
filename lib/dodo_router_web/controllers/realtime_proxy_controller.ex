@@ -123,8 +123,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
         :gemini ->
           connect = fn setup, opcode, target ->
-            configure = &GeminiLiveSocket.setup(&1, &2, setup, opcode)
-            connect_gemini(steps, headers, context, target, configure)
+            connect_gemini(steps, headers, context, target, setup, opcode)
           end
 
           {conn, GeminiLiveSocket, %{connect: connect, router_id: resumption_scope}}
@@ -151,12 +150,14 @@ defmodule DodoRouterWeb.RealtimeProxyController do
     end
   end
 
-  defp connect_gemini(steps, headers, context, target, configure) do
+  defp connect_gemini(steps, headers, context, target, setup, opcode) do
+    configure = &GeminiLiveSocket.setup(&1, &2, setup, opcode)
+
     case Realtime.connect_gemini(steps, headers, target, configure) do
       {:ok, {upstream, frames}, step, attempts} ->
         context = serving_context(context, step, attempts)
         target = %{provider_key_id: step.provider_key_id, model: step.model}
-        {:ok, upstream, frames, RealtimeLog.gemini_reporter(context), target}
+        {:ok, upstream, frames, RealtimeLog.gemini_reporter(context, setup), target}
 
       {:error, attempts} ->
         connection_failure(context, attempts)

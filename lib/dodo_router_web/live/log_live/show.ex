@@ -10,6 +10,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouter.Usage
   alias DodoRouterWeb.Components.Charts
   alias DodoRouterWeb.MarkdownRenderer
+  alias DodoRouterWeb.SessionLive.GeminiTurn
 
   import DodoRouterWeb.PromptComponents
 
@@ -64,6 +65,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
       |> assign(:voice_transcript, voice_transcript(log))
+      |> assign(:gemini_setup, if(GeminiTurn.matches?(log), do: log.request_body))
       |> assign(:req_headers, req_headers)
       |> assign(:resp_headers, resp_headers)
       |> assign(:available_tools, available_tools)
@@ -828,6 +830,11 @@ defmodule DodoRouterWeb.LogLive.Show do
                     >
                     </a>
                   </div>
+                  <GeminiTurn.system_prompt
+                    :if={GeminiTurn.matches?(@log)}
+                    id="gemini-system-prompt"
+                    log={@log}
+                  />
                   <div :if={is_list(@voice_transcript)} id="voice-transcript">
                     <.link
                       :if={@log.final_provider == "google" && @log.session_id}
@@ -891,9 +898,11 @@ defmodule DodoRouterWeb.LogLive.Show do
                           <.trace_client_request
                             format={@client_format}
                             req_headers={@req_headers}
+                            gemini_setup={@gemini_setup}
+                            truncation_flags={@truncation_flags}
                           />
                         <% :attempt -> %>
-                          <.trace_attempt hop={hop} />
+                          <.trace_attempt hop={hop} has_gemini_setup={is_binary(@gemini_setup)} />
                         <% :client_response -> %>
                           <.trace_client_response
                             log={@log}
@@ -1209,6 +1218,7 @@ defmodule DodoRouterWeb.LogLive.Show do
     [client_request] ++ attempt_hops ++ [client_response]
   end
 
+  defp normalized_request(%{call_type: "realtime", final_provider: "google"}, _attempts), do: nil
   defp normalized_request(log, [first | _rest]), do: first["request_body"] || log.request_body
   defp normalized_request(log, _no_attempts), do: log.request_body
 
@@ -1349,6 +1359,8 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   attr :format, :string, default: nil
   attr :req_headers, :list, default: nil
+  attr :gemini_setup, :string, default: nil
+  attr :truncation_flags, :list, required: true
 
   defp trace_client_request(assigns) do
     ~H"""
@@ -1365,12 +1377,27 @@ defmodule DodoRouterWeb.LogLive.Show do
           {@format} format
         </span>
       </div>
-      <%!-- Naming the normalized request "what you sent" is the mislabeling this
-           view exists to fix: we never stored the client's body. --%>
-      <p class="mt-1 text-xs text-base-content/40">
+      <%!-- Text requests retain the normalized request. Gemini Live retains
+           selected fields from the accepted client setup. --%>
+      <p :if={is_nil(@gemini_setup)} class="mt-1 text-xs text-base-content/40">
         Your request body is not stored — what follows is the headers you sent and what we changed.
       </p>
       <div class="mt-1.5">
+        <.trace_toggle
+          :if={@gemini_setup}
+          id="trace-gemini-setup"
+          label="Captured fields from Gemini Live setup"
+          meta={
+            if "gemini_system_instruction_truncated" in @truncation_flags,
+              do: "System prompt truncated"
+          }
+        >
+          <.json_panel
+            id="gemini-setup"
+            content={format_json(@gemini_setup)}
+            copy_id="copy-gemini-setup"
+          />
+        </.trace_toggle>
         <.trace_toggle
           :if={@req_headers}
           id="trace-client-headers"
@@ -1385,6 +1412,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   end
 
   attr :hop, :map, required: true
+  attr :has_gemini_setup, :boolean, required: true
 
   defp trace_attempt(assigns) do
     assigns = assign(assigns, :attempt, assigns.hop.attempt)
@@ -1537,12 +1565,15 @@ defmodule DodoRouterWeb.LogLive.Show do
             >
               <.icon name="hero-information-circle" class="size-3.5 shrink-0 mt-px" />
               <span>
-                <%= if @attempt["error"] == "exception" do %>
-                  No outbound body recorded. The exception does not establish whether a request reached the provider.
-                <% else %>
-                  Body not recorded — this adapter does not keep the bytes it sent. {if @hop.request_body,
-                    do: "The request rebuilt above is what it built them from.",
-                    else: "The normalized request above is what it built them from."}
+                <%= cond do %>
+                  <% @attempt["error"] == "exception" -> %>
+                    No outbound body recorded. The exception does not establish whether a request reached the provider.
+                  <% @has_gemini_setup -> %>
+                    The saved fields from the accepted setup appear under “You sent” above.
+                  <% true -> %>
+                    Body not recorded — this adapter does not keep the bytes it sent. {if @hop.request_body,
+                      do: "The request rebuilt above is what it built them from.",
+                      else: "The normalized request above is what it built them from."}
                 <% end %>
               </span>
             </p>
