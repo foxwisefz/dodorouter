@@ -65,6 +65,8 @@ For a Gemini Live turn, open **Conversation → System prompt** to read the inst
 
 Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
+Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
+
 Open a Gemini Live session in **Conversation** to read the exchange. Expand **System prompt** for the accepted setup instructions, or **Text forwarded to Gemini** to read the context your client sent at that point in the turn. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
 
 Choose **Event timeline** for the exact order, local timestamps and elapsed milliseconds. **Transcript received** marks when the router received transcribed words. Older turns show the transcript and completion time if available. **View log** opens the underlying request and its trace. You can also reach the session from a turn’s **View session conversation** link. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).

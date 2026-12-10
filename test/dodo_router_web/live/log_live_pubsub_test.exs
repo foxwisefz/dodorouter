@@ -9,6 +9,39 @@ defmodule DodoRouterWeb.LogLivePubSubTest do
   setup :register_and_log_in_user
 
   describe "live updates" do
+    test "an abandoned Gemini turn disappears from Logs and the router overview", %{
+      conn: conn,
+      user: user
+    } do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      id = Ecto.UUID.generate()
+
+      pending =
+        router
+        |> DodoRouter.Logs.PendingLog.build(id, %{provider: "google", model: "gemini-live"}, true)
+        |> Map.put(:call_type, "realtime")
+
+      DodoRouter.Activity.request_started(router.id, id, pending)
+      assert [_] = DodoRouter.Activity.list_pending([router.id])
+      {:ok, logs, _} = live(conn, ~p"/logs")
+      {:ok, overview, _} = live(conn, ~p"/routers/#{router.id}")
+      assert has_element?(logs, "#logs-#{id}", "gemini-live")
+      assert has_element?(overview, "#recent_logs-#{id}", "gemini-live")
+
+      DodoRouter.Activity.request_completed(router.id, id)
+
+      Phoenix.PubSub.broadcast(
+        DodoRouter.PubSub,
+        "router:#{router.id}:logs",
+        {:log_pending_removed, %{router_id: router.id, request_id: id}}
+      )
+
+      refute has_element?(logs, "#logs-#{id}")
+      refute has_element?(logs, "#logs-in-flight")
+      refute has_element?(overview, "#recent_logs-#{id}")
+      assert has_element?(overview, "#recent-logs-card", "Requests will appear here")
+    end
+
     test "receives new log via PubSub", %{conn: conn, user: user} do
       {router, _api_key} = RoutersFixtures.router_fixture(user)
 

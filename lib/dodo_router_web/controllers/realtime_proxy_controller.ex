@@ -46,6 +46,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
          protocol when protocol in [:openai, :gemini] <-
            Realtime.protocol(step.provider_key.provider_slug, model) || :unsupported do
       context = %{
+        router: Map.take(router, [:id, :name, :slug, :user_id]),
         router_id: router.id,
         traffic_type: Playground.traffic_type(),
         playground_id:
@@ -195,6 +196,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       if session_header == "x-session-id", do: "x-session-name", else: session_header <> "-name"
 
     %{
+      router: Map.take(router, [:id, :name, :slug, :user_id]),
       router_id: router.id,
       session_id: List.first(get_req_header(conn, session_header)) || Ecto.UUID.generate(),
       session_name: List.first(get_req_header(conn, name_header)),

@@ -67,7 +67,7 @@ Send `setup` as the first JSON message. DodoRouter selects the model from the ro
 
 During setup, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
 
-Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
+During an active turn the dashboard shows an in-flight row, including when you open Logs mid-turn. A session ID also lets you follow that turn from the router’s Sessions page. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
 
 Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. Audio stays on the live connection.
 

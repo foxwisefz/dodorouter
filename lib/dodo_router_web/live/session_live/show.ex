@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.SessionLive.Show do
   use DodoRouterWeb, :live_view
 
-  alias DodoRouter.Logs
+  alias DodoRouter.{Activity, Logs}
   alias DodoRouter.Logs.CacheRegression
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Routers
@@ -26,9 +26,13 @@ defmodule DodoRouterWeb.SessionLive.Show do
       |> assign(:page_title, "Session #{session_id}")
       |> assign(:editing_name, false)
       |> assign(:details_open, false)
+      |> assign(:pending_ids, MapSet.new())
+      |> stream_configure(:pending_turns, dom_id: &"in-flight-#{&1.request_id}")
+      |> stream(:pending_turns, [])
       |> stream_configure(:session_rows, dom_id: &"turn-#{&1.log.id}")
 
-    {:ok, socket}
+    pending = Activity.list_pending([router.id]) |> Enum.reverse()
+    {:ok, Enum.reduce(pending, socket, &add_pending/2)}
   end
 
   def mount(_params, _socket_session, socket) do
@@ -49,9 +53,21 @@ defmodule DodoRouterWeb.SessionLive.Show do
   end
 
   @impl true
+  def handle_info({:log_pending, log}, socket) do
+    {:noreply, log |> add_pending(socket) |> sync_voice_mode()}
+  end
+
+  def handle_info({:log_pending_removed, %{router_id: router_id, request_id: id}}, socket) do
+    if router_id == socket.assigns.router.id do
+      {:noreply, socket |> remove_pending(id) |> sync_voice_mode()}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:log_created, log}, socket) do
-    if log.session_id == socket.assigns.session_id do
-      {:noreply, load_data(socket)}
+    if log.router_id == socket.assigns.router.id && log.session_id == socket.assigns.session_id do
+      {:noreply, socket |> remove_pending(log.request_id) |> load_data()}
     else
       {:noreply, socket}
     end
@@ -129,6 +145,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                       else: if(@voice_only, do: "Gemini Live session", else: "Session")}
                   </h1>
                   <button
+                    :if={@stats.request_count > 0}
                     type="button"
                     phx-click="edit_name"
                     class="session-icon-button"
@@ -301,11 +318,34 @@ defmodule DodoRouterWeb.SessionLive.Show do
                   </.link>
                 </nav>
                 <span class="voice-turn-count">
-                  {@stats.request_count} {if @voice_only,
-                    do: ngettext("turn", "turns", @stats.request_count),
-                    else: ngettext("request", "requests", @stats.request_count)}
+                  {@stats.request_count} {cond do
+                    @voice_only && MapSet.size(@pending_ids) > 0 ->
+                      ngettext("completed turn", "completed turns", @stats.request_count)
+
+                    @voice_only ->
+                      ngettext("turn", "turns", @stats.request_count)
+
+                    true ->
+                      ngettext("request", "requests", @stats.request_count)
+                  end}
                 </span>
               </header>
+              <div id="session-in-flight" phx-update="stream" aria-live="polite">
+                <div
+                  :for={{dom_id, pending} <- @streams.pending_turns}
+                  id={dom_id}
+                  class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-base-300 bg-primary/5 px-5 py-3 text-sm"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
+                  >
+                  </span>
+                  <span class="font-semibold">Gemini Live turn</span>
+                  <span>In flight</span>
+                  <span class="break-all text-xs text-base-content/70">{pending.final_model}</span>
+                </div>
+              </div>
               <div class={@has_voice_turns && "voice-reader-body"}>
                 <div
                   id="session-timeline"
@@ -562,6 +602,45 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
   defp attribution_rows(_rollup), do: []
 
+  defp add_pending(
+         %{
+           call_type: "realtime",
+           final_provider: "google",
+           router_id: router_id,
+           session_id: session_id
+         } = log,
+         %{assigns: %{router: %{id: router_id}, session_id: session_id}} = socket
+       ) do
+    socket
+    |> update(:pending_ids, &MapSet.put(&1, log.request_id))
+    |> stream_insert(:pending_turns, log)
+  end
+
+  defp add_pending(_log, socket), do: socket
+
+  defp remove_pending(socket, id) do
+    if MapSet.member?(socket.assigns.pending_ids, id) do
+      socket
+      |> update(:pending_ids, &MapSet.delete(&1, id))
+      |> stream_delete_by_dom_id(:pending_turns, "in-flight-#{id}")
+    else
+      socket
+    end
+  end
+
+  defp sync_voice_mode(socket) do
+    assign(socket, voice_mode(socket.assigns.stats, socket.assigns.pending_ids))
+  end
+
+  defp voice_mode(stats, pending_ids) do
+    has_voice = stats.gemini_turn_count > 0 || MapSet.size(pending_ids) > 0
+
+    %{
+      has_voice_turns: has_voice,
+      voice_only: has_voice && stats.gemini_turn_count == stats.request_count
+    }
+  end
+
   defp load_data(socket) do
     router = socket.assigns.router
     session_id = socket.assigns.session_id
@@ -583,7 +662,12 @@ defmodule DodoRouterWeb.SessionLive.Show do
         _ -> nil
       end
 
-    voice_only = stats.gemini_turn_count > 0 && stats.gemini_turn_count == stats.request_count
+    # A turn can finish between the Activity snapshot and the database read.
+    socket = Enum.reduce(logs, socket, fn log, acc -> remove_pending(acc, log.request_id) end)
+
+    %{has_voice_turns: has_voice, voice_only: voice_only} =
+      voice_mode(stats, socket.assigns.pending_ids)
+
     conversation_path = session_path(router, session_id, page, "conversation")
     events_path = session_path(router, session_id, page, "events")
 
@@ -594,6 +678,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
     socket
     |> assign(:stats, stats)
+    |> assign(:has_voice_turns, has_voice)
     |> assign(:page, page)
     |> assign(:pages, pages)
     |> assign(
@@ -605,7 +690,6 @@ defmodule DodoRouterWeb.SessionLive.Show do
     )
     |> assign(:conversation_path, conversation_path)
     |> assign(:events_path, events_path)
-    |> assign(:has_voice_turns, stats.gemini_turn_count > 0)
     |> stream_timeline(logs, offset, voice_only, path)
     |> assign(:session_name, session_name)
     |> assign(:cache_regression, if(page == 1, do: cache_regression(first_page)))

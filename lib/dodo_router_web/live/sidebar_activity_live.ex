@@ -122,7 +122,7 @@ defmodule DodoRouterWeb.SidebarActivityLive do
   end
 
   @impl true
-  def handle_info({:log_pending, _pending}, socket) do
+  def handle_info({event, _pending}, socket) when event in [:log_pending, :log_pending_removed] do
     {:noreply, refresh_activity(socket)}
   end
 

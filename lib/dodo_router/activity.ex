@@ -42,6 +42,14 @@ defmodule DodoRouter.Activity do
     GenServer.cast(__MODULE__, {:request_started, router_id, request_id, pending_log, self()})
   end
 
+  def realtime_started(pending, fallback?) do
+    GenServer.call(__MODULE__, {:realtime_started, pending, fallback?})
+  end
+
+  def realtime_finished(router_id, request_id) do
+    GenServer.cast(__MODULE__, {:realtime_finished, router_id, request_id})
+  end
+
   @doc """
   Transition a request from primary to fallback status.
 
@@ -98,20 +106,14 @@ defmodule DodoRouter.Activity do
 
   @impl true
   def handle_cast({:request_started, router_id, request_id, pending_log, owner}, state) do
-    router_map =
-      state.routers
-      |> Map.get(router_id, %{})
-      |> Map.put(request_id, %{status: :primary, log: pending_log})
-
-    {:noreply,
-     %{
-       state
-       | routers: Map.put(state.routers, router_id, router_map),
-         owners: add_owner_entry(state.owners, owner, {router_id, request_id})
-     }}
+    {:noreply, track(state, owner, router_id, request_id, pending_log, :primary)}
   end
 
-  @impl true
+  def handle_cast({:realtime_finished, router_id, request_id}, state) do
+    notify_pending_removed(state.routers, router_id, request_id)
+    handle_cast({:request_completed, router_id, request_id}, state)
+  end
+
   def handle_cast({:step_started, router_id, request_id, _step_index, step_info}, state) do
     router_map =
       state.routers
@@ -142,6 +144,7 @@ defmodule DodoRouter.Activity do
       {%{entries: entries}, owners} ->
         routers =
           Enum.reduce(entries, state.routers, fn {router_id, request_id}, acc ->
+            notify_pending_removed(acc, router_id, request_id)
             remove_request(acc, router_id, request_id)
           end)
 
@@ -150,6 +153,13 @@ defmodule DodoRouter.Activity do
   end
 
   @impl true
+  def handle_call({:realtime_started, pending, fallback?}, {owner, _tag}, state) do
+    status = if fallback?, do: :fallback, else: :primary
+    state = track(state, owner, pending.router_id, pending.request_id, pending, status)
+    broadcast(pending.router_id, {:log_pending, pending})
+    {:reply, :ok, state}
+  end
+
   def handle_call({:get_router_counts, router_id}, _from, state) do
     requests = Map.get(state.routers, router_id, %{})
 
@@ -224,6 +234,34 @@ defmodule DodoRouter.Activity do
       end)
 
     {:ok, %{state | routers: routers}}
+  end
+
+  defp track(state, owner, router_id, request_id, log, status) do
+    entries =
+      Map.put(Map.get(state.routers, router_id, %{}), request_id, %{status: status, log: log})
+
+    %{
+      state
+      | routers: Map.put(state.routers, router_id, entries),
+        owners: add_owner_entry(state.owners, owner, {router_id, request_id})
+    }
+  end
+
+  defp notify_pending_removed(routers, router_id, request_id) do
+    case get_in(routers, [router_id, request_id, :log]) do
+      %{call_type: "realtime"} = log ->
+        broadcast(
+          router_id,
+          {:log_pending_removed, Map.take(log, [:router_id, :request_id, :session_id])}
+        )
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp broadcast(router_id, message) do
+    Phoenix.PubSub.broadcast(DodoRouter.PubSub, "router:#{router_id}:logs", message)
   end
 
   defp apply_step_info(nil, _step_info), do: nil

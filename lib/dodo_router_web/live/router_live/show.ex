@@ -31,6 +31,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     # in from Activity so the list agrees with the sidebar's activity count.
     pending_logs =
       DodoRouter.Activity.list_pending([router.id])
+      |> Enum.filter(&(Map.get(&1, :traffic_type, "proxy") == "proxy"))
       |> Enum.map(&Map.put(&1, :id, &1.request_id))
 
     recent_logs = pending_logs ++ Logs.list_logs(router, limit: 10)
@@ -52,7 +53,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:active_requests, 0)
       |> assign(:active_request, false)
       |> assign(:has_routing_steps, length(router.routing_steps) > 0)
-      |> assign(:has_logs, length(recent_logs) > 0)
       |> assign(:has_served_request, has_served_request)
       |> assign(:connection_result, nil)
       |> assign(:api_format, "openai_chat")
@@ -420,18 +420,34 @@ defmodule DodoRouterWeb.RouterLive.Show do
      |> assign(:timeseries, Logs.timeseries(router))}
   end
 
+  def handle_info({event, %{traffic_type: type}}, socket)
+      when event in [:log_created, :log_pending] and type != "proxy",
+      do: {:noreply, socket}
+
   def handle_info({:log_pending, pending}, socket) do
     # Use request_id as stream key so completed log replaces it in place
     pending = Map.put(pending, :id, pending.request_id)
 
     {:noreply,
      socket
-     |> assign(:has_logs, true)
      |> assign(
        :pending_by_request,
        Map.put(socket.assigns.pending_by_request, pending.request_id, pending)
      )
      |> stream_insert(:recent_logs, pending, at: 0, limit: 10)}
+  end
+
+  def handle_info({:log_pending_removed, %{request_id: id}}, socket) do
+    case Map.pop(socket.assigns.pending_by_request, id) do
+      {nil, _} ->
+        {:noreply, socket}
+
+      {pending, remaining} ->
+        {:noreply,
+         socket
+         |> assign(:pending_by_request, remaining)
+         |> stream_delete(:recent_logs, pending)}
+    end
   end
 
   def handle_info({:log_pending_update, update}, socket) do
@@ -461,7 +477,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
     {:noreply,
      socket
-     |> assign(:has_logs, true)
      |> track_first_response(log)
      |> assign(
        :pending_by_request,
@@ -876,7 +891,12 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 View all logs
               </.link>
             </div>
-            <div id="recent-logs" phx-update="stream" phx-hook="LogEntryAnimations" class="space-y-2">
+            <div
+              id="recent-logs"
+              phx-update="stream"
+              phx-hook="LogEntryAnimations"
+              class="peer space-y-2"
+            >
               <.link
                 :for={{dom_id, log} <- @streams.recent_logs}
                 id={dom_id}
@@ -956,7 +976,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 </div>
               </.link>
             </div>
-            <p :if={!@has_logs} class="empty-state py-8">
+            <p class="empty-state py-8 peer-has-[a]:hidden">
               Requests will appear here as they arrive.
             </p>
           </div>

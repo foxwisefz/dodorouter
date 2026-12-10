@@ -1,8 +1,8 @@
 defmodule DodoRouter.Proxy.RealtimeLog do
   @moduledoc "Records terminal turns and connection failures for realtime voice sessions."
 
-  alias DodoRouter.{BackgroundTask, Logs, Models, Recordings, Repo}
-  alias DodoRouter.Logs.RequestLog
+  alias DodoRouter.{Activity, BackgroundTask, Logs, Models, Recordings, Repo}
+  alias DodoRouter.Logs.{PendingLog, RequestLog}
   alias DodoRouter.Models.AudioCost
   alias DodoRouter.Proxy.{Fidelity, GeminiLiveSetup, RealtimeLogWriter}
 
@@ -19,6 +19,49 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       :input_transcript, %{log_id: request_id, text: text, flags: flags} ->
         submit.(fn -> update_input_transcript(context.router_id, request_id, text, flags) end)
     end
+  end
+
+  def gemini_reporter(%{router: router} = context, setup) do
+    context = Map.put(context, :captured_setup, GeminiLiveSetup.capture(setup))
+    submit = ordered_submitter()
+    step = %{provider: context.final_provider, model: context.final_model}
+    traffic = Map.get(context, :traffic_type, "proxy")
+
+    start = fn request_id ->
+      pending =
+        PendingLog.build(router, request_id, step, true, traffic)
+        |> Map.merge(%{
+          session_id: context[:session_id],
+          session_name: context[:session_name],
+          end_user_id: context[:end_user_id],
+          call_type: "realtime"
+        })
+
+      submit.(fn -> Activity.realtime_started(pending, length(context.attempted_steps) > 1) end)
+    end
+
+    finish = fn request_id, usage, status, transcript, timeline ->
+      tracked_submit = fn write ->
+        submit.(fn ->
+          try do
+            write.()
+          after
+            Activity.realtime_finished(router.id, request_id)
+          end
+        end)
+      end
+
+      record_gemini_turn(
+        Map.put(context, :request_id, request_id),
+        usage,
+        status,
+        transcript,
+        timeline,
+        tracked_submit
+      )
+    end
+
+    {start, finish}
   end
 
   def gemini_reporter(context, setup) do
@@ -180,7 +223,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       :traffic_type
     ])
     |> Map.merge(%{
-      request_id: Ecto.UUID.generate(),
+      request_id: Map.get_lazy(context, :request_id, &Ecto.UUID.generate/0),
       call_type: "realtime",
       attempted_steps: Enum.map(attempts, &Map.delete(&1, :fidelity_changes)),
       fidelity_changes: changes,
