@@ -8,11 +8,10 @@ defmodule DodoRouterWeb.Endpoint do
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
   @session_options [
-    store: :cookie,
-    key: "_dodo_router_key" <> @cookie_suffix,
-    signing_salt: "IPNBAiLl",
-    same_site: "Lax"
-  ]
+                     store: :cookie,
+                     key: "_dodo_router_key" <> @cookie_suffix,
+                     signing_salt: "IPNBAiLl"
+                   ] ++ Application.compile_env!(:dodo_router, :browser_cookie_options)
 
   if Application.compile_env(:dodo_router, :sql_sandbox) do
     plug Phoenix.Ecto.SQL.Sandbox

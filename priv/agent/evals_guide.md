@@ -19,6 +19,8 @@ Your access carries scopes. A tool you lack the scope for says so in its own
 description, and calling it names the scope that would have worked. Ask the
 person who approved the connection to grant it and reconnect.
 
+Check `result.isError` even on HTTP 200. Agent Activity records access refusals as Denied and other tool failures as Errored.
+
 ## Connecting
 
 The endpoint is `https://api.dodorouter.com/mcp`, with OAuth sign-in and consent.

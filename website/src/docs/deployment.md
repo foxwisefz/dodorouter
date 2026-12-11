@@ -7,6 +7,12 @@ order: 18
 
 # Deployment
 
+## Security checks
+
+The **Security scans** workflow checks the current checkout for secrets with Gitleaks, the Hex lockfile with MixAudit and the website lockfile with npm audit. Review the run summary and individual step logs on pull requests to main. Findings are advisory on PRs. Monday and manual runs fail if a scan reports findings or cannot finish. Release and deployment workflows run independently.
+
+Serve the dashboard over HTTPS and verify that the edge preserves `Secure` on both session and remember-me cookies. Check the public HTTPS response for your HSTS policy.
+
 ## Build the release
 
 On a build machine compatible with the target operating system and architecture, run the following from the repository root. The release includes Erlang's runtime.

@@ -70,6 +70,8 @@ Call `GET /health` to check the database connection. A healthy instance returns 
 
 ## Production environment variables
 
+Serve the dashboard over HTTPS. Production session and remember-me cookies carry `Secure` even when your reverse proxy connects to Phoenix over HTTP. Browsers using plain HTTP may return to the sign-in page after login.
+
 | Variable | Required | Notes |
 |---|---|---|
 | `DATABASE_URL` | Yes | e.g. `ecto://user:pass@host/dodo_router_prod` |

@@ -109,7 +109,13 @@ defmodule DodoRouterWeb.UserSessionControllerTest do
           }
         })
 
-      assert conn.resp_cookies["_dodo_router_web_user_remember_me"]
+      # TLS terminates upstream, so the application sees an HTTP request.
+      assert conn.scheme == :http
+
+      for name <- ["_dodo_router_web_user_remember_me", "_dodo_router_key"] do
+        assert %{secure: true, same_site: "Lax"} = conn.resp_cookies[name]
+      end
+
       assert redirected_to(conn) == ~p"/"
     end
 

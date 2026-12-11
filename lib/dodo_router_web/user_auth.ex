@@ -66,10 +66,9 @@ defmodule DodoRouterWeb.UserAuth do
   @remember_me_cookie "_dodo_router_web_user_remember_me" <>
                         Application.compile_env(:dodo_router, :cookie_suffix, "")
   @remember_me_options [
-    sign: true,
-    max_age: @max_cookie_age_in_days * 24 * 60 * 60,
-    same_site: "Lax"
-  ]
+                         sign: true,
+                         max_age: @max_cookie_age_in_days * 24 * 60 * 60
+                       ] ++ Application.compile_env!(:dodo_router, :browser_cookie_options)
 
   # How old the session token should be before a new one is issued. When a request is made
   # with a session token older than this value, then a new session token will be created

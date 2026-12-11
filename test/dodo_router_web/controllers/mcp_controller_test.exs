@@ -1809,6 +1809,30 @@ defmodule DodoRouterWeb.MCPControllerTest do
   end
 
   describe "audit" do
+    test "missing scope is denied even with HTTP 200", %{conn: conn, user: user} do
+      token = AuthZFixtures.access_token(user, scopes: ["logs:read"])
+
+      assert %{"result" => %{"isError" => true}} =
+               call_tool(conn, token, "create_eval") |> json_response(200)
+
+      assert [%{tool: "create_eval", http_status: 200}] =
+               Agents.list_calls(user, outcome: "denied")
+
+      assert [] = Agents.list_calls(user, outcome: "ok")
+    end
+
+    test "unreachable router is denied", %{conn: conn, user: user, token: token} do
+      call_tool(conn, token, "list_logs", %{"router" => "unreachable"})
+      assert [%{tool: "list_logs"}] = Agents.list_calls(user, outcome: "denied")
+    end
+
+    test "invalid tool arguments are errors", %{conn: conn, user: user, token: token} do
+      call_tool(conn, token, "send_feedback", %{})
+
+      assert [%{tool: "send_feedback", http_status: 200}] =
+               Agents.list_calls(user, outcome: "error")
+    end
+
     test "records the tool by name, under the mcp interface", %{
       conn: conn,
       user: user,
@@ -1872,6 +1896,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
 
       assert body["result"]["isError"] == true
       assert hd(body["result"]["content"])["text"] =~ "subscription"
+      assert [%{outcome: "denied"}] = Agents.list_calls(user)
     end
 
     test "tools/list still answers for an unsubscribed owner", %{conn: conn} do
