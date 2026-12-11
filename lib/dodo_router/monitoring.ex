@@ -94,7 +94,7 @@ defmodule DodoRouter.Monitoring do
 
     models =
       if opts[:include_models] && Enum.any?(rows, &(&1.current.total_requests > 0)),
-        do: models(periods, start),
+        do: DodoRouter.Monitoring.Spend.models(periods, start),
         else: []
 
     %{rows: ordered, incidents: incidents, models: models, since: start, until: now}
@@ -106,6 +106,7 @@ defmodule DodoRouter.Monitoring do
       select: %{
         id: l.router_id,
         current: selected_as(l.inserted_at >= ^start, :current),
+        earliest: min(l.inserted_at),
         latest: max(l.inserted_at),
         total_requests: count(),
         successful_requests: filter(count(), l.status in ["success", "fallback"]),
@@ -275,24 +276,6 @@ defmodule DodoRouter.Monitoring do
         impact: impact
       })
     end)
-  end
-
-  defp models(periods, start) do
-    from(l in periods,
-      group_by: [l.final_provider, l.final_model, selected_as(:current)],
-      select: %{
-        model: l.final_model,
-        provider: l.final_provider,
-        current: selected_as(l.inserted_at >= ^start, :current),
-        total_requests: count(),
-        total_tokens: sum(l.total_tokens),
-        priced: count(l.estimated_cost_usd),
-        listed: count(l.list_cost_usd),
-        cost_usd: sum(l.estimated_cost_usd),
-        list_cost_usd: sum(l.list_cost_usd)
-      }
-    )
-    |> Repo.all()
   end
 
   def drivers(rows, basis) do

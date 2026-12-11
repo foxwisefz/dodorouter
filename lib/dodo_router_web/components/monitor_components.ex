@@ -196,6 +196,128 @@ defmodule DodoRouterWeb.MonitorComponents do
 
   defp stamp(dt), do: Calendar.strftime(dt, "%b %-d, %H:%M:%S")
 
+  def explanation(assigns) do
+    comparison = assigns.analysis.comparison
+
+    assigns =
+      assign(assigns, comparison: comparison, opportunity: comparison && comparison.opportunity)
+
+    ~H"""
+    <section
+      id="cost-explanation"
+      class="mb-4 rounded-xl border border-base-300 bg-base-100 p-4 text-sm"
+    >
+      <div class="flex items-center justify-between gap-4">
+        <h3 class="font-semibold">
+          {if @basis == "list", do: "List value", else: "Metered spend"} analysis
+        </h3>
+        <button id="inspect-costs" class="btn btn-sm btn-ghost text-primary" phx-click="inspect_costs">
+          {if @outliers, do: "Recheck high costs", else: "Find unusually high costs"}
+        </button>
+      </div>
+      <p :if={@analysis.monthly} id="monthly-equivalent" class="mt-1 text-base-content/70">
+        <strong class="text-base-content">{Charts.format_usd(@analysis.monthly)}</strong>
+        over 30 days at the same pace as this {@range} window.
+      </p>
+      <%= if @comparison do %>
+        <p class="mt-2 text-xs text-base-content/70">
+          {signed_money(@comparison.delta)} vs previous {@range} · {@comparison.old_calls} → {@comparison.calls} requests
+        </p>
+        <div class="mt-3 flex flex-wrap gap-6 tabular-nums">
+          <.factor id="volume" name="Volume" amount={@comparison.volume} />
+          <.factor id="mix" name="Model mix" amount={@comparison.mix} />
+          <.factor
+            :if={@comparison.coverage > 0}
+            id="context"
+            name="Input length"
+            amount={@comparison.context}
+          />
+          <.factor
+            :if={@comparison.coverage > 0}
+            id="cache"
+            name="Cache use"
+            amount={@comparison.cache}
+          />
+          <.factor id="other" name="Other per-call costs" amount={@comparison.other} />
+        </div>
+        <details class="mt-2 text-xs leading-relaxed text-base-content/65">
+          <summary class="cursor-pointer hover:text-primary">How these estimates work</summary>
+          <p class="mt-1">
+            Volume holds the previous average cost fixed. Model mix uses the previous cost per call for each provider and model, or the current cost per call for new models. Input length and cache effects cover {@comparison.coverage} of {@comparison.calls} current calls with comparable usage and pricing. Other costs include output, rate changes and any input costs we could not separate. Rounding may affect totals.
+          </p>
+        </details>
+      <% end %>
+      <div :if={@opportunity} id="cache-opportunity" class="mt-3 rounded-lg bg-primary/5 p-3 text-sm">
+        <strong>Check prefix reuse on {@opportunity.provider} / {@opportunity.model}</strong>
+        <p class="my-1 text-base-content/80">
+          Cache reads fell from {pct(@opportunity.previous_rate)} to {pct(@opportunity.current_rate)} of input. If {Charts.format_compact(
+            @opportunity.lost
+          )} more tokens could be read from cache at the same prices, estimated spend would fall by {Charts.format_usd(
+            @opportunity.opportunity
+          )} in this window<span :if={@analysis.scale}> or {Charts.format_usd(@analysis.scale * @opportunity.opportunity)} over 30 days at this pace</span>. Assumes unchanged writes and reusable prompts.
+        </p>
+        <.link
+          class="font-medium text-primary hover:underline"
+          navigate={driver_path(@router, @opportunity, @since, @until)}
+        >
+          Compare requests and inspect cache evidence →
+        </.link>
+      </div>
+      <section :if={@outliers} id="cost-outliers" class="mt-3 border-t border-base-300 pt-3">
+        <button phx-click="close_costs" class="float-right text-xs hover:underline">Close</button>
+        <h4 class="font-medium">High costs through {stamp(@outliers.until)} UTC</h4>
+        <p class="mt-1 text-xs text-base-content/70">
+          Up to three calls and three sessions at least 3× their median. Requires 20 priced examples and a positive median. Calls use the same provider and model. Session totals cover only this window.
+        </p>
+        <p :if={@outliers.calls == [] && @outliers.sessions == []} class="mt-3">
+          No matches with enough data.
+        </p>
+        <.outlier
+          :for={item <- @outliers.calls}
+          row={item}
+          path={
+            ~p"/logs/#{item.id}?#{[return_to: ~p"/dashboard?router_id=#{@router.id}&range=#{@range}"]}"
+          }
+          label={"#{item.provider} / #{item.model} · #{String.slice(item.id,0,8)}"}
+        />
+        <.outlier
+          :for={item <- @outliers.sessions}
+          row={item}
+          path={~p"/routers/#{@router.id}/sessions/#{item.id}"}
+          label={"Session · #{item.id}"}
+        />
+      </section>
+    </section>
+    """
+  end
+
+  defp factor(assigns) do
+    ~H"""
+    <div id={"effect-#{@id}"}>
+      <p class="text-xs text-base-content/70">{@name}</p>
+      <p class="mt-1 font-semibold">{signed_money(@amount)}</p>
+    </div>
+    """
+  end
+
+  defp outlier(assigns) do
+    ~H"""
+    <.link navigate={@path} class="mt-2 flex items-center gap-3 py-1 hover:text-primary">
+      <span class="truncate">{@label}</span>
+      <span class="ml-auto shrink-0 text-xs tabular-nums">
+        {Charts.format_usd(@row.cost)} · {Charts.format_compact(
+          Decimal.to_float(@row.cost) / Decimal.to_float(@row.median)
+        )}× median {Charts.format_usd(@row.median)} across {@row.n}
+      </span>
+      <.icon name="hero-chevron-right-mini" class="size-4" />
+    </.link>
+    """
+  end
+
+  defp signed_money(n) when abs(n) < 0.00000001, do: "$0"
+  defp signed_money(n), do: if(n < 0, do: "−", else: "+") <> Charts.format_usd(abs(n))
+  defp pct(n), do: "#{Float.round(100 * n, 1)}%"
+
   def drivers(assigns) do
     ~H"""
     <section

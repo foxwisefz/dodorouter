@@ -26,6 +26,7 @@ defmodule DodoRouterWeb.DashboardLive do
       |> assign(:routers, Routers.list_routers(socket.assigns.current_scope.user))
       |> assign(:spend_view, "chart")
       |> assign(:cost_basis, "actual")
+      |> assign(:outliers, nil)
       |> assign(:recent_request_ids, [])
       |> stream(:recent_requests, [])
       |> assign(:end_user_lookup, to_form(%{"end_user_id" => ""}, as: :lookup))
@@ -54,6 +55,7 @@ defmodule DodoRouterWeb.DashboardLive do
     socket =
       socket
       |> assign(:fleet, fleet)
+      |> assign(:outliers, nil)
       |> assign(:selected_router, router)
       |> assign(:range, valid_range(params["range"]))
       |> assign(
@@ -78,12 +80,33 @@ defmodule DodoRouterWeb.DashboardLive do
     {:noreply, push_patch(socket, to: ~p"/dashboard?#{params}")}
   end
 
+  def handle_event("inspect_costs", _, socket) do
+    a = socket.assigns
+
+    if a.selected_router && a.stats.total_requests > 0 do
+      result =
+        Monitoring.Outliers.inspect_window(
+          a.current_scope,
+          a.selected_router,
+          a.since,
+          a.until,
+          a.cost_basis
+        )
+
+      {:noreply, assign(socket, :outliers, result)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_costs", _, socket), do: {:noreply, assign(socket, :outliers, nil)}
+
   def handle_event("spend_view", %{"view" => view}, socket) when view in ~w(chart table) do
     {:noreply, assign(socket, :spend_view, view)}
   end
 
   def handle_event("cost_basis", %{"basis" => basis}, socket) when basis in ~w(actual list) do
-    socket = assign(socket, :cost_basis, basis)
+    socket = assign(socket, cost_basis: basis, outliers: nil)
 
     socket =
       if socket.assigns.selected_router, do: load_stats(socket), else: socket
@@ -155,13 +178,16 @@ defmodule DodoRouterWeb.DashboardLive do
       [row] = snapshot.rows
 
       socket =
-        if has_list_pricing?(row.current), do: socket, else: assign(socket, :cost_basis, "actual")
+        if has_list_pricing?(row.current) || socket.assigns.cost_basis == "actual",
+          do: socket,
+          else: assign(socket, cost_basis: "actual", outliers: nil)
 
       socket =
         socket
         |> assign(:health, row)
-        |> assign(:cache_rate, cache_rate(row.current))
-        |> assign(:previous_cache_rate, cache_rate(row.prior))
+        |> assign(:analysis, Monitoring.Spend.explain(snapshot, socket.assigns.cost_basis))
+        |> assign(:cache_rate, cache_rate(row.current, snapshot.models, true))
+        |> assign(:previous_cache_rate, cache_rate(row.prior, snapshot.models, false))
         |> assign(:stats, row.current)
         |> assign(:prev_stats, row.prior)
         |> assign(:latency_percentiles, row.current)
@@ -525,6 +551,15 @@ defmodule DodoRouterWeb.DashboardLive do
                 />
               </div>
 
+              <MonitorComponents.explanation
+                analysis={@analysis}
+                outliers={@outliers}
+                router={@selected_router}
+                basis={@cost_basis}
+                range={@range}
+                since={@since}
+                until={@until}
+              />
               <MonitorComponents.drivers
                 rows={@drivers}
                 router={@selected_router}
@@ -1018,10 +1053,12 @@ defmodule DodoRouterWeb.DashboardLive do
     """
   end
 
-  defp cache_rate(stats) do
+  defp cache_rate(stats, models, current?) do
     if !is_nil(stats.cache_read_tokens) or !is_nil(stats.cache_write_tokens) do
+      input = Enum.sum(for row <- models, row.current == current?, do: row.input || 0)
+
       DodoRouter.Usage.cache_hit_pct(
-        stats.prompt_tokens,
+        input,
         stats.cache_read_tokens,
         stats.cache_write_tokens
       )
