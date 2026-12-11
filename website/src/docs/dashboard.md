@@ -67,6 +67,8 @@ For a Gemini Live turn, open **Conversation → System prompt** to read the inst
 
 ## Sessions & Recordings
 
+Use **Sessions** or **Recordings** to search across your routers by ID, name or router. The same session ID on two routers has separate histories.
+
 Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the current page chronologically. Each row uses its own maximum. Select a bar to find that exchange. Expand **Response preview** to see up to 500 characters of a stored reply when available.
 
 Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.

@@ -210,14 +210,17 @@
           data-collapsed={to_string(@current_scope.user.sidebar_collapsed)}
         >
           <div class="flex-1 overflow-y-auto p-3 space-y-0.5">
+            <p class="sidebar-label px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-base-content/50">
+              Monitor
+            </p>
             <a
               href={~p"/dashboard"}
               title="Dashboard"
               class={[
                 "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                String.starts_with?(@conn.request_path, "/dashboard") &&
+                @conn.request_path == "/dashboard" && @conn.query_params["router_id"] != "all" &&
                   "font-medium text-accent bg-accent/10",
-                !String.starts_with?(@conn.request_path, "/dashboard") &&
+                !(@conn.request_path == "/dashboard" && @conn.query_params["router_id"] != "all") &&
                   "text-base-content/60 hover:bg-secondary"
               ]}
             >
@@ -239,33 +242,36 @@
               <span class="sidebar-label truncate">Logs</span>
             </a>
             <a
-              href={~p"/evals"}
-              title="Evaluations"
+              href={~p"/sessions"}
+              title="Sessions"
               class={[
                 "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                String.starts_with?(@conn.request_path, "/evals") &&
+                String.starts_with?(@conn.request_path, "/sessions") &&
                   "font-medium text-accent bg-accent/10",
-                !String.starts_with?(@conn.request_path, "/evals") &&
-                  "text-base-content/60 hover:bg-secondary"
-              ]}
-            >
-              <.icon name="hero-beaker" class="size-4 shrink-0" />
-              <span class="sidebar-label truncate">Evaluations</span>
-            </a>
-            <a
-              href={~p"/playground"}
-              title="Playground"
-              class={[
-                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                String.starts_with?(@conn.request_path, "/playground") &&
-                  "font-medium text-accent bg-accent/10",
-                !String.starts_with?(@conn.request_path, "/playground") &&
+                !String.starts_with?(@conn.request_path, "/sessions") &&
                   "text-base-content/60 hover:bg-secondary"
               ]}
             >
               <.icon name="hero-chat-bubble-left-right" class="size-4 shrink-0" />
-              <span class="sidebar-label truncate">Playground</span>
+              <span class="sidebar-label truncate">Sessions</span>
             </a>
+            <a
+              href={~p"/dashboard?router_id=all#incidents"}
+              title="Incidents"
+              class={[
+                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+                @conn.request_path == "/dashboard" && @conn.query_params["router_id"] == "all" &&
+                  "font-medium text-accent bg-accent/10",
+                !(@conn.request_path == "/dashboard" && @conn.query_params["router_id"] == "all") &&
+                  "text-base-content/60 hover:bg-secondary"
+              ]}
+            >
+              <.icon name="hero-bell-alert" class="size-4 shrink-0" />
+              <span class="sidebar-label truncate">Incidents</span>
+            </a>
+            <p class="sidebar-label px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-base-content/50">
+              Build
+            </p>
             <a
               href={~p"/routers"}
               title="Routers"
@@ -281,8 +287,28 @@
               <span class="sidebar-label truncate">Routers</span>
             </a>
             <a
+              href={~p"/providers"}
+              title="Provider connections"
+              class={[
+                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+                String.starts_with?(@conn.request_path, "/providers") &&
+                  "font-medium text-accent bg-accent/10",
+                !String.starts_with?(@conn.request_path, "/providers") &&
+                  "text-base-content/60 hover:bg-secondary"
+              ]}
+            >
+              <.icon name="hero-server" class="size-4 shrink-0" />
+              <span class="sidebar-label truncate">Provider connections</span>
+              <span
+                :if={assigns[:nav_provider_count] && @nav_provider_count > 0}
+                class="sidebar-label ml-auto text-[10px] font-semibold rounded-full bg-accent/10 text-accent px-1.5 py-0.5"
+              >
+                {@nav_provider_count}
+              </span>
+            </a>
+            <a
               href={~p"/api-keys"}
-              title="API Keys"
+              title="Router keys"
               class={[
                 "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
                 String.starts_with?(@conn.request_path, "/api-keys") &&
@@ -292,8 +318,56 @@
               ]}
             >
               <.icon name="hero-key" class="size-4 shrink-0" />
-              <span class="sidebar-label truncate">API Keys</span>
+              <span class="sidebar-label truncate">Router keys</span>
             </a>
+            <p class="sidebar-label px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-base-content/50">
+              Optimize
+            </p>
+            <a
+              href={~p"/playground"}
+              title="Playground"
+              class={[
+                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+                String.starts_with?(@conn.request_path, "/playground") &&
+                  "font-medium text-accent bg-accent/10",
+                !String.starts_with?(@conn.request_path, "/playground") &&
+                  "text-base-content/60 hover:bg-secondary"
+              ]}
+            >
+              <.icon name="hero-chat-bubble-left-right" class="size-4 shrink-0" />
+              <span class="sidebar-label truncate">Playground</span>
+            </a>
+            <a
+              href={~p"/evals"}
+              title="Evaluations"
+              class={[
+                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+                String.starts_with?(@conn.request_path, "/evals") &&
+                  "font-medium text-accent bg-accent/10",
+                !String.starts_with?(@conn.request_path, "/evals") &&
+                  "text-base-content/60 hover:bg-secondary"
+              ]}
+            >
+              <.icon name="hero-beaker" class="size-4 shrink-0" />
+              <span class="sidebar-label truncate">Evaluations</span>
+            </a>
+            <a
+              href={~p"/recordings"}
+              title="Recordings"
+              class={[
+                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+                String.starts_with?(@conn.request_path, "/recordings") &&
+                  "font-medium text-accent bg-accent/10",
+                !String.starts_with?(@conn.request_path, "/recordings") &&
+                  "text-base-content/60 hover:bg-secondary"
+              ]}
+            >
+              <.icon name="hero-video-camera" class="size-4 shrink-0" />
+              <span class="sidebar-label truncate">Recordings</span>
+            </a>
+            <p class="sidebar-label px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-base-content/50">
+              Workspace
+            </p>
             <a
               href={~p"/agent-activity"}
               title="Agent Activity"
@@ -308,27 +382,6 @@
               <.icon name="hero-cpu-chip" class="size-4 shrink-0" />
               <span class="sidebar-label truncate">Agent Activity</span>
             </a>
-            <a
-              href={~p"/providers"}
-              title="Providers"
-              class={[
-                "sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                String.starts_with?(@conn.request_path, "/providers") &&
-                  "font-medium text-accent bg-accent/10",
-                !String.starts_with?(@conn.request_path, "/providers") &&
-                  "text-base-content/60 hover:bg-secondary"
-              ]}
-            >
-              <.icon name="hero-server" class="size-4 shrink-0" />
-              <span class="sidebar-label truncate">Providers</span>
-              <span
-                :if={assigns[:nav_provider_count] && @nav_provider_count > 0}
-                class="sidebar-label ml-auto text-[10px] font-semibold rounded-full bg-accent/10 text-accent px-1.5 py-0.5"
-              >
-                {@nav_provider_count}
-              </span>
-            </a>
-
             <%= if @current_scope && @current_scope.user do %>
               {live_render(@conn, DodoRouterWeb.SidebarActivityLive,
                 id: "sidebar-activity-desktop",
@@ -361,6 +414,9 @@
             >
               <.icon name="hero-cog-6-tooth" class="size-4 shrink-0" />
               <span class="sidebar-label truncate">Settings</span>
+              <span class="sidebar-label ml-auto text-xs text-base-content/50">
+                v{Application.spec(:dodo_router, :vsn) |> to_string()}
+              </span>
             </a>
           </div>
         </aside>
@@ -377,15 +433,6 @@
           {@inner_content}
         </main>
       </div>
-
-      <%!-- Footer --%>
-      <footer class={[
-        "fixed bottom-0 right-0 z-40 px-4 py-2 text-xs text-base-content/30 bg-base-100/80 backdrop-blur border-t border-base-300/30 transition-all duration-200",
-        @current_scope.user.sidebar_collapsed && "lg:left-16",
-        !@current_scope.user.sidebar_collapsed && "lg:left-56"
-      ]}>
-        v{Application.spec(:dodo_router, :vsn) |> to_string()}
-      </footer>
 
       <%!-- Mobile Sidebar Drawer (overlay) --%>
       <div class="lg:hidden fixed inset-0 z-40 pointer-events-none peer-checked:pointer-events-auto">

@@ -143,12 +143,17 @@ document.addEventListener("DOMContentLoaded", () => {
   })
 
   const staticItems = [
+    {label: "Sessions", path: "/sessions", icon: "clock", keywords: ["conversation", "turns", "jobs"]},
+    {label: "Recordings", path: "/recordings", icon: "clock", keywords: ["capture"]},
+    {label: "Incidents", path: "/dashboard?router_id=all#incidents", icon: "clock", keywords: ["fleet", "failures"]},
+    {label: "Agent activity", path: "/agent-activity", icon: "key", keywords: ["mcp", "oauth"]},
+    {label: "Playground", path: "/playground", icon: "beaker", keywords: ["test", "voice"]},
     {label: "Dashboard", path: "/dashboard", icon: "home", keywords: ["home", "dashboard"]},
     {label: "Requests", path: "/logs", icon: "clock", keywords: ["logs", "requests", "log", "request"]},
     {label: "Evaluations", path: "/evals", icon: "beaker", keywords: ["evals", "evaluation", "quality", "judge"]},
     {label: "Routers", path: "/routers", icon: "adjustments-horizontal", keywords: ["routers", "router"]},
-    {label: "API Keys", path: "/api-keys", icon: "key", keywords: ["api", "keys", "key", "tokens"]},
-    {label: "Providers", path: "/providers", icon: "server", keywords: ["providers", "provider"]},
+    {label: "Router keys", path: "/api-keys", icon: "key", keywords: ["api", "keys", "key", "tokens"]},
+    {label: "Provider connections", path: "/providers", icon: "server", keywords: ["providers", "provider"]},
     {label: "Settings", path: "/users/settings", icon: "cog-6-tooth", keywords: ["settings", "config", "preferences"]},
   ]
 

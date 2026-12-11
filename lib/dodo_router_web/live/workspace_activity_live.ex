@@ -1,0 +1,131 @@
+defmodule DodoRouterWeb.WorkspaceActivityLive do
+  use DodoRouterWeb, :live_view
+
+  @impl true
+  def mount(_, _, socket) do
+    {:ok,
+     stream_configure(socket, :entries,
+       dom_id: fn row ->
+         "entry-#{row.router_id}-#{Base.url_encode64(row.id, padding: false)}"
+       end
+     )}
+  end
+
+  @impl true
+  def handle_params(params, _, socket) do
+    kind = socket.assigns.live_action
+    title = if kind == :sessions, do: "Sessions", else: "Recordings"
+
+    q =
+      case params["q"] do
+        s when is_binary(s) -> String.slice(s, 0, 150)
+        _ -> ""
+      end
+
+    page =
+      case params["page"] do
+        p when is_binary(p) and byte_size(p) <= 6 ->
+          case Integer.parse(p) do
+            {n, ""} when n > 0 -> n
+            _ -> 1
+          end
+
+        _ ->
+          1
+      end
+
+    rows = DodoRouter.WorkspaceActivity.search(socket.assigns.current_scope, kind, q, page)
+
+    {:noreply,
+     socket
+     |> assign(
+       page_title: title,
+       page: page,
+       q: q,
+       form: to_form(%{"q" => q}, as: :search),
+       more: length(rows) > 30
+     )
+     |> stream(:entries, Enum.take(rows, 30), reset: true)}
+  end
+
+  @impl true
+  def handle_event("search", %{"search" => %{"q" => q}}, socket) do
+    {:noreply,
+     push_patch(socket, to: activity_path(socket.assigns.live_action, q, 1), replace: true)}
+  end
+
+  defp activity_path(:sessions, q, page), do: ~p"/sessions?#{[q: q, page: page]}"
+  defp activity_path(:recordings, q, page), do: ~p"/recordings?#{[q: q, page: page]}"
+  defp detail(:sessions, row), do: ~p"/routers/#{row.router_id}/sessions/#{row.id}"
+  defp detail(:recordings, row), do: ~p"/routers/#{row.router_id}/recordings/#{row.id}"
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app flash={@flash} current_scope={@current_scope}>
+      <h1 class="text-2xl font-semibold tracking-tight">{@page_title}</h1>
+      <p class="mt-1 text-sm text-base-content/65">
+        {if @live_action == :sessions,
+          do: "Find a conversation or job across all your routers.",
+          else:
+            "Open a capture to inspect requests or compare models. Start a recording from a router."}
+      </p>
+      <.form
+        for={@form}
+        id="activity-search"
+        phx-change="search"
+        phx-submit="search"
+        class="my-5 max-w-lg"
+      >
+        <.input
+          type="search"
+          field={@form[:q]}
+          phx-debounce="300"
+          placeholder="Search by name, ID or router"
+          maxlength="150"
+        />
+      </.form>
+      <div
+        id="workspace-entries"
+        phx-update="stream"
+        class="divide-y divide-base-300 rounded-xl border border-base-300 bg-base-100"
+      >
+        <div id="no-entries" class="hidden only:block p-8">
+          {if @q == "", do: "No entries on this page.", else: "No matches. Try another name or ID."}
+          <.link navigate={~p"/routers"} class="text-primary">Open routers</.link>
+        </div>
+        <.link
+          :for={{id, row} <- @streams.entries}
+          id={id}
+          navigate={detail(@live_action, row)}
+          class="flex items-center gap-5 px-5 py-4 hover:bg-base-200 transition-colors"
+        >
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold">{row.name || row.id}</span><span class="block truncate text-sm text-base-content/60">{row.router} · {row.id}</span>
+          </span>
+          <span class="text-sm">
+            {if @live_action == :sessions,
+              do: ngettext("%{count} request", "%{count} requests", row.count),
+              else: row.status}
+          </span>
+          <.local_time
+            id={"time-"<>id}
+            datetime={row.at}
+            format="datetime"
+            class="text-sm tabular-nums"
+          />
+          <.icon name="hero-chevron-right" class="size-4" />
+        </.link>
+      </div>
+      <div class="mt-4 flex gap-3">
+        <.link :if={@page > 1} patch={activity_path(@live_action, @q, @page - 1)} class="btn btn-sm">
+          Newer
+        </.link>
+        <.link :if={@more} patch={activity_path(@live_action, @q, @page + 1)} class="btn btn-sm">
+          Older
+        </.link>
+      </div>
+    </Layouts.app>
+    """
+  end
+end
