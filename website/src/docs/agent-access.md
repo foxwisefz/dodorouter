@@ -12,7 +12,9 @@ Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up
 
 ## Connect an agent
 
-One command:
+Use **Copy command** on Evaluations or Agent Activity to get the Claude Code command for your instance. For other clients, choose Streamable HTTP with OAuth and use the displayed server URL. To check the connection, ask the agent to list your routers.
+
+For hosted Claude Code connections, run the following command.
 
 ```bash
 claude mcp add --transport http dodorouter https://api.dodorouter.com/mcp

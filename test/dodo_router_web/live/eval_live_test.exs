@@ -1717,7 +1717,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
     # no router because MCP is router-unscoped — the agent asks which routers it
     # reaches once connected, so there is no slug to get wrong here.
     assert has_element?(live, "#agent-access", "claude mcp add")
-    assert has_element?(live, "#agent-access", "/mcp")
+    assert has_element?(live, "#agent-access", "#{DodoRouterWeb.Endpoint.url()}/mcp")
   end
 
   test "benchmarks a recording in one motion", %{conn: conn, user: user} do

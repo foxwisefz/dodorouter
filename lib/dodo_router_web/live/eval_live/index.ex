@@ -67,12 +67,7 @@ defmodule DodoRouterWeb.EvalLive.Index do
             — so it can compare quality against price without you in the loop.
           </p>
 
-          <code
-            phx-no-curly-interpolation
-            class="mt-4 block overflow-x-auto rounded-lg bg-base-200/70 px-3 py-2 font-mono text-xs"
-          >
-            claude mcp add --transport http dodorouter {@agent_base}/mcp
-          </code>
+          <DodoRouterWeb.AgentConnect.command base={@agent_base} />
 
           <p class="mt-3 text-xs text-base-content/45">
             No key to paste — it registers itself and you decide what it may read.

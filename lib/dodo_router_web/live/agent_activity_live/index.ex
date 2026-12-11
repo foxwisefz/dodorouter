@@ -78,12 +78,7 @@ defmodule DodoRouterWeb.AgentActivityLive.Index do
         you already have, and no secret is ever written to a config file.
       </p>
 
-      <code
-        phx-no-curly-interpolation
-        class="mt-3 block overflow-x-auto rounded-lg bg-base-200/70 px-3 py-2 font-mono text-xs"
-      >
-        claude mcp add --transport http dodorouter {@base_url}/mcp
-      </code>
+      <DodoRouterWeb.AgentConnect.command base={@base_url} />
 
       <p class="mt-3 text-xs text-base-content/45">
         You choose what it may read when you approve it. Reading prompts and responses is a
