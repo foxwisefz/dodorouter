@@ -4,7 +4,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
   alias DodoRouter.{Activity, BackgroundTask, Logs, Models, Recordings, Repo}
   alias DodoRouter.Logs.{PendingLog, RequestLog}
   alias DodoRouter.Models.AudioCost
-  alias DodoRouter.Proxy.{Fidelity, GeminiLiveSetup, RealtimeLogWriter}
+  alias DodoRouter.Proxy.{Fidelity, GeminiLiveSetup, OpenAIRealtimeTools, RealtimeLogWriter}
 
   def playground_topic(router_id, playground_id),
     do: "playground_voice:#{router_id}:#{playground_id}"
@@ -13,8 +13,21 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     submit = ordered_submitter()
 
     fn
-      :response_done, %{response: response, capture: capture, log_id: request_id} ->
-        record_response(context, response, capture, request_id, submit)
+      :response_done, %{response: response, capture: capture, log_id: request_id} = payload ->
+        record_response(context, response, capture, request_id, submit, payload[:request_body])
+
+      :tool_result, %{log_id: request_id, result: {result, flags}} ->
+        submit.(fn ->
+          update_openai_summary(context.router_id, request_id, fn summary, prior_flags ->
+            {results, flags} =
+              OpenAIRealtimeTools.append(
+                {summary["tool_results"] || [], Enum.uniq(prior_flags ++ flags)},
+                result
+              )
+
+            {Map.put(summary, "tool_results", results), flags}
+          end)
+        end)
 
       :input_transcript, %{log_id: request_id, text: text, flags: flags} ->
         submit.(fn -> update_input_transcript(context.router_id, request_id, text, flags) end)
@@ -84,15 +97,34 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
   # Callback retained by sockets that were connected before a hot upgrade.
   def record_response(context, response) do
-    record_response(context, response, {%{}, []}, Ecto.UUID.generate(), &BackgroundTask.start/1)
+    record_response(
+      context,
+      response,
+      {%{}, []},
+      Ecto.UUID.generate(),
+      &BackgroundTask.start/1,
+      nil
+    )
   end
 
-  defp record_response(context, response, {transcript, flags}, request_id, submit) do
-    summary = response |> Map.take(["id", "status", "usage"]) |> put_transcript(transcript)
+  defp record_response(context, response, {transcript, flags}, request_id, submit, request_body) do
+    summary =
+      response
+      |> Map.take(["id", "status", "usage", "tool_calls", "tool_results"])
+      |> put_transcript(transcript)
+
     usage = summary["usage"]
 
     attrs = %{
       request_id: request_id,
+      request_body: request_body,
+      tools_invoked:
+        for(
+          %{"name" => name} <- summary["tool_calls"] || [],
+          is_binary(name),
+          uniq: true,
+          do: name
+        ),
       truncation_flags: flags,
       prompt_tokens: usage["input_tokens"],
       completion_tokens: usage["output_tokens"],
@@ -120,6 +152,10 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
     attrs = %{
       request_body: request_body,
+      tools_invoked:
+        Enum.uniq(
+          for %{"type" => "tool_call", "name" => name} <- timeline, is_binary(name), do: name
+        ),
       prompt_tokens: usage["promptTokenCount"],
       completion_tokens: usage["responseTokenCount"],
       total_tokens: usage["totalTokenCount"],
@@ -137,6 +173,15 @@ defmodule DodoRouter.Proxy.RealtimeLog do
   defp put_transcript(summary, transcript), do: Map.put(summary, "transcript", transcript)
 
   defp update_input_transcript(router_id, request_id, text, flags) do
+    update_openai_summary(router_id, request_id, fn summary, prior_flags ->
+      transcript = Map.put(summary["transcript"] || %{}, "input", text)
+
+      {put_transcript(summary, transcript),
+       Enum.uniq((prior_flags -- ["input_transcript_truncated"]) ++ flags)}
+    end)
+  end
+
+  defp update_openai_summary(router_id, request_id, update) do
     if log =
          Repo.get_by(RequestLog,
            router_id: router_id,
@@ -144,13 +189,11 @@ defmodule DodoRouter.Proxy.RealtimeLog do
            call_type: "realtime",
            final_provider: "openai"
          ) do
-      summary = Jason.decode!(log.response_body)
-      transcript = Map.put(summary["transcript"] || %{}, "input", text)
-      flags = Enum.uniq(((log.truncation_flags || []) -- ["input_transcript_truncated"]) ++ flags)
+      {summary, flags} = update.(Jason.decode!(log.response_body), log.truncation_flags || [])
 
       log
       |> Ecto.Changeset.change(
-        response_body: Jason.encode!(put_transcript(summary, transcript)),
+        response_body: Jason.encode!(summary),
         truncation_flags: flags
       )
       |> Repo.update!()

@@ -108,9 +108,7 @@ defmodule DodoRouter.Proxy.ResponsesRequestTest do
       FallbackChain.execute(
         request(),
         [%{step | model: "fail-model"}, %{step | position: 1}],
-        router.id,
-        client_format: :responses
-      )
+        router.id, client_format: :responses)
 
     assert result.status == :fallback
     assert [first, second] = result.attempted_steps

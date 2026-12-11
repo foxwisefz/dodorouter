@@ -77,9 +77,13 @@ In MCP, filter `list_logs` by `provider: "google"` and `session_id`, then call `
 
 Open a turn’s **Conversation** tab and expand **System prompt** to read the instruction text your client sent in the setup Gemini accepted. The session view shows the prompt before the first visible Gemini turn and again when it changes. To inspect the saved JSON, open the turn’s **Trace** tab and expand **Captured fields from Gemini Live setup** under **You sent**. A resumed connection can omit a new instruction even when Gemini retains earlier context.
 
-With `logs:read_bodies`, MCP `get_log` exposes the captured text in `request_body.setup.systemInstruction.parts[].text` on completed and interrupted turns. The router keeps the text parts in order, up to 128 nonempty parts and 64 KiB of UTF-8 text in total. If either limit clips the prompt, `truncation_flags` includes `gemini_system_instruction_truncated`. The captured request body contains only this subset of setup. Logging uses the existing setup frame and requires no additional Gemini call.
+With `logs:read_bodies`, MCP `get_log` exposes the captured text in `request_body.setup.systemInstruction.parts[].text` on completed and interrupted turns. The router keeps the text parts in order, up to 128 nonempty parts and 64 KiB of UTF-8 text in total. If either limit clips the prompt, `truncation_flags` includes `gemini_system_instruction_truncated`. Logging uses the existing setup frame and requires no additional Gemini call.
 
 An empty `request_body.setup` means the accepted setup supplied no instruction text. A null `request_body` on an older turn means its setup was never captured.
+
+### Tools
+
+Open **Trace → Captured fields from Gemini Live setup** to inspect the tools your client declared. With MCP body access, read `request_body.setup.tools` for definitions and `request_body.setup.toolConfig` for options such as function-calling mode. The router budgets 64 KiB for tool settings separately from the system prompt. Check `truncation_flags` for `gemini_tools_truncated` if a declaration or option is missing. For MCP server tools, the log keeps the server name and transport timing and close options.
 
 ### Session timeline
 
@@ -90,8 +94,11 @@ Open the router’s **Sessions** page and select the session. **Conversation** s
 | `text_forwarded` | The router forwarded a `clientContent.turns[].parts[].text` part or a `realtimeInput.text` message. The event carries its `text`, the `source` (`clientContent` or `realtimeInput`) and, for `clientContent`, the boolean `turn_complete` when supplied. |
 | `input_transcript`, `output_transcript` | Gemini sent `text` transcribing the user or its reply. Consecutive fragments from the same speaker share an entry timed at the first fragment. |
 | `first_reply_audio` | The router received the first audio chunk of the reply. Only the marker is retained. |
+| `tool_call` | Gemini requested a function. Inspect its name, arguments and call ID when supplied. |
+| `tool_response` | The client sent a function result. Match it to the call by ID when available. |
+| `tool_call_cancellation` | Gemini cancelled the call with this ID. |
 | `turn_completed` | The router observed Gemini’s `turnComplete` signal. |
 
 To measure how long before the reply the client sent text, subtract the forwarded event’s `offset_ms` from the first audio event’s `offset_ms` in the same turn. Events observed in the same frame can share a timestamp. The router can measure when it received a reply. Microphone capture, client playback and the model’s decision to answer happen outside its view.
 
-The timeline retains up to 128 text entries and 64 KiB of text per turn, plus the audio and completion markers when observed. Check the log’s top-level `truncation_flags` for `timeline_truncated` before drawing conclusions about missing events. Logs created before timeline capture can still have a transcript and turn completion time. Individual event times are available only on turns recorded with timeline capture.
+The timeline retains up to 128 text and tool entries sharing a 64 KiB budget per turn, plus the audio and completion markers when observed. Check the log’s top-level `truncation_flags` for `timeline_truncated` before drawing conclusions about missing events. Logs created before timeline capture can still have a transcript and turn completion time. Individual event times are available only on turns recorded with timeline capture.

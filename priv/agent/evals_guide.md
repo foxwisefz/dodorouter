@@ -73,6 +73,20 @@ instruction text. A resumed connection may retain earlier context. A null
 request body on an older turn means its setup was never captured.
 [System prompt fields and limits](https://www.dodorouter.com/docs/api/gemini-live/#system-prompt).
 
+For an OpenAI Realtime tool call, inspect `request_body.session` for the
+session’s tool definitions and choice, and `request_body.response_create` for
+tool overrides the client requested since the previous `response.created`. Read `response_body.tool_calls` for the
+arguments and `response_body.tool_results` for matching outputs. A later read
+can include a result that arrived after the logged response. Check
+`truncation_flags` for `realtime_tools_truncated` before quoting a full payload.
+
+To inspect a Gemini tool exchange, read `request_body.setup.tools` and
+`request_body.setup.toolConfig` for the declarations and calling options.
+Find `tool_call`, `tool_response` and `tool_call_cancellation` events in
+`response_body.timeline`. Match results and cancellations to calls by ID
+when supplied. Check `truncation_flags` for `gemini_tools_truncated` (setup)
+and `timeline_truncated` (turn events).
+
 To find what a client sent just before Gemini replied, open the turn with
 `get_log` and `logs:read_bodies`. Read `response_body.timeline` in array order.
 Find `first_reply_audio`, then look back for `text_forwarded`. The latter gives

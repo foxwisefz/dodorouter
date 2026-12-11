@@ -7,6 +7,9 @@ defmodule DodoRouter.Proxy.GeminiLiveTimeline do
 
   def clock, do: {System.monotonic_time(:millisecond), System.system_time(:millisecond)}
 
+  def forwarded(timeline, %{"toolResponse" => response}), do: tool_responses(timeline, response)
+  def forwarded(timeline, %{"tool_response" => response}), do: tool_responses(timeline, response)
+
   def forwarded(timeline, message) do
     content = message["clientContent"] || message["client_content"]
     input = message["realtimeInput"] || message["realtime_input"]
@@ -33,6 +36,64 @@ defmodule DodoRouter.Proxy.GeminiLiveTimeline do
 
       _ ->
         timeline
+    end
+  end
+
+  defp tool_responses(timeline, response) when is_map(response) do
+    entries = response["functionResponses"] || response["function_responses"]
+    observe_tools(timeline, entries, "tool_response", clock())
+  end
+
+  defp tool_responses(timeline, _), do: timeline
+
+  def received_tools(timeline, message, at) do
+    case {message["toolCall"] || message["tool_call"],
+          message["toolCallCancellation"] || message["tool_call_cancellation"]} do
+      {call, _} when is_map(call) ->
+        observe_tools(timeline, call["functionCalls"] || call["function_calls"], "tool_call", at)
+
+      {_, %{"ids" => ids}} ->
+        observe_tools(timeline, ids, "tool_call_cancellation", at)
+
+      _ ->
+        timeline
+    end
+  end
+
+  defp observe_tools(timeline, entries, type, at) when is_list(entries) do
+    Enum.reduce_while(entries, timeline, fn
+      _, %{truncated?: true} = current ->
+        {:halt, current}
+
+      entry, current ->
+        fields = tool_fields(type, entry)
+        {:cont, append_tool(current, type, fields, at)}
+    end)
+  end
+
+  defp observe_tools(timeline, _, _, _), do: timeline
+
+  defp tool_fields("tool_call", call) when is_map(call), do: Map.take(call, ~w(id name args))
+
+  defp tool_fields("tool_response", result) when is_map(result) do
+    Map.take(result, ~w(id name response willContinue will_continue scheduling))
+  end
+
+  defp tool_fields("tool_call_cancellation", id) when is_binary(id), do: %{"id" => id}
+  defp tool_fields(_, _), do: %{}
+
+  defp append_tool(timeline, _, fields, _) when map_size(fields) == 0, do: timeline
+
+  defp append_tool(timeline, type, fields, at) do
+    encoded = Jason.encode_to_iodata!(fields)
+    bytes = timeline.bytes + IO.iodata_length(encoded)
+
+    if timeline.text_events < @max_text_events and bytes <= @max_text_bytes do
+      # Detach the retained strings from the frame, which may also contain media.
+      fields = encoded |> IO.iodata_to_binary() |> Jason.decode!()
+      add(%{timeline | bytes: bytes, text_events: timeline.text_events + 1}, type, fields, at)
+    else
+      %{timeline | truncated?: true}
     end
   end
 

@@ -3,6 +3,18 @@ defmodule DodoRouter.Proxy.GeminiLiveTimelineTest do
 
   alias DodoRouter.Proxy.GeminiLiveTimeline
 
+  test "large function results respect the shared timeline budget" do
+    response = %{"id" => "c", "response" => %{"data" => String.duplicate("x", 65_536)}}
+
+    timeline =
+      GeminiLiveTimeline.forwarded(%GeminiLiveTimeline{}, %{
+        "toolResponse" => %{"functionResponses" => [response]}
+      })
+
+    assert {[%{"type" => "turn_completed"}], ["timeline_truncated"]} =
+             GeminiLiveTimeline.finish(timeline, GeminiLiveTimeline.clock())
+  end
+
   test "many small text inputs leave room for the first audio and completion markers" do
     turns = [
       %{"parts" => for(i <- 1..130, do: %{"text" => "item #{i}"})}

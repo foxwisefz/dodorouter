@@ -8,7 +8,7 @@ defmodule DodoRouter.Proxy.GeminiLiveSetupTest do
     {Jason.decode!(json), flags}
   end
 
-  test "retains ordered text parts, including whitespace, and discards other setup fields" do
+  test "retains ordered text parts, including whitespace, and retains configured tools" do
     setup = %{
       "systemInstruction" => %{
         "role" => "system",
@@ -24,7 +24,53 @@ defmodule DodoRouter.Proxy.GeminiLiveSetupTest do
     }
 
     parts = [%{"text" => "  Hello!"}, %{"text" => "\n"}]
-    assert capture(setup) == {%{"setup" => %{"systemInstruction" => %{"parts" => parts}}}, []}
+
+    assert capture(setup) ==
+             {%{
+                "setup" => %{
+                  "systemInstruction" => %{"parts" => parts},
+                  "tools" => setup["tools"]
+                }
+              }, []}
+  end
+
+  test "keeps complete tool groups within the tool byte budget" do
+    small = %{"name" => "lookup"}
+    huge = %{"name" => "other", "description" => String.duplicate("x", 65_536)}
+
+    {body, flags} =
+      capture(%{
+        "tools" => [%{"functionDeclarations" => [small]}, %{"functionDeclarations" => [huge]}]
+      })
+
+    assert flags == ["gemini_tools_truncated"]
+    assert body["setup"]["tools"] == [%{"functionDeclarations" => [small]}]
+  end
+
+  test "omits connection credentials from MCP server declarations" do
+    for {servers, http} <- [
+          {"mcpServers", "streamableHttpTransport"},
+          {"mcp_servers", "streamable_http_transport"}
+        ] do
+      tool = %{
+        servers => [
+          %{
+            "name" => "calendar",
+            http => %{
+              "url" => "https://example.org/?key=private",
+              "headers" => %{"Authorization" => "Bearer private"},
+              "timeout" => "10s"
+            }
+          }
+        ]
+      }
+
+      {body, []} = capture(%{"tools" => [tool]})
+
+      assert body["setup"]["tools"] == [
+               %{servers => [%{"name" => "calendar", http => %{"timeout" => "10s"}}]}
+             ]
+    end
   end
 
   test "keeps the empty setup marker when there are no text parts" do

@@ -71,3 +71,11 @@ Open the turn’s **Conversation** tab to read **OpenAI** for the spoken reply a
 The user’s transcript can arrive after the reply. Reopen the log to see text matched to that turn’s conversation item. Matching uses recent item IDs on the same connection. If the connection closes first or the matching item has aged out, the turn can have just the reply.
 
 In MCP, use `get_log` with `logs:read_bodies` to read `response_body.transcript.input` and `response_body.transcript.output`. Each side retains up to 64 KiB of UTF-8 text per turn. The top-level `truncation_flags` names each clipped side as `input_transcript_truncated` or `output_transcript_truncated`. Older turns and turns without captured text have no `transcript` field. For audio clips sent over Chat Completions, read the spoken reply from `choices[0].message.audio.transcript`. [Agent access](/docs/agent-access/) · [Chat Completions audio](/docs/api/chat-completions/#audio-input-and-output).
+
+### Tools in turn logs
+
+Open **Trace → You sent → OpenAI Realtime tool settings** in the dashboard for the captured request options. Expand **Recorded turn summary** to inspect calls and results.
+
+With `logs:read_bodies`, open the turn with MCP `get_log`. Read `request_body.session.tools` for the session’s tool definitions and `request_body.session.tool_choice` for its calling policy. The ordered list in `request_body.response_create` holds tool overrides the client sent since the previous `response.created`. When requests overlap, their order alone cannot establish which overrides OpenAI applied.
+
+Inspect `response_body.tool_calls` for the function name, call ID and arguments. If the client supplies a function result after the turn is logged, a later read can include it under `response_body.tool_results`. Match the result to the call by `call_id`. Check `truncation_flags` for `realtime_tools_truncated` before treating a tool payload as complete. Older turns can lack these fields.

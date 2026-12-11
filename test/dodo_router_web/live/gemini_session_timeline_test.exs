@@ -61,6 +61,37 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     assert has_element?(view, "#turn-#{latest.id}", "Turn completed")
   end
 
+  test "tool-only exchanges show the function, arguments, result and cancellation", ctx do
+    log =
+      turn(
+        ctx.router,
+        %{
+          "timeline" => [
+            event("tool_call", 0, %{
+              "id" => "weather1",
+              "name" => "weather",
+              "args" => %{"city" => "Dubai"}
+            }),
+            event("tool_response", 10, %{
+              "id" => "weather1",
+              "name" => "weather",
+              "response" => %{"degrees" => 28}
+            }),
+            event("tool_call_cancellation", 15, %{"id" => "weather2"})
+          ]
+        },
+        %{request_body: Jason.encode!(%{setup: %{tools: []}})}
+      )
+
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+    id = "#turn-#{log.id}"
+    assert has_element?(view, "#{id} [data-event-type=tool_call] summary", "weather")
+    assert has_element?(view, "#{id} [data-event-type=tool_call] pre", "Dubai")
+    assert has_element?(view, "#{id} [data-event-type=tool_response] pre", "degrees")
+    assert has_element?(view, "#{id} [data-event-type=tool_call_cancellation]", "weather2")
+    assert has_element?(view, "#{id}-system-prompt", "None supplied in setup")
+  end
+
   test "historical and interrupted turns use completion time and setup errors retain their request row",
        ctx do
     historical =

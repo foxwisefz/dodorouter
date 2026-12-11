@@ -7,7 +7,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
   def matches?(_log), do: false
 
   def system_prompt_key(log) do
-    if matches?(log), do: {log.request_body, prompt_truncated?(log)}
+    if matches?(log), do: {system_prompt_parts(log.request_body), prompt_truncated?(log)}
   end
 
   attr :id, :string, required: true
@@ -57,7 +57,8 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
       {:ok, %{"setup" => %{"systemInstruction" => %{"parts" => parts}}}} when is_list(parts) ->
         for %{"text" => text} <- parts, is_binary(text) and text != "", do: text
 
-      {:ok, %{"setup" => setup}} when is_map(setup) and map_size(setup) == 0 ->
+      {:ok, %{"setup" => setup}}
+      when is_map(setup) and not is_map_key(setup, "systemInstruction") ->
         []
 
       _ ->
@@ -234,6 +235,25 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
             </div>
           </details>
         </li>
+      <% type when type in ["tool_call", "tool_response", "tool_call_cancellation"] -> %>
+        <li class="voice-context-item" data-event-type={type}>
+          <details class="voice-context" id={"#{@id}-tool"}>
+            <summary>
+              <span class="voice-context-icon" aria-hidden="true">
+                <.icon name="hero-wrench" class="size-4" />
+              </span>
+              <span class="voice-context-title">{tool_label(type)}</span>
+              <span class="truncate font-mono">
+                {Enum.find([@event["name"], @event["id"]], &is_binary/1)}
+              </span>
+              <.icon name="hero-chevron-right" class="voice-chevron size-3.5" />
+              <.stamp id={@id} at={@at} offset={@event["offset_ms"]} label="Observed" />
+            </summary>
+            <div class="voice-context-content">
+              <pre>{Jason.encode!(Map.drop(@event, ["type", "at", "offset_ms"]), pretty: true)}</pre>
+            </div>
+          </details>
+        </li>
       <% type when type in ["first_reply_audio", "turn_completed"] -> %>
         <li class="voice-marker" data-event-type={type}>
           <.icon
@@ -253,6 +273,10 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
     <% end %>
     """
   end
+
+  defp tool_label("tool_call"), do: "Tool call"
+  defp tool_label("tool_response"), do: "Tool result"
+  defp tool_label("tool_call_cancellation"), do: "Tool call cancelled"
 
   defp context_excerpt(text) when is_binary(text) do
     case String.split_at(text, 120) do

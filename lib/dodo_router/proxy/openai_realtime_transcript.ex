@@ -1,6 +1,6 @@
 defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
   @moduledoc false
-  alias DodoRouter.Proxy.VoiceTranscript
+  alias DodoRouter.Proxy.{OpenAIRealtimeTools, VoiceTranscript}
 
   # A session can last for many turns. Keep a rolling window of item links,
   # bounded transcript parts and log IDs for input ASR that completes late.
@@ -9,7 +9,17 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
   @output_done ~w(response.output_audio_transcript.done response.audio_transcript.done)
   @output_delta ~w(response.output_audio_transcript.delta response.audio_transcript.delta)
   @input_done "conversation.item.input_audio_transcription.completed"
-  @observed @item_events ++ @output_done ++ @output_delta ++ [@input_done, "response.done", "\\"]
+  @observed @item_events ++
+              @output_done ++
+              @output_delta ++
+              [
+                @input_done,
+                "session.created",
+                "session.updated",
+                "response.created",
+                "response.done",
+                "\\"
+              ]
 
   defguardp valid_id(id) when is_binary(id) and byte_size(id) in 1..1024
 
@@ -24,6 +34,55 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
       _ -> {state, []}
     end
   end
+
+  def forwarded(state, data) do
+    with true <- String.contains?(data, ["response.create", "function_call_output", "\\"]),
+         {:ok, event} <- Jason.decode(data, strings: :copy) do
+      process_forwarded(state, event)
+    else
+      _ -> {state, []}
+    end
+  end
+
+  defp process_forwarded(state, %{"type" => "response.create", "response" => response})
+       when is_map(response) do
+    case OpenAIRealtimeTools.options(response) do
+      {options, flags} when map_size(options) > 0 or flags != [] ->
+        {observed, prior_flags} = get(state, :response_requests, {[], []})
+
+        requests =
+          OpenAIRealtimeTools.append({observed, Enum.uniq(prior_flags ++ flags)}, options)
+
+        {List.keystore(state, :response_requests, 0, {:response_requests, requests}), []}
+
+      _ ->
+        {state, []}
+    end
+  end
+
+  defp process_forwarded(state, %{"type" => "conversation.item.create", "item" => item}),
+    do: observe_result(state, item)
+
+  defp process_forwarded(state, _event), do: {state, []}
+
+  defp process(state, %{"type" => type, "session" => session})
+       when type in ["session.created", "session.updated"] and is_map(session) do
+    {List.keystore(state, :session, 0, {:session, OpenAIRealtimeTools.options(session)}), []}
+  end
+
+  defp process(state, %{"type" => "response.created", "response" => %{"id" => id}})
+       when valid_id(id) do
+    {body, flags} = request_options(state)
+    snapshots = get(state, :snapshots, []) |> List.keystore(id, 0, {id, {body, flags}})
+    snapshots = Enum.take(snapshots, -@window)
+
+    {state
+     |> List.keydelete(:response_requests, 0)
+     |> List.keystore(:snapshots, 0, {:snapshots, snapshots}), []}
+  end
+
+  defp process(state, %{"type" => type, "item" => %{"type" => "function_call_output"} = item})
+       when type in @item_events, do: observe_result(state, item)
 
   defp process(state, %{
          "type" => type,
@@ -83,6 +142,27 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
 
   defp process(state, _event), do: {state, []}
 
+  defp observe_result(
+         state,
+         %{"type" => "function_call_output", "call_id" => id, "output" => output} = item
+       )
+       when valid_id(id) and is_binary(output) do
+    result = OpenAIRealtimeTools.result(item)
+
+    case get(state, {:call, id}) do
+      {:logged, log_id} ->
+        {put(state, {:call, id}, :finished), [{:tool_result, %{log_id: log_id, result: result}}]}
+
+      :finished ->
+        {state, []}
+
+      _ ->
+        {put(state, {:call, id}, {:pending, result}), []}
+    end
+  end
+
+  defp observe_result(state, _item), do: {state, []}
+
   defp finish_response(state, response) do
     id = response["id"]
     output = if is_list(response["output"]), do: response["output"], else: []
@@ -107,9 +187,39 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
     {reply, output_flags} = assemble(state, "output", id, finals)
     log_id = Ecto.UUID.generate()
 
+    {calls, call_flags} = OpenAIRealtimeTools.calls(output)
+    {state, {body, option_flags}} = finish_options(state, id)
+
+    {state, results, result_flags} =
+      Enum.reduce(calls, {state, [], []}, fn call, {state, results, flags} = acc ->
+        case call["call_id"] do
+          call_id when valid_id(call_id) ->
+            case get(state, {:call, call_id}) do
+              {:pending, {result, extra}} ->
+                {results, flags} =
+                  OpenAIRealtimeTools.append({results, Enum.uniq(flags ++ extra)}, result)
+
+                {put(state, {:call, call_id}, :finished), results, flags}
+
+              _ ->
+                {put(state, {:call, call_id}, {:logged, log_id}), results, flags}
+            end
+
+          _ ->
+            acc
+        end
+      end)
+
     report = %{
-      response: Map.take(response, ["id", "usage", "status"]),
-      capture: {Map.merge(input, reply), input_flags ++ output_flags},
+      response:
+        response
+        |> Map.take(["id", "usage", "status"])
+        |> put_nonempty("tool_calls", calls)
+        |> put_nonempty("tool_results", results),
+      request_body: body,
+      capture:
+        {Map.merge(input, reply),
+         Enum.uniq(input_flags ++ output_flags ++ call_flags ++ result_flags ++ option_flags)},
       log_id: log_id
     }
 
@@ -117,6 +227,31 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
     state = if valid_id(id), do: put(state, {:response, id}, {input_id, log_id}), else: state
     {state, [{:response_done, report}]}
   end
+
+  defp finish_options(state, id) do
+    case get(state, :snapshots) do
+      nil ->
+        # Some compatible providers only send a terminal response event.
+        {List.keydelete(state, :response_requests, 0), request_options(state)}
+
+      snapshots ->
+        # An evicted response must never inherit a newer session configuration.
+        {snapshot, rest} =
+          List.keytake(snapshots, id, 0) || {{id, {nil, ["realtime_tools_truncated"]}}, snapshots}
+
+        {List.keystore(state, :snapshots, 0, {:snapshots, rest}), elem(snapshot, 1)}
+    end
+  end
+
+  defp request_options(state) do
+    {session, flags} = get(state, :session, {%{}, []})
+    {requests, request_flags} = get(state, :response_requests, {[], []})
+    body = %{} |> put_nonempty("session", session) |> put_nonempty("response_create", requests)
+    {if(map_size(body) > 0, do: Jason.encode!(body)), Enum.uniq(flags ++ request_flags)}
+  end
+
+  defp put_nonempty(map, _, value) when value in [%{}, []], do: map
+  defp put_nonempty(map, key, value), do: Map.put(map, key, value)
 
   defp audio_parts(parts, types, speaker) do
     for {%{"type" => type, "transcript" => text}, i} <- Enum.with_index(parts),
@@ -158,7 +293,10 @@ defmodule DodoRouter.Proxy.OpenAIRealtimeTranscript do
   end
 
   defp put(state, key, value) do
-    [{key, value} | List.keydelete(state, key, 0)] |> Enum.take(@window)
+    {persistent, rolling} =
+      Enum.split_with(state, fn {k, _} -> k in [:session, :response_requests, :snapshots] end)
+
+    persistent ++ Enum.take([{key, value} | List.keydelete(rolling, key, 0)], @window)
   end
 
   defp get(state, key, default \\ nil) do
