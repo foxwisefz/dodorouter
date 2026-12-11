@@ -57,6 +57,12 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
     setup = %{
       "model" => "models/other-model",
+      "tools" => [
+        %{
+          "functionDeclarations" => [%{"name" => "lookup", "parameters" => %{"type" => "OBJECT"}}]
+        }
+      ],
+      "tool_config" => %{"functionCallingConfig" => %{"mode" => "AUTO"}},
       "generationConfig" => %{"responseModalities" => ["AUDIO"]},
       "system_instruction" => %{
         "parts" => [
@@ -144,6 +150,21 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     send(backup, {:reply, {:binary, @output}})
     {client, [{:binary, @output}]} = receive_frames(client, {:frame, @output})
 
+    call =
+      ~s({"toolCall":{"functionCalls":[{"id":"c1","name":"lookup","args":{"time_zone":"UTC"}}]}})
+
+    send(backup, {:reply, {:text, call}})
+    {client, [{:text, ^call}]} = receive_frames(client, {:frame, call})
+
+    result =
+      ~s({"tool_response":{"function_responses":[{"id":"c1","name":"lookup","response":{"hour":12},"parts":[{"inlineData":{"data":"PrivateImageBytes"}}]}]}})
+
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, result})
+    assert_receive {:upstream_frame, ^backup, :text, ^result}, 2_000
+    cancel = ~s({"tool_call_cancellation":{"ids":["c2"]}})
+    send(backup, {:reply, {:binary, cancel}})
+    {client, [{:binary, ^cancel}]} = receive_frames(client, {:frame, cancel})
+
     followup = ~s({"realtime_input":{"text":"Meeting extended"}})
     {:ok, client} = RealtimeConnection.send_frame(client, {:text, followup})
     assert_receive {:upstream_frame, ^backup, :text, ^followup}, 2_000
@@ -169,7 +190,9 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert {:ok, %{total: 2, logs: logs}, _} =
              Tools.call(ctx.principal, "list_logs", %{"session_id" => session})
 
-    assert Repo.get_by!(RequestLog, request_id: request_id).total_tokens == 9
+    assert %{total_tokens: 9, tools_invoked: ["lookup"]} =
+             Repo.get_by!(RequestLog, request_id: request_id)
+
     assert DodoRouter.Activity.list_pending([ctx.router.id]) == []
 
     assert Enum.sort(Enum.map(logs, &{&1.prompt_tokens, &1.completion_tokens, &1.total_tokens})) ==
@@ -187,7 +210,11 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
                Tools.call(ctx.principal, "get_log", %{"id" => summary.id})
 
       assert detail.request_body == %{
-               "setup" => %{"systemInstruction" => setup["system_instruction"]}
+               "setup" => %{
+                 "systemInstruction" => setup["system_instruction"],
+                 "tools" => setup["tools"],
+                 "toolConfig" => setup["tool_config"]
+               }
              }
 
       if summary.prompt_tokens == 6 do
@@ -209,6 +236,19 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
                    "text" => ^context_text
                  },
                  %{"type" => "first_reply_audio"},
+                 %{
+                   "type" => "tool_call",
+                   "id" => "c1",
+                   "name" => "lookup",
+                   "args" => %{"time_zone" => "UTC"}
+                 },
+                 %{
+                   "type" => "tool_response",
+                   "id" => "c1",
+                   "name" => "lookup",
+                   "response" => %{"hour" => 12}
+                 },
+                 %{"type" => "tool_call_cancellation", "id" => "c2"},
                  %{
                    "type" => "text_forwarded",
                    "source" => "realtimeInput",

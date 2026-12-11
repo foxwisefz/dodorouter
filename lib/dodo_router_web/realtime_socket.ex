@@ -32,6 +32,14 @@ defmodule DodoRouterWeb.RealtimeSocket do
   @impl true
   def handle_in(_frame, nil), do: {:ok, nil}
 
+  def handle_in({data, opcode: :text}, %{reporter: reporter, transcript: transcript} = state) do
+    with {:ok, forwarded} <- RealtimeRelay.forward({:text, data}, state) do
+      {transcript, reports} = OpenAIRealtimeTranscript.forwarded(transcript, data)
+      Enum.each(reports, fn {event, payload} -> report(reporter, event, payload) end)
+      {:ok, %{forwarded | transcript: transcript}}
+    end
+  end
+
   def handle_in({data, opcode: :text}, state), do: RealtimeRelay.forward({:text, data}, state)
 
   def handle_in({_data, opcode: :binary}, state),

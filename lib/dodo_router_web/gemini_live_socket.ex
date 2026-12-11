@@ -132,6 +132,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   # Most provider frames are unchanged audio chunks. Parse only potential
   # transcript, accounting or resumability events. Escapes may occur in JSON key names.
   @observed_fields [
+    "toolCall",
+    "tool_call",
     "usageMetadata",
     "usage_metadata",
     "turnComplete",
@@ -151,7 +153,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
     observe_start? =
       is_nil(Map.get(state, :request_id)) and
-        String.contains?(data, ["serverContent", "server_content", "toolCall", "tool_call"])
+        String.contains?(data, ["serverContent", "server_content"])
 
     if observe_start? or observe_audio? or String.contains?(data, @observed_fields) do
       at = GeminiLiveTimeline.clock()
@@ -203,7 +205,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       |> VoiceTranscript.append("input", input)
       |> VoiceTranscript.append("output", output)
 
-    timeline = GeminiLiveTimeline.received(timeline(state), content, input, output, at)
+    timeline =
+      timeline(state)
+      |> GeminiLiveTimeline.received_tools(message, at)
+      |> GeminiLiveTimeline.received(content, input, output, at)
 
     if complete? do
       status = if interrupted, do: "interrupted", else: "completed"

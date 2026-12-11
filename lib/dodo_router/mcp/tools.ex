@@ -242,10 +242,12 @@ defmodule DodoRouter.MCP.Tools do
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
           "truncation_flags identifies clipped sides. " <>
+          "For OpenAI Realtime tools, inspect request_body.session, request_body.response_create, response_body.tool_calls and response_body.tool_results. " <>
           "With logs:read_bodies, new Gemini Live turns include response_body.timeline in router-observed order. " <>
-          "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio and turn_completed. " <>
+          "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
+          "Read Gemini tool definitions and options in request_body.setup.tools and toolConfig. gemini_tools_truncated flags incomplete tool settings. " <>
           "Read the Gemini Live setup prompt in request_body.setup.systemInstruction.parts[].text with body access. " <>
           "An empty setup supplied no instruction text on this connection. Older turns can have a null request body. " <>
           "truncation_flags includes gemini_system_instruction_truncated when the captured prompt was clipped. " <>

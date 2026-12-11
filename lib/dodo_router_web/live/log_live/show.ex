@@ -65,7 +65,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
       |> assign(:voice_transcript, voice_transcript(log))
-      |> assign(:gemini_setup, if(GeminiTurn.matches?(log), do: log.request_body))
+      |> assign(:voice_settings, if(log.call_type == "realtime", do: log.request_body))
       |> assign(:req_headers, req_headers)
       |> assign(:resp_headers, resp_headers)
       |> assign(:available_tools, available_tools)
@@ -898,11 +898,12 @@ defmodule DodoRouterWeb.LogLive.Show do
                           <.trace_client_request
                             format={@client_format}
                             req_headers={@req_headers}
-                            gemini_setup={@gemini_setup}
+                            voice_settings={@voice_settings}
+                            provider={@log.final_provider}
                             truncation_flags={@truncation_flags}
                           />
                         <% :attempt -> %>
-                          <.trace_attempt hop={hop} has_gemini_setup={is_binary(@gemini_setup)} />
+                          <.trace_attempt hop={hop} has_voice_settings={is_binary(@voice_settings)} />
                         <% :client_response -> %>
                           <.trace_client_response
                             log={@log}
@@ -1218,7 +1219,7 @@ defmodule DodoRouterWeb.LogLive.Show do
     [client_request] ++ attempt_hops ++ [client_response]
   end
 
-  defp normalized_request(%{call_type: "realtime", final_provider: "google"}, _attempts), do: nil
+  defp normalized_request(%{call_type: "realtime"}, _attempts), do: nil
   defp normalized_request(log, [first | _rest]), do: first["request_body"] || log.request_body
   defp normalized_request(log, _no_attempts), do: log.request_body
 
@@ -1359,7 +1360,8 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   attr :format, :string, default: nil
   attr :req_headers, :list, default: nil
-  attr :gemini_setup, :string, default: nil
+  attr :provider, :string, required: true
+  attr :voice_settings, :string, default: nil
   attr :truncation_flags, :list, required: true
 
   defp trace_client_request(assigns) do
@@ -1377,25 +1379,24 @@ defmodule DodoRouterWeb.LogLive.Show do
           {@format} format
         </span>
       </div>
-      <%!-- Text requests retain the normalized request. Gemini Live retains
-           selected fields from the accepted client setup. --%>
-      <p :if={is_nil(@gemini_setup)} class="mt-1 text-xs text-base-content/40">
+      <p :if={is_nil(@voice_settings)} class="mt-1 text-xs text-base-content/40">
         Your request body is not stored — what follows is the headers you sent and what we changed.
       </p>
       <div class="mt-1.5">
         <.trace_toggle
-          :if={@gemini_setup}
-          id="trace-gemini-setup"
-          label="Captured fields from Gemini Live setup"
-          meta={
-            if "gemini_system_instruction_truncated" in @truncation_flags,
-              do: "System prompt truncated"
+          :if={@voice_settings}
+          id={if @provider == "google", do: "trace-gemini-setup", else: "trace-realtime-settings"}
+          label={
+            if @provider == "google",
+              do: "Captured fields from Gemini Live setup",
+              else: "OpenAI Realtime tool settings"
           }
+          meta={voice_capture_note(@truncation_flags)}
         >
           <.json_panel
-            id="gemini-setup"
-            content={format_json(@gemini_setup)}
-            copy_id="copy-gemini-setup"
+            id="voice-settings"
+            content={format_json(@voice_settings)}
+            copy_id="copy-voice-settings"
           />
         </.trace_toggle>
         <.trace_toggle
@@ -1411,8 +1412,21 @@ defmodule DodoRouterWeb.LogLive.Show do
     """
   end
 
+  defp voice_capture_note(flags) do
+    notes =
+      for {flag, label} <- [
+            {"gemini_system_instruction_truncated", "System prompt truncated"},
+            {"gemini_tools_truncated", "Tool settings truncated"},
+            {"realtime_tools_truncated", "Tool capture truncated"}
+          ],
+          flag in flags,
+          do: label
+
+    if notes != [], do: Enum.join(notes, " · ")
+  end
+
   attr :hop, :map, required: true
-  attr :has_gemini_setup, :boolean, required: true
+  attr :has_voice_settings, :boolean, required: true
 
   defp trace_attempt(assigns) do
     assigns = assign(assigns, :attempt, assigns.hop.attempt)
@@ -1568,8 +1582,8 @@ defmodule DodoRouterWeb.LogLive.Show do
                 <%= cond do %>
                   <% @attempt["error"] == "exception" -> %>
                     No outbound body recorded. The exception does not establish whether a request reached the provider.
-                  <% @has_gemini_setup -> %>
-                    The saved fields from the accepted setup appear under “You sent” above.
+                  <% @has_voice_settings -> %>
+                    See the captured settings under “You sent” above.
                   <% true -> %>
                     Body not recorded — this adapter does not keep the bytes it sent. {if @hop.request_body,
                       do: "The request rebuilt above is what it built them from.",
@@ -1698,9 +1712,11 @@ defmodule DodoRouterWeb.LogLive.Show do
           :if={@log.response_body}
           id="trace-client-response-body"
           label={
-            if @format in [nil, "openai"],
-              do: "Response body returned to you",
-              else: "Response body, recorded before conversion to #{@format}"
+            cond do
+              @log.call_type == "realtime" -> "Recorded turn summary"
+              @format in [nil, "openai"] -> "Response body returned to you"
+              true -> "Response body, recorded before conversion to #{@format}"
+            end
           }
           meta={payload_size(@log.response_body)}
         >

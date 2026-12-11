@@ -221,6 +221,90 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
              Tools.call(reader, "get_log", %{"id" => log.id})
   end
 
+  @tag :scripted
+  test "records the session tools at response creation, calls and matching results", ctx do
+    add_step(ctx.router, ctx.key, "gpt-realtime-2.1")
+    {:ok, client} = RealtimeConnection.connect(ctx.url, ctx.headers)
+    assert_receive {:provider_ready, provider}, 1_000
+
+    overrides = %{
+      "tools" => [%{"type" => "mcp", "server_label" => "docs"}],
+      "tool_choice" => "auto"
+    }
+
+    [mcp] = overrides["tools"]
+    requested = %{overrides | "tools" => [Map.put(mcp, "authorization", "SECRET")]}
+    frame = Jason.encode!(%{type: "response.create", response: requested})
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, frame})
+    assert_receive {:client_frame, ^frame}, 1_000
+
+    tool = %{"type" => "function", "name" => "weather", "parameters" => %{"type" => "object"}}
+    options = %{"tools" => [tool], "tool_choice" => "required"}
+
+    call = %{
+      "type" => "function_call",
+      "call_id" => "c",
+      "name" => "weather",
+      "arguments" => "{}"
+    }
+
+    result = %{"type" => "function_call_output", "call_id" => "c", "output" => "sunny"}
+
+    frames =
+      [
+        %{type: "session.updated", session: Map.put(options, "client_secret", "omit")},
+        %{type: "response.created", response: %{id: "r"}},
+        %{type: "session.updated", session: %{tools: [], tool_choice: "none"}},
+        %{type: "response.done", response: %{id: "r", output: [call]}},
+        %{type: "conversation.item.added", item: Map.delete(result, "output")},
+        %{type: "conversation.item.done", item: result}
+      ]
+      |> Enum.map(&{:text, Jason.encode!(&1)})
+
+    send(provider, {:finish, frames})
+    assert receive_frames(client) == frames ++ [{:close, 1000, ""}]
+    log = Repo.get_by!(RequestLog, router_id: ctx.router.id)
+    assert log.tools_invoked == ["weather"]
+
+    assert log.request_body &&
+             Jason.decode!(log.request_body) == %{
+               "session" => options,
+               "response_create" => [overrides]
+             }
+
+    assert %{"tool_calls" => [^call], "tool_results" => [^result]} =
+             Jason.decode!(log.response_body)
+  end
+
+  @tag :scripted
+  test "records a forwarded tool result even if the provider closes before echoing the item",
+       ctx do
+    add_step(ctx.router, ctx.key, "gpt-realtime-2.1")
+    {:ok, client} = RealtimeConnection.connect(ctx.url, ctx.headers)
+    assert_receive {:provider_ready, provider}, 1_000
+
+    call = %{type: "function_call", call_id: "c", name: "lookup", arguments: "{}"}
+    done = Jason.encode!(%{type: "response.done", response: %{id: "r", output: [call]}})
+    send(provider, {:emit, {:text, done}})
+
+    receive do
+      msg when elem(msg, 0) in [:tcp, :realtime_initial_data] ->
+        assert {:ok, _, [{:text, ^done}]} = RealtimeConnection.stream(client, msg)
+    after
+      2_000 -> flunk("Timed out waiting for the tool call")
+    end
+
+    result = %{"type" => "function_call_output", "call_id" => "c", "output" => "found"}
+    frame = Jason.encode!(%{type: "conversation.item.create", item: result})
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, frame})
+    assert_receive {:client_frame, ^frame}, 1_000
+    send(provider, {:finish, []})
+    assert [{:close, 1000, ""}] = receive_frames(client)
+
+    log = Repo.get_by!(RequestLog, router_id: ctx.router.id)
+    assert Jason.decode!(log.response_body)["tool_results"] == [result]
+  end
+
   test "a signed-in browser can speak to one selected key, with a private Playground log", ctx do
     {:ok, _recording} = Recordings.start_recording(ctx.router)
     playground_id = Ecto.UUID.generate()
@@ -317,6 +401,8 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   end
 
   @impl WebSock
+  def handle_info({:emit, frame}, {:scripted, _} = state), do: {:push, frame, state}
+
   def handle_info({:finish, frames}, {:scripted, _} = state),
     do: {:stop, :normal, 1000, frames, state}
 

@@ -1322,6 +1322,25 @@ defmodule DodoRouterWeb.LogLiveTest do
       refute has_element?(live, "#trace-normalized-request")
     end
 
+    test "OpenAI Realtime trace shows tool settings and calls", %{conn: conn, user: user} do
+      {router, _key} = RoutersFixtures.router_fixture(user)
+
+      log =
+        LogsFixtures.log_fixture(router, %{
+          call_type: "realtime",
+          final_provider: "openai",
+          request_body: Jason.encode!(%{session: %{tools: [], tool_choice: "required"}}),
+          response_body:
+            Jason.encode!(%{tool_calls: [%{type: "function_call", name: "get_weather"}]})
+        })
+
+      {:ok, live, _} = live(conn, ~p"/logs/#{log.request_id}")
+      live |> element("[role=tab][phx-value-tab=trace]") |> render_click()
+      assert has_element?(live, "#trace-node-client-request details", "required")
+      assert has_element?(live, "#trace-node-client-response", "get_weather")
+      refute has_element?(live, "#trace-normalized-request")
+    end
+
     test "an Anthropic client is not labelled openai", %{conn: conn, user: user} do
       # The logged response body is the proxy's OpenAI-shaped IR, not the bytes
       # the egress wrote — reading it alone renamed every Anthropic client's

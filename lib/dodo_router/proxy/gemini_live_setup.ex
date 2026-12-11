@@ -1,5 +1,5 @@
 defmodule DodoRouter.Proxy.GeminiLiveSetup do
-  @moduledoc "The text-only portion of an accepted Gemini Live setup retained with its turns."
+  @moduledoc "The system prompt and tool configuration retained with accepted Gemini Live turns."
 
   @max_bytes 64 * 1024
   @max_parts 128
@@ -22,7 +22,71 @@ defmodule DodoRouter.Proxy.GeminiLiveSetup do
         _ -> %{"systemInstruction" => %{"parts" => Enum.reverse(parts)}}
       end
 
-    {Jason.encode!(%{"setup" => captured_setup}), flags}
+    {tool_fields, tool_flags} = capture_tools(setup)
+    {Jason.encode!(%{"setup" => Map.merge(captured_setup, tool_fields)}), flags ++ tool_flags}
+  end
+
+  defp capture_tools(setup) do
+    config = setup["toolConfig"] || setup["tool_config"]
+    fields = if is_map(config), do: %{"toolConfig" => config}, else: %{}
+
+    fields = if is_list(setup["tools"]), do: Map.put(fields, "tools", []), else: fields
+
+    {fields, flags} =
+      if encoded_size(fields) > @max_bytes,
+        do: {Map.delete(fields, "toolConfig"), ["gemini_tools_truncated"]},
+        else: {fields, []}
+
+    case setup["tools"] do
+      tools when is_list(tools) ->
+        remaining = @max_bytes - encoded_size(fields)
+
+        {groups, _, flags} =
+          Enum.reduce_while(tools, {[], remaining, flags}, fn group, {groups, left, flags} ->
+            group = capture_tool_group(group)
+            size = encoded_size(group) + if(groups == [], do: 0, else: 1)
+
+            if size <= left do
+              {:cont, {[group | groups], left - size, flags}}
+            else
+              {:halt, {groups, left, ["gemini_tools_truncated"]}}
+            end
+          end)
+
+        {Map.put(fields, "tools", Enum.reverse(groups)), flags}
+
+      _ ->
+        {fields, flags}
+    end
+  end
+
+  defp capture_tool_group(group) when is_map(group) do
+    Map.new(group, fn
+      {key, servers} when key in ["mcpServers", "mcp_servers"] ->
+        {key, for(server <- List.wrap(servers), is_map(server), do: capture_mcp_server(server))}
+
+      field ->
+        field
+    end)
+  end
+
+  defp capture_tool_group(group), do: group
+
+  # Transport URLs and arbitrary HTTP headers can carry credentials.
+  defp capture_mcp_server(server) do
+    for {key, options} <- Map.take(server, ~w(streamableHttpTransport streamable_http_transport)),
+        is_map(options),
+        into: Map.take(server, ["name"]) do
+      {key,
+       Map.take(
+         options,
+         ~w(timeout sseReadTimeout sse_read_timeout terminateOnClose terminate_on_close)
+       )}
+    end
+  end
+
+  defp encoded_size(value) do
+    value |> Jason.encode_to_iodata!() |> IO.iodata_length()
   end
 
   defp capture_part(%{"text" => text}, {parts, bytes_left, parts_left, []})

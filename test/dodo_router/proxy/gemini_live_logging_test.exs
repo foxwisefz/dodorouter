@@ -1,5 +1,5 @@
 defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
-  use DodoRouter.DataCase, async: true
+  use DodoRouter.DataCase, async: false
 
   alias DodoRouter.{Logs, Models, Recordings, Replays, RoutersFixtures}
   alias DodoRouter.Models.AudioCost
@@ -67,6 +67,22 @@ defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
            }
 
     assert Replays.replay_blocker(log) == :realtime_session
+  end
+
+  test "indexes the names of tools called in a realtime turn", ctx do
+    finish = RealtimeLog.gemini_reporter(ctx.context, %{})
+
+    timeline = [
+      %{"type" => "tool_call", "name" => "weather"},
+      %{"type" => "tool_response", "name" => "weather"},
+      %{"type" => "tool_call", "name" => "weather"},
+      %{"type" => "tool_call", "name" => "forecast"}
+    ]
+
+    finish.(@usage, "completed", {%{}, []}, {timeline, []})
+    [log] = Logs.list_logs(ctx.router)
+    assert log.call_type == "realtime"
+    assert log.tools_invoked == ["weather", "forecast"]
   end
 
   test "interrupted turns with no reported usage keep unknown counts and costs", ctx do
