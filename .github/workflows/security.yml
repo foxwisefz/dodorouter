@@ -1,0 +1,63 @@
+name: Security scans
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # PR findings are advisory. Scheduled and manual runs report failures.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Scan checked-out files for secrets
+        id: secrets_scan
+        continue-on-error: true
+        run: |
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact --verbose /src
+
+      - name: Audit website dependencies
+        id: npm_scan
+        continue-on-error: true
+        working-directory: website
+        run: npm audit --package-lock-only --ignore-scripts
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.18.4"
+          otp-version: "27.3.4.14"
+
+      - name: Audit Hex dependencies
+        id: hex_scan
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP"
+          mix escript.install hex mix_audit 2.1.5 --force
+          cp "$GITHUB_WORKSPACE/mix.lock" .
+          escripts=$(elixir -e 'IO.puts(Mix.path_for(:escripts))')
+          "$escripts/mix_audit"
+
+      - name: Report scan findings or failures
+        if: always()
+        env:
+          SECRETS_RESULT: ${{ steps.secrets_scan.outcome }}
+          NPM_RESULT: ${{ steps.npm_scan.outcome }}
+          HEX_RESULT: ${{ steps.hex_scan.outcome }}
+        run: |
+          echo "Gitleaks $SECRETS_RESULT · npm $NPM_RESULT · Hex $HEX_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$SECRETS_RESULT $NPM_RESULT $HEX_RESULT" != "success success success" ]]; then
+            echo "::warning::Security scans reported findings or could not finish. Review the scan logs."
+            if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then exit 1; fi
+          fi

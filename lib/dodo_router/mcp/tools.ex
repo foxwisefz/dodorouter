@@ -632,7 +632,8 @@ defmodule DodoRouter.MCP.Tools do
   @doc """
   Runs a tool.
 
-  Always returns `{:ok, payload, audit_meta}` or `{:error, message}`, so the
+  Returns `{:ok, payload, audit_meta}`, `{:denied, message}` for access
+  refusals or `{:error, message}` for other failures, so the
   transport never has to know which tools happen to report audit detail. Scope
   and router checks happen here rather than in the controller, so they cannot
   be skipped by a second caller.
@@ -648,7 +649,7 @@ defmodule DodoRouter.MCP.Tools do
             # The proxy answers 402 for an unpaid owner; a valid OAuth token
             # must not be a side door around the same paywall. tools/list stays
             # available so this reads as a billing problem, not a missing tool.
-            {:error,
+            {:denied,
              "The account that owns this token has no active subscription, so tools cannot run. " <>
                "Ask the account owner to visit their DodoRouter billing page to subscribe."}
 
@@ -656,7 +657,7 @@ defmodule DodoRouter.MCP.Tools do
             tool.name |> run(principal, args) |> normalize()
 
           true ->
-            {:error,
+            {:denied,
              "This token is missing the #{Enum.join(tool.scopes, " ")} scope, which #{name} requires."}
         end
     end
@@ -666,7 +667,7 @@ defmodule DodoRouter.MCP.Tools do
 
   defp normalize({:ok, payload, meta}), do: {:ok, payload, meta}
   defp normalize({:ok, payload}), do: {:ok, payload, %{}}
-  defp normalize({:error, message}), do: {:error, message}
+  defp normalize({status, _} = failure) when status in [:denied, :error], do: failure
 
   ## Router resolution
 
@@ -682,7 +683,7 @@ defmodule DodoRouter.MCP.Tools do
         {:ok, only}
 
       {nil, []} ->
-        {:error, "This token reaches no routers."}
+        {:denied, "This token reaches no routers."}
 
       {nil, many} ->
         {:error,
@@ -691,7 +692,7 @@ defmodule DodoRouter.MCP.Tools do
       {slug, routers} ->
         case Enum.find(routers, &(&1.slug == slug)) do
           nil ->
-            {:error,
+            {:denied,
              "No router #{slug} for this token. It reaches: #{Enum.map_join(routers, ", ", & &1.slug)}"}
 
           router ->

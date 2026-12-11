@@ -107,6 +107,8 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 
 Open **Agent Activity** in the sidebar. Under **Connected agents**, each client shows its call count, when it was last seen and how often it read prompt or response text. **What agents did** lists recent calls and their outcomes. Select **Denied** to investigate a missing permission.
 
+For new tool calls, **Denied** includes missing scopes, inaccessible routers and inactive subscriptions. **Errored** includes invalid arguments and other tool failures. Both can return HTTP 200 with `isError: true`. Older records keep their original outcomes.
+
 ## This is not your router's API key
 
 A router's API key sends traffic. It cannot read traffic back, and that is deliberate: if one credential did both, a leaked `.env` would stop being "someone is burning my tokens" and become "someone has every prompt my product ever sent".

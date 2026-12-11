@@ -113,6 +113,15 @@ config :dodo_router,
 # (see config/dev.exs and scripts/dev-workspace.sh).
 config :dodo_router, :cookie_suffix, ""
 
+# Exercise production flags in tests. In development leave Secure to Plug's
+# scheme detection so local HTTP and HTTPS both work.
+config :dodo_router,
+       :browser_cookie_options,
+       if(config_env() in [:prod, :test],
+         do: [secure: true, same_site: "Lax"],
+         else: [same_site: "Lax"]
+       )
+
 # Stripe billing defaults — overridden in runtime.exs when STRIPE_SECRET_KEY
 # is set. Disabled means the paywall passes everyone through.
 config :dodo_router, :billing,

@@ -141,11 +141,13 @@ defmodule DodoRouterWeb.MCPController do
         |> AgentAudit.annotate(Map.to_list(meta))
         |> rpc_result(id, tool_result(payload))
 
-      {:error, message} ->
+      {outcome, message} when outcome in [:denied, :error] ->
         # A failed tool is a *successful* JSON-RPC call carrying isError, not a
         # protocol error — the model is meant to read the message and adapt,
         # which it cannot do if the transport swallows it.
-        rpc_result(conn, id, %{
+        conn
+        |> AgentAudit.annotate(outcome: Atom.to_string(outcome))
+        |> rpc_result(id, %{
           content: [%{type: "text", text: message}],
           isError: true
         })
