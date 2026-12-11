@@ -45,6 +45,8 @@ What coding agents connected over [MCP](/docs/agent-access/) have been doing wit
 
 ## Logs
 
+Choose **Logs** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
+
 Request timestamps use your browser's local timezone in the router's recent
 logs, the Requests list, dashboard recent requests, session and recording logs,
 and replay comparisons. Hover over a timestamp for the full local date, time

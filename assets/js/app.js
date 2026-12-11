@@ -1,3 +1,4 @@
+import "./investigate"
 // If you want to use Phoenix channels, run `mix help phx.gen.channel`
 // to get started and then uncomment the line below.
 // import "./user_socket.js"
@@ -239,6 +240,12 @@ document.addEventListener("DOMContentLoaded", () => {
   input?.addEventListener("input", () => {
     const q = input.value.toLowerCase().trim()
     if (!q) { renderItems(getGoToItems()); return }
+    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(q)) {
+      renderItems([{label: "Find request " + q, path: "/logs?request_id=" + q, icon: "clock"}])
+      activeIndex = 0
+      updateActive()
+      return
+    }
     const filtered = getGoToItems().filter(item =>
       item.label.toLowerCase().includes(q) ||
       item.keywords.some(k => k.includes(q))
