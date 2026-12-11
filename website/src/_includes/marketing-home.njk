@@ -3,11 +3,11 @@
     <div class="market-wrap market-hero-grid">
       <div class="market-intro">
         <p class="market-kicker"><span class="market-route-mark" aria-hidden="true"></span>AI routing &amp; evaluation</p>
-        <h1 id="market-title">Which model <em>fits your traffic?</em></h1>
-        <p class="market-deck">Connect your app to one router. See which model answered each request, then replay it on other models to compare quality, latency, and cost.</p>
+        <h1 id="market-title">Understand <em>what your AI is doing.</em></h1>
+        <p class="market-deck">Route your AI requests through DodoRouter. See what reached each provider, why a fallback kicked in, and what the whole conversation cost. Then test a cheaper model on the same work.</p>
         <div class="market-actions">
           <a class="market-button market-button-solid" href="https://api.dodorouter.com/users/register">Create a router</a>
-          <a class="market-button market-button-line" href="#features">Explore a request</a>
+          <a class="market-button market-button-line" href="#features">Trace a request</a>
         </div>
         <p class="market-host-note"><a href="#pricing">Hosted for $19/month</a><span aria-hidden="true">·</span><a href="/docs/self-hosting/">Self-hosting available</a></p>
       </div>
@@ -38,11 +38,34 @@
       <div class="market-section-lead">
         <div>
           <p class="market-kicker">Request traces</p>
-          <h2 id="market-trace-title">Follow a request <em>through a fallback.</em></h2>
+          <h2 id="market-trace-title">Why did the <em>model switch?</em></h2>
         </div>
-        <p>Your app makes one call. If the first provider hits a rate limit, the next step in your chain can answer. The trace shows each attempt and the response your app received.</p>
+        <p>Your app makes one call. If the first provider hits a rate limit, the next step in your chain can answer. Inspect each attempt, see which fields changed along the way, and compare what your app sent with what the provider received.</p>
       </div>
       {% include "marketing-trace.njk" %}
+    </div>
+  </section>
+
+  <section class="market-investigation" aria-labelledby="market-session-title">
+    <div class="market-wrap market-split">
+      <div class="market-section-copy">
+        <p class="market-kicker">Session insights</p>
+        <h2 id="market-session-title">What did that <em>task cost?</em></h2>
+        <p>A single coding task can take dozens of calls. Group them by session to see the full bill. Find the turn where the prompt grew or the cache stopped hitting, then open the request that explains it.</p>
+        <a class="market-text-link" href="/docs/dashboard/#sessions-recordings">Inspect a session</a>
+      </div>
+      <figure class="market-eval-sheet">
+        <figcaption>Example session · Coding agent</figcaption>
+        <h3>Fix the checkout test</h3>
+        <p class="market-rubric">3 requests · $0.18 estimated</p>
+        {% for row in [['Run the test', 'Cache miss', '0.11', 100], ['Update the fixture', 'Cache hit', '0.03', 27], ['Read the failure', 'First request', '0.04', 36]] %}
+        <div class="market-turn">
+          <strong>{{ row[0] }}</strong><span>${{ row[2] }}</span>
+          <small>{{ row[1] }}</small>
+          <div><i style="width: {{ row[3] }}%"></i></div>
+        </div>
+        {% endfor %}
+      </figure>
     </div>
   </section>
 
@@ -50,7 +73,7 @@
     <div class="market-wrap market-split">
       <div class="market-section-copy">
         <p class="market-kicker">Model evaluations</p>
-        <h2 id="market-evals-title">Try another model <em>on the same work.</em></h2>
+        <h2 id="market-evals-title">Could you spend less <em>for the same quality?</em></h2>
         <p>Take a support reply your app already handled. Give the same request to a candidate model and judge both answers against your refund policy. Compare the scores, cost, and latency before changing your route.</p>
         <a class="market-text-link" href="/docs/evaluations/">Walk through a model comparison</a>
       </div>

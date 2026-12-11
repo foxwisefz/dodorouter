@@ -266,3 +266,9 @@
 @media (prefers-reduced-motion: reduce) {
   .market *, .market *::before, .market *::after { transition: none; }
 }
+
+.market-investigation { padding-block: clamp(3rem, 6vw, 6rem); border-top: 1px solid var(--market-rule); }
+.market-turn { display:grid; grid-template-columns: 1fr auto; gap:.3rem 1rem; margin-top:1.3rem; font-variant-numeric: tabular-nums; }
+.market-turn small { color:var(--market-muted); }
+.market-turn div { grid-column:1/-1; background:#eeeae2; height:.38rem; border-radius:1rem; }
+.market-turn i { display:block; height:100%; background:#bd9000; border-radius:inherit; }

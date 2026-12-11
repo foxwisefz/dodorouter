@@ -129,3 +129,11 @@ test("the compact navigation opens natively and includes the desktop destination
   }
   assert.ok(urls.includes(login), "Mobile login link");
 });
+
+test("home connects routing, session cost and model quality", () => {
+  const text = landing.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /Understand what your AI is doing/);
+  assert.match(text, /Example session · Coding agent/);
+  assert.match(text, /Could you spend less for the same quality/);
+  assert.ok(landing.includes('/docs/dashboard/#sessions-recordings'));
+});
