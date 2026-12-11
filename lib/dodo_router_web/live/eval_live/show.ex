@@ -426,6 +426,21 @@ defmodule DodoRouterWeb.EvalLive.Show do
     batch_runs = if group, do: Evaluations.live_runs(group.runs), else: []
     rankings = Evaluations.rankings(batch_runs)
 
+    actual_costs =
+      batch_runs
+      |> Enum.filter(&(&1.status == "completed" and is_integer(&1.score)))
+      |> Enum.group_by(
+        &{&1.candidate_provider, &1.candidate_model, &1.variant_name},
+        & &1.candidate_cost_usd
+      )
+      |> Map.new(fn {target, costs} ->
+        avg =
+          if Enum.all?(costs, &is_struct(&1, Decimal)),
+            do: Decimal.div(Enum.reduce(costs, &Decimal.add/2), Decimal.new(length(costs)))
+
+        {target, avg}
+      end)
+
     recording =
       evaluation.recording_id &&
         Recordings.get_recording(socket.assigns.current_user, evaluation.recording_id)
@@ -445,6 +460,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
     |> assign(:selected_batch, selected)
     |> assign(:selected_group, group)
     |> assign(:summary, Evaluations.summary(batch_runs))
+    |> assign(:actual_costs, actual_costs)
     |> assign(:rankings, rankings)
     |> assign(:has_decisions, Enum.any?(rankings, & &1.decisions))
     |> assign(:chart_series, chart_series(batch_runs, rankings))
@@ -745,7 +761,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
   # Base columns plus the two conditional ones (weakest request, vs
   # production), so the expanded/empty rows always span the real width.
   defp rankings_colspan(source_count, has_decisions) do
-    base = 9
+    base = 10
     base = if source_count > 1, do: base + 1, else: base
     if has_decisions, do: base + 1, else: base
   end
@@ -1465,7 +1481,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
           <div class="border-b border-base-300/60 p-6">
             <h2 class="text-lg font-semibold">Overall consistency rankings</h2>
             <p class="text-sm text-base-content/45">
-              Higher quality and lower deviation indicate dependable models.
+              Based on {@source_count} {ngettext("source request", "source requests", @source_count)}. Scores reflect this judge and rubric. Check the range and completed runs before switching. A single score cannot show variability. Costs exclude the judge.
             </p>
           </div>
           <div class="overflow-x-auto">
@@ -1485,8 +1501,9 @@ defmodule DodoRouterWeb.EvalLive.Show do
                   <th>Range</th>
                   <th>Runs</th>
                   <th>Avg time</th>
+                  <th title="Average estimated spend on completed scored runs">Avg billed</th>
                   <th title="Average generation cost per run at pay-as-you-go API list prices">
-                    Avg cost
+                    Avg list cost
                   </th>
                   <th
                     :if={@source_count > 1}
@@ -1516,6 +1533,9 @@ defmodule DodoRouterWeb.EvalLive.Show do
                     <td>{ranking.min || "—"}–{ranking.max || "—"}</td>
                     <td>{ranking.successful}/{ranking.total}</td>
                     <td>{duration(ranking.avg_latency)}</td>
+                    <td class="font-mono text-xs">
+                      {money(@actual_costs[{ranking.provider, ranking.model, ranking.variant}])}
+                    </td>
                     <td class="font-mono text-xs">{money(ranking.avg_cost)}</td>
                     <td :if={@source_count > 1}>
                       <button

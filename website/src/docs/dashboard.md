@@ -89,6 +89,8 @@ If a session's cache use changes, open the first diverging request and check **C
 
 ## Evaluations
 
+Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
+
 Open a request's **Evaluations** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 
 ## Playground
