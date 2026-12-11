@@ -1079,6 +1079,18 @@ defmodule DodoRouter.Logs do
         total_tokens: sum(l.total_tokens),
         prompt_tokens: sum(l.prompt_tokens),
         completion_tokens: sum(l.completion_tokens),
+        p50:
+          fragment(
+            "percentile_cont(0.5) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
+        p95:
+          fragment(
+            "percentile_cont(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
         avg_latency_ms: avg(l.latency_ms),
         total_cost_usd: sum(l.estimated_cost_usd),
         total_list_cost_usd: sum(l.list_cost_usd),

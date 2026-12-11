@@ -67,6 +67,10 @@ For a Gemini Live turn, open **Conversation → System prompt** to read the inst
 
 ## Sessions & Recordings
 
+Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the current page chronologically. Each row uses its own maximum. Select a bar to find that exchange. Expand **Response preview** to see up to 500 characters of a stored reply when available.
+
+Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
+
 Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
 Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.

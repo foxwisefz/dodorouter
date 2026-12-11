@@ -132,15 +132,15 @@
 .voice-turn-count { color: var(--session-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .voice-reader > nav { margin: 0; padding: 1rem; border-top: 1px solid var(--session-line); }
 .voice-reader-body { padding: .125rem clamp(.85rem, 2.4cqi, 1.9rem) .5rem; }
-#voice-session .voice-turn, #voice-session #session-timeline > a { scroll-margin-top: 8.4rem; }
-#session-detail #session-timeline > a { scroll-margin-top: 5rem; }
+#voice-session .voice-turn, #voice-session #session-timeline > article { scroll-margin-top: 8.4rem; }
+#session-detail #session-timeline > article { scroll-margin-top: 5rem; }
 #voice-session .voice-turn:target .voice-turn-header h3 { color: var(--session-ink); }
 #voice-session[data-view="conversation"] [data-log-view="events"],
 #voice-session[data-view="events"] [data-log-view="conversation"] { display: none; }
-.voice-reader #session-timeline > a { margin: .75rem 1.25rem; }
-.voice-reader #session-timeline > a > div { flex-wrap: wrap; gap: .35rem .8rem; }
-.voice-reader #session-timeline > a > div > div { flex-wrap: wrap; min-width: 0; }
-.voice-reader #session-timeline > a .font-mono { overflow-wrap: anywhere; }
+.voice-reader #session-timeline > article { margin: .75rem 1.25rem; }
+.voice-reader #session-timeline > article > div { flex-wrap: wrap; gap: .35rem .8rem; }
+.voice-reader #session-timeline > article > div > div { flex-wrap: wrap; min-width: 0; }
+.voice-reader #session-timeline > article .font-mono { overflow-wrap: anywhere; }
 #session-details-toggle {
   display: none;
   grid-area: toggle;

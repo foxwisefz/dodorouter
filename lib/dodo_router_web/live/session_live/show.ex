@@ -26,6 +26,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
       |> assign(:page_title, "Session #{session_id}")
       |> assign(:editing_name, false)
       |> assign(:details_open, false)
+      |> assign(paused: false, unread: 0, oldest: false)
       |> assign(:pending_ids, MapSet.new())
       |> stream_configure(:pending_turns, dom_id: &"in-flight-#{&1.request_id}")
       |> stream(:pending_turns, [])
@@ -43,12 +44,15 @@ defmodule DodoRouterWeb.SessionLive.Show do
   def handle_params(params, _uri, socket) do
     view = if params["view"] == "events", do: "events", else: "conversation"
     page = page_number(params["page"])
+    oldest = params["order"] == "oldest"
     # The voice reader already has the event order and both log destinations.
     # Switching views should keep the reader's place and open disclosures.
-    if socket.assigns[:voice_only] && page == socket.assigns.page do
+    if socket.assigns[:voice_only] && page == socket.assigns.page &&
+         oldest == socket.assigns.oldest && socket.assigns.unread == 0 do
       {:noreply, assign(socket, :view, view)}
     else
-      {:noreply, socket |> assign(page: page, view: view) |> load_data()}
+      {:noreply,
+       socket |> assign(page: page, view: view, oldest: oldest, unread: 0) |> load_data()}
     end
   end
 
@@ -67,7 +71,14 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
   def handle_info({:log_created, log}, socket) do
     if log.router_id == socket.assigns.router.id && log.session_id == socket.assigns.session_id do
-      {:noreply, socket |> remove_pending(log.request_id) |> load_data()}
+      socket = remove_pending(socket, log.request_id)
+
+      if socket.assigns.paused || socket.assigns.unread > 0 || socket.assigns.page > 1 ||
+           (socket.assigns.oldest && socket.assigns.stats.request_count >= @per_page) do
+        {:noreply, update(socket, :unread, &(&1 + 1))}
+      else
+        {:noreply, load_data(socket)}
+      end
     else
       {:noreply, socket}
     end
@@ -76,6 +87,19 @@ defmodule DodoRouterWeb.SessionLive.Show do
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_event("reading", %{"paused" => paused}, socket) when is_boolean(paused) do
+    {:noreply, assign(socket, :paused, paused)}
+  end
+
+  def handle_event("latest", _, socket) do
+    a = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(paused: false)
+     |> push_patch(to: session_path(a.router, a.session_id, 1, a.view, false))}
+  end
+
   def handle_event("toggle_details", _params, socket) do
     {:noreply, assign(socket, :details_open, !socket.assigns.details_open)}
   end
@@ -104,7 +128,12 @@ defmodule DodoRouterWeb.SessionLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div id={if @has_voice_turns, do: "voice-session", else: "session-detail"} data-view={@view}>
+      <div
+        id={if @has_voice_turns, do: "voice-session", else: "session-detail"}
+        data-view={@view}
+        phx-hook="SessionReader"
+        data-order={if @oldest, do: "oldest", else: "newest"}
+      >
         <header class="session-masthead">
           <nav aria-label="Breadcrumb" class="session-crumbs">
             <.link navigate={~p"/routers/#{@router.id}"}>{@router.name}</.link>
@@ -182,7 +211,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
             </div>
           </div>
         </header>
-        <div :if={!@has_voice_turns} class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+        <div :if={!@has_voice_turns} class="session-totals grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
           <Charts.stat_tile
             id="session-requests"
             label="Requests"
@@ -199,7 +228,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
           <Charts.stat_tile
             id="session-tokens"
             label="Total Tokens"
-            value={to_string(@stats.total_tokens || 0)}
+            value={Charts.format_compact(@stats.total_tokens || 0)}
           />
           <Charts.stat_tile
             id="session-latency"
@@ -214,12 +243,46 @@ defmodule DodoRouterWeb.SessionLive.Show do
             label="Success Rate"
             value={
               if @stats.request_count > 0,
-                do: "#{round((@stats.successful_requests || 0) / @stats.request_count * 100)}%",
+                do:
+                  DodoRouterWeb.RequestComponents.delivery_rate(%{
+                    total_requests: @stats.request_count,
+                    successful_requests: @stats.successful_requests || 0
+                  }),
                 else: "—"
             }
           />
         </div>
 
+        <div class="mb-4 flex items-center justify-between gap-3">
+          <span class="text-sm text-base-content/65">
+            {ngettext("%{count} failure", "%{count} failures", @stats.error_requests)} in {ngettext(
+              "%{count} request",
+              "%{count} requests",
+              @stats.request_count
+            )}
+          </span>
+          <div class="join">
+            <.link
+              :for={oldest <- [false, true]}
+              id={if oldest, do: "order-oldest", else: "order-newest"}
+              data-session-order={if oldest, do: "oldest", else: "newest"}
+              patch={session_path(@router, @session_id, 1, @view, oldest)}
+              class={["join-item btn btn-sm", @oldest == oldest && "btn-neutral"]}
+            >
+              {if oldest, do: "Oldest first", else: "Newest first"}
+            </.link>
+          </div>
+        </div>
+        <button
+          :if={@unread > 0}
+          type="button"
+          id="show-latest"
+          phx-click="latest"
+          class="btn btn-primary fixed top-20 left-1/2 z-30 rounded-full shadow-lg"
+        >
+          {ngettext("%{count} new exchange", "%{count} new exchanges", @unread)} ↑
+        </button>
+        <.activity :if={length(@activity) > 1} points={@activity} />
         <div
           class={@has_voice_turns && "voice-workspace"}
           data-details-open={to_string(@details_open)}
@@ -304,14 +367,14 @@ defmodule DodoRouterWeb.SessionLive.Show do
                 <nav class="voice-view-switch" aria-label="Session view">
                   <.link
                     id="view-conversation"
-                    patch={session_path(@router, @session_id, @page, "conversation")}
+                    patch={session_path(@router, @session_id, @page, "conversation", @oldest)}
                     aria-current={if @view == "conversation", do: "page"}
                   >
                     <.icon name="hero-chat-bubble-left-right" class="size-4" /> Conversation
                   </.link>
                   <.link
                     id="view-events"
-                    patch={session_path(@router, @session_id, @page, "events")}
+                    patch={session_path(@router, @session_id, @page, "events", @oldest)}
                     aria-current={if @view == "events", do: "page"}
                   >
                     <.icon name="hero-list-bullet" class="size-4" /> Event timeline
@@ -362,78 +425,67 @@ defmodule DodoRouterWeb.SessionLive.Show do
                       href={~p"/logs/#{log.id}?#{[return_to: @conversation_path <> "#" <> dom_id]}"}
                       events_href={~p"/logs/#{log.id}?#{[return_to: @events_path <> "#" <> dom_id]}"}
                     />
-                    <a
+                    <article
                       :if={!GeminiTurn.matches?(log)}
                       id={dom_id}
-                      href={~p"/logs/#{log.id}?#{[return_to: @session_path <> "#" <> dom_id]}"}
                       class={[
-                        "block p-3 rounded-lg text-sm transition-colors",
-                        log.status == "pending" && "bg-info/10 animate-pulse",
-                        log.status == "success" && "bg-success/10 hover:bg-success/20",
-                        log.status == "fallback" && "bg-warning/10 hover:bg-warning/20",
-                        log.status == "error" && "bg-error/10 hover:bg-error/20",
+                        "rounded-xl border border-base-300 bg-base-100 text-sm transition-colors hover:border-primary/40",
+                        log.status == "error" && "border-l-4 border-l-error",
+                        log.status == "fallback" && "border-l-4 border-l-warning",
                         diverging_turn?(@cache_regression, log) && "ring-2 ring-warning/60"
                       ]}
                     >
-                      <div
-                        :if={diverging_turn?(@cache_regression, log)}
-                        class="flex items-center gap-1.5 text-xs font-medium text-warning mb-2"
+                      <a
+                        class="block px-4 py-3"
+                        href={~p"/logs/#{log.id}?#{[return_to: @session_path <> "#" <> dom_id]}"}
                       >
-                        <.icon name="hero-scissors" class="size-3.5" /> Cache stopped hitting here
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-3">
-                          <span class={[
-                            "w-2 h-2 rounded-full shrink-0",
-                            log.status == "pending" && "bg-info",
-                            log.status == "success" && "bg-success",
-                            log.status == "fallback" && "bg-warning",
-                            log.status == "error" && "bg-error"
-                          ]}>
-                          </span>
-                          <div class="flex items-center gap-2">
-                            <div class="w-4 h-4 rounded flex items-center justify-center shrink-0 bg-base-200">
-                              <.provider_logo
-                                slug={normalize_slug(log.final_provider)}
-                                class="w-3 h-3"
-                              />
-                            </div>
-                            <span class="font-mono text-base-content/80">
-                              {log.final_provider}/{log.final_model}
-                            </span>
-                          </div>
-                          <span
-                            :if={log.call_type}
-                            class="px-1.5 py-0.5 rounded text-xs font-medium bg-base-300/50 text-base-content/70"
-                          >
-                            {call_type_name(log.call_type)}
-                          </span>
-                          <span class={[
-                            "px-1.5 py-0.5 rounded text-xs font-medium",
-                            status_badge_class(log.status)
-                          ]}>
-                            {log.status}
-                          </span>
-                        </div>
-                        <div class="flex items-center gap-4 text-base-content/50 text-sm shrink-0">
-                          <.log_cost log={log} />
-                          <span :if={Map.get(log, :latency_ms)} class="font-mono">
-                            {log.latency_ms}ms
+                        <div class="flex items-center justify-between gap-4">
+                          <span class="truncate font-semibold">
+                            {last_message_preview(log) || "Request #{index}"}
                           </span>
                           <.local_time
                             id={"log-time-#{log.id}"}
                             datetime={log.inserted_at}
-                            class="font-mono text-xs"
+                            class="shrink-0 text-xs tabular-nums text-base-content/60"
                           />
                         </div>
-                      </div>
-                      <div
-                        :if={last_message_preview(log)}
-                        class="mt-2 text-xs text-base-content/60 truncate pl-5"
-                      >
-                        {last_message_preview(log)}
-                      </div>
-                    </a>
+                        <div class="mt-1.5 flex items-center gap-3 text-xs text-base-content/65 tabular-nums">
+                          <.provider_logo
+                            slug={normalize_slug(log.final_provider)}
+                            class="size-4 shrink-0"
+                          />
+                          <span>{log.final_model} · {log.final_provider}</span>
+                          <span :if={log.call_type}>{call_type_name(log.call_type)}</span>
+                          <span
+                            :if={log.status != "success"}
+                            class={[
+                              "rounded px-1.5 py-0.5 font-medium",
+                              status_badge_class(log.status)
+                            ]}
+                          >
+                            {case log.status do
+                              "fallback" -> "Recovered"
+                              "error" -> "Failed"
+                              "pending" -> "In flight"
+                              status -> status
+                            end}
+                            {if log.status == "error", do: log.http_status}
+                          </span>
+                          <span :if={diverging_turn?(@cache_regression, log)} class="text-warning">
+                            Cache stopped hitting here
+                          </span>
+                          <span class="ml-auto">
+                            {if log.latency_ms, do: format_latency(log.latency_ms)}
+                          </span>
+                          <span :if={log.total_tokens}>
+                            {Charts.format_compact(log.total_tokens)} tokens
+                          </span>
+                          <.log_cost log={log} />
+                          <.icon name="hero-chevron-right" class="size-4" />
+                        </div>
+                      </a>
+                      <.answer_preview log={log} />
+                    </article>
                   <% end %>
                 </div>
               </div>
@@ -444,7 +496,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
               >
                 <a
                   :if={@page > 1}
-                  href={session_path(@router, @session_id, @page - 1, @view)}
+                  href={session_path(@router, @session_id, @page - 1, @view, @oldest)}
                   class="btn btn-sm btn-ghost"
                 >
                   Previous
@@ -452,7 +504,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                 <span class="text-sm tabular-nums">Page {@page} of {@pages}</span>
                 <a
                   :if={@page < @pages}
-                  href={session_path(@router, @session_id, @page + 1, @view)}
+                  href={session_path(@router, @session_id, @page + 1, @view, @oldest)}
                   class="btn btn-sm btn-ghost"
                 >
                   Next
@@ -648,18 +700,24 @@ defmodule DodoRouterWeb.SessionLive.Show do
     stats = Logs.session_stats(router, session_id)
     pages = max(ceil(stats.request_count / @per_page), 1)
     page = min(socket.assigns.page, pages)
-    # Page from the newest end, then process each page chronologically for
-    # cache comparisons, prompt changes and stable turn numbers.
+    # Keep comparisons and turn numbers chronological in either display order.
+    oldest = socket.assigns.oldest
+
     page_logs = fn offset ->
-      router
-      |> Logs.list_logs_by_session(session_id, limit: @per_page, offset: offset, order: :desc)
-      |> Enum.reverse()
+      logs =
+        Logs.list_logs_by_session(router, session_id,
+          limit: @per_page,
+          offset: offset,
+          order: if(oldest, do: :asc, else: :desc)
+        )
+
+      if oldest, do: logs, else: Enum.reverse(logs)
     end
 
     first_page = page_logs.(0)
     skipped = (page - 1) * @per_page
     logs = if page == 1, do: first_page, else: page_logs.(skipped)
-    offset = max(stats.request_count - skipped - length(logs), 0)
+    offset = if oldest, do: skipped, else: max(stats.request_count - skipped - length(logs), 0)
 
     session_name =
       case List.last(first_page) do
@@ -673,8 +731,8 @@ defmodule DodoRouterWeb.SessionLive.Show do
     %{has_voice_turns: has_voice, voice_only: voice_only} =
       voice_mode(stats, socket.assigns.pending_ids)
 
-    conversation_path = session_path(router, session_id, page, "conversation")
-    events_path = session_path(router, session_id, page, "events")
+    conversation_path = session_path(router, session_id, page, "conversation", oldest)
+    events_path = session_path(router, session_id, page, "events", oldest)
 
     path =
       if voice_only || socket.assigns.view == "conversation",
@@ -698,10 +756,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
     |> stream_timeline(logs, offset, voice_only, path)
     |> assign(:session_name, session_name)
     |> assign(:cache_regression, if(page == 1, do: cache_regression(first_page)))
-    |> assign(
-      :latency_percentiles,
-      latency_percentiles(Enum.reject(first_page, &(&1.call_type == "realtime")))
-    )
+    |> assign(:latency_percentiles, Map.take(stats, [:p50, :p95]))
     |> assign(:token_attribution, Logs.session_token_attribution(router, session_id))
   end
 
@@ -728,20 +783,125 @@ defmodule DodoRouterWeb.SessionLive.Show do
     |> assign(:voice_only, voice_only)
     |> assign(:session_path, path)
     |> assign(:timeline_ids, ids)
-    |> stream_newest_first(rows, keep)
+    |> assign(:activity, activity_points(rows))
+    |> stream_page(rows, keep)
   end
 
-  defp stream_newest_first(socket, rows, 0) do
+  defp stream_page(%{assigns: %{oldest: true}} = socket, rows, keep) do
+    stream(socket, :session_rows, Enum.drop(rows, keep), reset: keep == 0)
+  end
+
+  defp stream_page(socket, rows, 0) do
     stream(socket, :session_rows, Enum.reverse(rows), reset: true)
   end
 
-  defp stream_newest_first(socket, rows, keep) do
+  defp stream_page(socket, rows, keep) do
     # LiveView prepends each new row at zero, reversing the batch.
     stream(socket, :session_rows, Enum.drop(rows, keep), at: 0)
   end
 
-  defp session_path(router, session_id, page, view) do
-    query = if page > 1, do: [page: page], else: []
+  # Only compact chart data lives in assigns. The stream owns the request bodies.
+  defp activity_points(rows) do
+    Enum.map(rows, fn %{log: log, index: i} ->
+      %{
+        id: log.id,
+        index: i,
+        status: log.status,
+        cost: log.estimated_cost_usd && decimal_float(log.estimated_cost_usd),
+        context: log.prompt_tokens,
+        latency: log.latency_ms,
+        cache: log.cache_read_tokens,
+        model: log.final_model,
+        tools: log.tools_invoked || []
+      }
+    end)
+  end
+
+  defp activity(assigns) do
+    changes =
+      assigns.points
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.flat_map(fn [prev, point] ->
+        if prev.model != point.model && is_binary(point.model), do: [point], else: []
+      end)
+
+    assigns = assign(assigns, :switches, changes)
+
+    assigns =
+      assign(
+        assigns,
+        :series,
+        for(
+          {key, label} <- [
+            cost: "Cost",
+            context: "Input",
+            latency: "Latency",
+            cache: "Cache read"
+          ],
+          values = Enum.map(assigns.points, &Map.fetch!(&1, key)),
+          Enum.any?(values, &is_number/1),
+          do: {key, label, Enum.max(Enum.reject(values, &is_nil/1))}
+        )
+      )
+
+    ~H"""
+    <details
+      :if={@series != []}
+      class="mb-5 rounded-xl bg-base-100 border border-base-300 p-4"
+      id="session-activity"
+    >
+      <summary class="cursor-pointer text-sm font-semibold">
+        Session activity
+        <span class="font-normal text-base-content/60">· This page, earliest to latest</span>
+      </summary>
+      <div
+        :for={{key, label, peak} <- @series}
+        class="mt-3 grid grid-cols-[6rem_1fr] items-center gap-3 text-xs"
+      >
+        <span>
+          {label}<br /><span class="text-base-content/60">Max {point_value(key, peak)}</span>
+        </span>
+        <div class="flex h-12 items-end gap-px border-b border-base-300">
+          <a
+            :for={p <- @points}
+            href={"#turn-#{p.id}"}
+            title={"##{p.index} · #{p.model} · #{point_value(key,Map.fetch!(p,key))} · #{p.status} #{Enum.join(p.tools,", ")}"}
+            class="flex h-full min-w-0 flex-1 items-end hover:bg-primary/10"
+          >
+            <span
+              :if={is_number(Map.fetch!(p, key))}
+              class={[
+                "block w-full rounded-t-sm",
+                case p.status do
+                  "error" -> "bg-error"
+                  "fallback" -> "bg-warning"
+                  _ -> "bg-primary/60"
+                end
+              ]}
+              style={"height: #{if peak > 0,do: max(4,round(Map.fetch!(p,key)/peak*100)),else: 4}%"}
+            >
+            </span>
+          </a>
+        </div>
+      </div>
+      <p class="mt-3 text-xs text-base-content/60">
+        <a :for={p <- @switches} class="mr-3 text-primary hover:underline" href={"#turn-#{p.id}"}>
+          #{p.index} switched to {p.model}
+        </a>
+        Select a bar to open an exchange. Amber marks recovery and red marks failure. Gaps indicate missing data.
+      </p>
+    </details>
+    """
+  end
+
+  defp point_value(_, nil), do: "Unavailable"
+  defp point_value(:cost, n), do: format_usd(n)
+  defp point_value(:latency, n), do: Charts.format_ms(n)
+  defp point_value(_, n), do: "#{Charts.format_compact(n)} tokens"
+
+  defp session_path(router, session_id, page, view, oldest) do
+    params = if oldest, do: [order: "oldest"], else: []
+    query = if page > 1, do: params ++ [page: page], else: params
     query = if view == "events", do: query ++ [view: "events"], else: query
     ~p"/routers/#{router.id}/sessions/#{session_id}?#{query}"
   end
@@ -754,27 +914,6 @@ defmodule DodoRouterWeb.SessionLive.Show do
   end
 
   defp page_number(_), do: 1
-
-  # A session is small enough that a per-session DB percentile query is
-  # overkill — the logs are already loaded for the timeline, so the
-  # percentiles are computed from those in memory (nearest-rank method).
-  defp latency_percentiles(logs) do
-    latencies =
-      logs
-      |> Enum.map(&Map.get(&1, :latency_ms))
-      |> Enum.filter(&is_number/1)
-      |> Enum.sort()
-
-    %{p50: percentile(latencies, 0.50), p95: percentile(latencies, 0.95)}
-  end
-
-  defp percentile([], _p), do: nil
-
-  defp percentile(sorted, p) do
-    count = length(sorted)
-    index = max(0, ceil(p * count) - 1)
-    Enum.at(sorted, index)
-  end
 
   # The classifier names the turn; the view also needs the turn *before* it —
   # the last one that still read its prefix back — to have something to diff
@@ -843,13 +982,33 @@ defmodule DodoRouterWeb.SessionLive.Show do
   end
 
   defp format_latency(nil), do: "Unavailable"
-  defp format_latency(ms), do: "#{round(ms)}ms"
+  defp format_latency(ms), do: Charts.format_ms(ms)
 
   defp status_badge_class("success"), do: "bg-success/20 text-success"
   defp status_badge_class("fallback"), do: "bg-warning/20 text-warning"
   defp status_badge_class("error"), do: "bg-error/20 text-error"
   defp status_badge_class("pending"), do: "bg-info/20 text-info"
   defp status_badge_class(_), do: "bg-base-300 text-base-content/60"
+
+  defp answer_preview(assigns) do
+    text =
+      case MessageNormalizer.parse_response_body(assigns.log.response_body) do
+        %{content: content} when is_binary(content) and content != "" ->
+          String.slice(content, 0, 500)
+
+        _ ->
+          nil
+      end
+
+    assigns = assign(assigns, :text, text)
+
+    ~H"""
+    <details :if={@text} class="px-4 pb-3 text-sm">
+      <summary class="cursor-pointer text-xs text-primary">Response preview</summary>
+      <p class="mt-2 whitespace-pre-wrap break-words">{@text}</p>
+    </details>
+    """
+  end
 
   defp last_message_preview(log) do
     if is_nil(Map.get(log, :request_body)) do

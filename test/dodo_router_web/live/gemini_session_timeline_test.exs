@@ -120,8 +120,8 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
 
     assert has_element?(view, "#turn-#{interrupted.id}", "Interrupted")
     assert has_element?(view, "#turn-#{interrupted.id}", "No transcript was captured")
-    assert has_element?(view, "a#turn-#{error.id}", "error")
-    assert has_element?(view, "a#turn-#{text.id}", "test-model")
+    assert has_element?(view, "article#turn-#{error.id}", "Failed")
+    assert has_element?(view, "article#turn-#{text.id}", "test-model")
   end
 
   test "older turns can be opened from a paged session and return to their page", ctx do
