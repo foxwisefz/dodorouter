@@ -11,7 +11,8 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     %{router: router, path: ~p"/routers/#{router.id}/sessions/voice"}
   end
 
-  test "turns and client text appear in observed order with local millisecond timestamps", ctx do
+  test "newest turns appear first and client text stays in observed order with local millisecond timestamps",
+       ctx do
     first = turn(ctx.router, %{"transcript" => %{"output" => "Earlier reply"}})
 
     latest =
@@ -33,7 +34,7 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     {:ok, view, _} = live(ctx.conn, ctx.path)
     assert has_element?(view, "h2", "Session conversation")
     assert has_element?(view, "#turn-#{first.id} h3", "Turn 1")
-    assert has_element?(view, "#turn-#{latest.id} h3", "Turn 2")
+    assert has_element?(view, "#session-timeline > #turn-#{latest.id}:first-child h3", "Turn 2")
 
     assert has_element?(
              view,
@@ -123,23 +124,26 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     assert has_element?(view, "a#turn-#{text.id}", "test-model")
   end
 
-  test "later turns can be opened from a paged session and return to their page", ctx do
+  test "older turns can be opened from a paged session and return to their page", ctx do
     setup = %{request_body: prompt(["Voice instructions"])}
-    for _ <- 1..100, do: turn(ctx.router, %{}, setup)
+    first = turn(ctx.router, %{}, setup)
+    for _ <- 2..100, do: turn(ctx.router, %{}, setup)
     last = turn(ctx.router, %{"transcript" => %{"output" => "Last answer"}}, setup)
     {:ok, view, _} = live(ctx.conn, ctx.path)
+    assert has_element?(view, "#session-timeline > #turn-#{last.id}:first-child h3", "Turn 101")
+    refute has_element?(view, "#turn-#{first.id}")
     assert has_element?(view, "a[href='#{ctx.path}?page=2']")
     {:ok, next_view, _} = live(ctx.conn, ctx.path <> "?page=2")
-    assert has_element?(next_view, "#turn-#{last.id} h3", "Turn 101")
-    assert has_element?(next_view, "#turn-#{last.id} details pre", "Voice instructions")
+    assert has_element?(next_view, "#turn-#{first.id} h3", "Turn 1")
+    assert has_element?(next_view, "#turn-#{first.id} details pre", "Voice instructions")
 
     assert has_element?(
              next_view,
-             "#turn-#{last.id} a[href='#{~p"/logs/#{last.id}?#{[return_to: ctx.path <> "?page=2#turn-#{last.id}"]}"}']"
+             "#turn-#{first.id} a[href='#{~p"/logs/#{first.id}?#{[return_to: ctx.path <> "?page=2#turn-#{first.id}"]}"}']"
            )
   end
 
-  test "a new audio-only turn appears after the reader's existing turn", ctx do
+  test "a new audio-only turn appears before the reader's existing turn", ctx do
     first = turn(ctx.router, %{"transcript" => %{"input" => "Hello"}})
     {:ok, view, _} = live(ctx.conn, ctx.path)
 
@@ -149,7 +153,7 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
       })
 
     assert has_element?(view, "#turn-#{first.id}", "Hello")
-    assert has_element?(view, "#turn-#{next.id} h3", "Turn 2")
+    assert has_element?(view, "#session-timeline > #turn-#{next.id}:first-child h3", "Turn 2")
     assert has_element?(view, "#turn-#{next.id}", "No transcript was captured")
     assert has_element?(view, "#turn-#{next.id}", "First reply audio received")
   end

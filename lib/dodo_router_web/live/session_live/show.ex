@@ -646,20 +646,25 @@ defmodule DodoRouterWeb.SessionLive.Show do
     session_id = socket.assigns.session_id
 
     stats = Logs.session_stats(router, session_id)
-    first_page = Logs.list_logs_by_session(router, session_id, limit: @per_page)
     pages = max(ceil(stats.request_count / @per_page), 1)
     page = min(socket.assigns.page, pages)
-    offset = (page - 1) * @per_page
+    # Page from the newest end, then process each page chronologically for
+    # cache comparisons, prompt changes and stable turn numbers.
+    page_logs = fn offset ->
+      router
+      |> Logs.list_logs_by_session(session_id, limit: @per_page, offset: offset, order: :desc)
+      |> Enum.reverse()
+    end
 
-    logs =
-      if page == 1,
-        do: first_page,
-        else: Logs.list_logs_by_session(router, session_id, limit: @per_page, offset: offset)
+    first_page = page_logs.(0)
+    skipped = (page - 1) * @per_page
+    logs = if page == 1, do: first_page, else: page_logs.(skipped)
+    offset = max(stats.request_count - skipped - length(logs), 0)
 
     session_name =
-      case first_page do
-        [first | _] -> first.session_name
-        _ -> nil
+      case List.last(first_page) do
+        nil -> nil
+        latest -> latest.session_name
       end
 
     # A turn can finish between the Activity snapshot and the database read.
@@ -723,7 +728,16 @@ defmodule DodoRouterWeb.SessionLive.Show do
     |> assign(:voice_only, voice_only)
     |> assign(:session_path, path)
     |> assign(:timeline_ids, ids)
-    |> stream(:session_rows, Enum.drop(rows, keep), reset: !same_order?)
+    |> stream_newest_first(rows, keep)
+  end
+
+  defp stream_newest_first(socket, rows, 0) do
+    stream(socket, :session_rows, Enum.reverse(rows), reset: true)
+  end
+
+  defp stream_newest_first(socket, rows, keep) do
+    # LiveView prepends each new row at zero, reversing the batch.
+    stream(socket, :session_rows, Enum.drop(rows, keep), at: 0)
   end
 
   defp session_path(router, session_id, page, view) do

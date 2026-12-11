@@ -186,6 +186,16 @@ defmodule DodoRouterWeb.SessionLiveTest do
       assert html =~ session_id
     end
 
+    test "new text exchanges appear at the top", %{conn: conn, router: router} do
+      LogsFixtures.log_with_session(router, "chat")
+      latest = LogsFixtures.log_with_session(router, "chat")
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions/chat")
+      assert has_element?(view, "#session-timeline > a#turn-#{latest.id}:first-child")
+
+      incoming = LogsFixtures.log_with_session(router, "chat")
+      assert has_element?(view, "#session-timeline > a#turn-#{incoming.id}:first-child")
+    end
+
     test "shows session name from logs", %{conn: conn, router: router} do
       session_id = "test-session"
       session_name = "My Test Session"

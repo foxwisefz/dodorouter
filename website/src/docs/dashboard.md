@@ -65,7 +65,7 @@ For a Gemini Live turn, open **Conversation → System prompt** to read the inst
 
 ## Sessions & Recordings
 
-Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
+Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
 Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
 

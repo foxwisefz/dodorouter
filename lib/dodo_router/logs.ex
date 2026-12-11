@@ -976,15 +976,17 @@ defmodule DodoRouter.Logs do
   end
 
   @doc """
-  Lists all request logs belonging to a specific session.
+  Lists session requests chronologically, or newest first with `order: :desc`.
   """
   def list_logs_by_session(%Router{} = router, session_id, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
     offset = Keyword.get(opts, :offset, 0)
 
+    order = Keyword.get(opts, :order, :asc)
+
     from(l in RequestLog,
       where: l.router_id == ^router.id and l.session_id == ^session_id,
-      order_by: [asc: l.inserted_at, asc: l.id],
+      order_by: [{^order, l.inserted_at}, {^order, l.id}],
       limit: ^limit,
       offset: ^offset
     )
