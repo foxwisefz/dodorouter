@@ -24,6 +24,7 @@ defmodule DodoRouter.Application do
       DodoRouter.ShutdownListener,
       DodoRouterWeb.Telemetry,
       DodoRouter.Repo,
+      {AttestoPhoenix.Store.Sweeper, config: DodoRouter.AuthZ.server_config()},
       {DNSCluster, query: Application.get_env(:dodo_router, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: DodoRouter.PubSub},
       {Task.Supervisor, name: DodoRouter.KeyHealthTaskSupervisor},

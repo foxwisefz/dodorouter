@@ -31,6 +31,19 @@ Registering grants nothing on its own. A client gets no token until a signed-in 
 
 Any MCP client that speaks OAuth works — the endpoint is not Claude Code specific. Point it at the same URL.
 
+### Reconnecting after the OAuth upgrade
+
+An existing access token works until it expires. Earlier refresh tokens lack
+the issuer binding now required by DodoRouter. If a refresh returns
+`invalid_grant`, reconnect once in your MCP client and approve the desired
+routers and permissions again. Restart any sign-in that was open during the
+upgrade. New connections can refresh normally with `offline_access`.
+
+Clients must use the method they registered. Hosted clients use
+`client_secret_basic` or `client_secret_post`. Desktop clients can register
+a loopback HTTP callback with `none` and use PKCE. Explicit web registrations
+require HTTPS callbacks. Send OAuth form parameters once each.
+
 ### Claude web and desktop
 
 Add a custom connector with URL `https://api.dodorouter.com/mcp`. Choose

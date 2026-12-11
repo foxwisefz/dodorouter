@@ -70,6 +70,11 @@ Call `GET /health` to check the database connection. A healthy instance returns 
 
 ## Production environment variables
 
+When upgrading an existing MCP installation, follow the
+[stopped OAuth migration procedure](/docs/deployment/#upgrading-mcp-authorization)
+before starting the new version. All nodes need the same stable
+`SECRET_KEY_BASE` for session cookies and refresh retry encryption.
+
 If you enable Stripe billing, set `STRIPE_WEBHOOK_SECRET` to the signing secret
 for `POST /webhooks/stripe`. Missing or invalid signatures and an unset or empty
 signing secret return HTTP 400. The webhook accepts subscription period ends

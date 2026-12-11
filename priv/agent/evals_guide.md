@@ -29,6 +29,11 @@ automatically**, leaving request headers empty. Hosted connectors can register
 with `client_secret_post` or `client_secret_basic`; public CLI clients use `none`
 with PKCE. A router's proxy API key is not a connector credential.
 
+If a refresh returns `invalid_grant` after the OAuth upgrade, ask the operator
+to reconnect the MCP client and approve its scopes and routers again. Use the
+authentication method selected at registration. Existing access tokens work
+until expiry.
+
 If Claude cannot register with the sign-in service, an older DodoRouter release
 may advertise `client_secret_post` while rejecting it, or fail to store the issued
 client secret correctly. Update the server and re-add the connector to register

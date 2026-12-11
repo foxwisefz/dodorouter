@@ -67,8 +67,10 @@ defmodule DodoRouterWeb.OAuthTransportTest do
   end
 
   test "a forwarded scheme from an untrusted peer is still refused", %{conn: conn} do
+    # Attesto reads the adapter peer even if a proxy plug rewrote remote_ip.
     conn =
-      %{conn | remote_ip: {203, 0, 113, 9}}
+      conn
+      |> Plug.Test.put_peer_data(%{Plug.Conn.get_peer_data(conn) | address: {203, 0, 113, 9}})
       |> put_req_header("x-forwarded-proto", "https")
       |> post_registration()
 

@@ -63,6 +63,13 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
+  # Keep rotation retries decryptable across nodes without reusing the
+  # session signing key directly.
+  config :attesto_phoenix,
+         :refresh_successor_secret,
+         :crypto.mac(:hmac, :sha256, secret_key_base, "dodo_router/oauth/refresh-successor/v1")
+         |> Base.url_encode64(padding: false)
+
   host = System.get_env("PHX_HOST") || "example.com"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
@@ -145,4 +152,9 @@ if config_env() == :prod do
     issuer: attesto_issuer,
     audience: attesto_audience,
     trusted_proxies: attesto_trusted_proxies
+else
+  config :attesto_phoenix,
+         :refresh_successor_secret,
+         :crypto.hash(:sha256, "local-only/#{config_env()}/refresh-successor")
+         |> Base.url_encode64()
 end

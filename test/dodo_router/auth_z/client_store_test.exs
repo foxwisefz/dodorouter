@@ -3,6 +3,18 @@ defmodule DodoRouter.AuthZ.ClientStoreTest do
 
   alias DodoRouter.AuthZ.{Client, ClientStore}
 
+  test "only public clients can omit their registered authentication method" do
+    assert ClientStore.client_auth_method(%Client{public: true}) == "none"
+    assert is_nil(ClientStore.client_auth_method(%Client{public: false}))
+
+    assert is_nil(
+             ClientStore.client_auth_method(%Client{
+               public: false,
+               metadata: %{"token_endpoint_auth_method" => "none"}
+             })
+           )
+  end
+
   test "verifies the hash issued by dynamic client registration" do
     secret = "client-secret"
     client = %Client{public: false, client_secret_hash: Attesto.Secret.hash(secret)}

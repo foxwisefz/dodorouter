@@ -52,6 +52,8 @@ config :dodo_router, AttestoPhoenix.Config,
   ],
   code_store: AttestoPhoenix.Store.EctoCodeStore,
   refresh_store: AttestoPhoenix.Store.EctoRefreshStore,
+  # Connections made before issuer binding must reauthorize once.
+  bind_unbound_refresh_families: :reject,
   nonce_store: AttestoPhoenix.Store.EctoNonceStore,
   replay_check: {AttestoPhoenix.Store.EctoReplayCheck, :check_and_record},
   par_store: AttestoPhoenix.Store.EctoPARStore,
@@ -75,10 +77,15 @@ config :dodo_router, AttestoPhoenix.Config,
   # way it can connect at all. Registering grants nothing on its own: a client
   # gets no token until a signed-in user completes consent.
   registration_enabled: true,
+  # Desktop MCP clients omit application_type when registering a loopback callback.
+  registration_default_application_type: "native",
   # Use one explicit policy for discovery, registration and token exchange.
   # Attesto's defaults advertise client_secret_post but reject it at DCR;
   # hosted connectors can use it, while CLI clients use none + PKCE.
   token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
+  client_auth_method: {DodoRouter.AuthZ.ClientStore, :client_auth_method},
+  client_auth_method_validation: :boot,
   register_client: {DodoRouter.AuthZ.RegistrationStore, :register_client},
   unregister_client: {DodoRouter.AuthZ.RegistrationStore, :unregister_client},
   client_registration_access_token_hash:

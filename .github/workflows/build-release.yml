@@ -133,7 +133,7 @@ jobs:
             grep -Fq "{${1},\"${2}." "${FROMTO}.rel" &&
               grep -Fq "{${1},\"${3}." "$TARGET_DIR/dodo_router.rel"
           }
-          if crosses_major decimal 2 3 || crosses_major hackney 1 4; then
+          if crosses_major decimal 2 3 || crosses_major hackney 1 4 || crosses_major attesto_phoenix 2 5; then
             touch "$TARGET_DIR/full-install-required"
             echo "::notice::Dependency upgrade requires Force full install for v${CURR_VERSION}."
             exit 0

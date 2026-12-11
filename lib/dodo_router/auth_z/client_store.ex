@@ -53,6 +53,16 @@ defmodule DodoRouter.AuthZ.ClientStore do
   @impl true
   def client_redirect_uris(%Client{redirect_uris: uris}), do: uris
 
+  # Registration metadata is persisted by RegistrationStore. Legacy public
+  # registrations have no secret. Never guess a confidential client's method.
+  @impl true
+  def client_auth_method(%Client{public: true}), do: "none"
+
+  def client_auth_method(%Client{metadata: %{"token_endpoint_auth_method" => method}})
+      when method in ["client_secret_basic", "client_secret_post"], do: method
+
+  def client_auth_method(_), do: nil
+
   @impl true
   def client_public?(%Client{public: public}), do: public
 

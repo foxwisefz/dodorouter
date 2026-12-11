@@ -84,6 +84,24 @@ fix, the list is `client_secret_basic`, `client_secret_post`, and `none`.
 Previously broken confidential clients need a fresh registration: remove and
 re-add the connector after upgrading.
 
+## Upgrading MCP authorization
+
+The AttestoPhoenix 2 to 5 transition requires **Force full install**.
+Back up PostgreSQL and schedule downtime. Drain any additional instances
+and stop all OAuth writers before applying the eight migrations from
+`20261211212915` through `20261211212925`. The deploy workflow stops the
+managed service before running pending OAuth migrations with the new
+release. Do not run a mixed-version cluster. If migration fails, keep the
+service stopped while investigating. Some schema changes cannot be safely
+reversed after new tokens have been issued.
+
+Keep the issuer, audience, OAuth signing key and `SECRET_KEY_BASE` stable.
+The last value also derives the key for encrypted refresh retry state.
+After startup, verify discovery, registration, consent, a tool call and a
+token refresh. Old access tokens remain valid until expiry. Clients then
+[reconnect once](/docs/agent-access/#reconnecting-after-the-oauth-upgrade).
+Leave older refresh tokens without issuer bindings unmodified.
+
 ## Upgrading to multiple router API keys
 
 For migration `20260925222451_create_router_api_keys`, stop all application instances, run migrations, then start the new release. This transition needs a restart rather than a hot or rolling upgrade: the old release can create or regenerate a key after the migration has copied the existing credentials, leaving the new key out of the new table.

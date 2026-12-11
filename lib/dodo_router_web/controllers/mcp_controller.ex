@@ -333,6 +333,15 @@ defmodule DodoRouterWeb.MCPController do
     |> json(%{jsonrpc: "2.0", id: id, result: Map.put_new(result, :serverInfo, @server_info)})
   end
 
+  # Attesto now rejects foreign origins before dispatch. Keep the JSON-RPC
+  # error envelope for that case and the OAuth JSON challenge for others.
+  @doc false
+  def auth_error(conn, 403, %{"error" => "forbidden_origin"}) do
+    rpc_error(conn, 403, nil, @invalid_request, "Origin is not allowed for this endpoint.")
+  end
+
+  def auth_error(conn, status, body), do: conn |> put_status(status) |> json(body) |> halt()
+
   defp rpc_error(conn, status, id, code, message, data \\ nil) do
     error = %{code: code, message: message}
     error = if data, do: Map.put(error, :data, data), else: error

@@ -58,12 +58,21 @@ defmodule DodoRouterWeb.Endpoint do
     # Proxy requests carry base64 images (Claude Code screenshots etc.) and
     # easily exceed Plug's 8MB default; Anthropic itself accepts up to ~32MB.
     length: 50_000_000,
+    body_reader: {__MODULE__, :read_body, []},
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride
   plug Plug.Head
   plug Plug.Session, @session_options
   plug DodoRouterWeb.Router
+
+  # Analyze OAuth parameters before Plug collapses duplicate keys. Keep
+  # large proxy payloads on the normal streaming reader.
+  @doc false
+  def read_body(%{path_info: ["oauth" | _]} = conn, opts),
+    do: AttestoPhoenix.DuplicateParameterGuard.read_body(conn, opts)
+
+  def read_body(conn, opts), do: Plug.Conn.read_body(conn, opts)
 
   defp quiet_health_checks(%{request_path: "/health"} = conn, _opts) do
     Logger.disable(self())

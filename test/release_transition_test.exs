@@ -28,7 +28,11 @@ defmodule DodoRouter.ReleaseTransitionTest do
   end
 
   test "the dependency transition produces a restart marker instead of a broken relup", ctx do
-    for {name, old, new} <- [{"decimal", "2.4.1", "3.2.1"}, {"hackney", "1.25.0", "4.12.5"}] do
+    for {name, old, new} <- [
+          {"decimal", "2.4.1", "3.2.1"},
+          {"hackney", "1.25.0", "4.12.5"},
+          {"attesto_phoenix", "2.12.0", "5.4.0"}
+        ] do
       assert {_, 0} = build(ctx, name, old, new)
       assert File.exists?(Path.join([ctx.tmp_dir, ctx.target, "full-install-required"]))
       refute File.exists?(Path.join(ctx.tmp_dir, "relup"))

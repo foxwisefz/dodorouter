@@ -23,7 +23,9 @@ defmodule DodoRouter.AuthZFixtures do
       claims: %{"client_id" => client_id}
     }
 
-    {:ok, token} = Attesto.Token.mint(attesto_config(), principal, [])
+    {:ok, token} =
+      Attesto.Token.mint(attesto_config(), principal, Keyword.take(opts, [:audience]))
+
     token.access_token
   end
 

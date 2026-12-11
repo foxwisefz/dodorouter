@@ -65,6 +65,9 @@ defmodule DodoRouterWeb.Router do
     plug AttestoMCP.Plug.Authenticate,
       config: &DodoRouter.AuthZ.resource_config/0,
       resource_path: "/mcp",
+      allowed_origins: Application.compile_env(:dodo_router, :mcp_allowed_origins, []),
+      send_error: {DodoRouterWeb.MCPController, :auth_error},
+      resource_audience: {DodoRouter.AuthZ, :resource_audience},
       origin: {DodoRouter.AuthZ, :resource_origin}
 
     plug DodoRouterWeb.Plugs.OAuthPrincipal

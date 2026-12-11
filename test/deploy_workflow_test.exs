@@ -122,6 +122,43 @@ defmodule DodoRouter.DeployWorkflowTest do
     assert {_, 0} = run.(true, true)
   end
 
+  test "pending OAuth migrations require an explicit stopped install", ctx do
+    output = Path.join(ctx.tmp_dir, "preflight")
+    dir = Path.join(ctx.tmp_dir, "dodo_router/lib/dodo_router-0.1.154/priv/repo/migrations")
+    File.mkdir_p!(dir)
+    File.touch!(Path.join(dir, "20261211212925_upgrade_attesto_phoenix_to_4_19.exs"))
+
+    {_, 0} =
+      System.cmd("tar", ["czf", "dodo_router-0.1.154.tar.gz", "dodo_router"], cd: ctx.tmp_dir)
+
+    script =
+      ctx.steps["Check pending migrations"]["run"]
+      |> String.replace("/tmp/release", ctx.tmp_dir)
+      |> String.replace("${{ steps.version.outputs.version }}", "0.1.154")
+
+    run = fn state, force ->
+      File.write!(output, "")
+
+      command =
+        script
+        |> String.replace("${{ inputs.full_install }}", to_string(force))
+        |> String.replace(~r/\$\{\{ [^}]+ \}\}/, "test")
+
+      {_, status} =
+        System.cmd("bash", ["-e", "-c", "ssh() { echo \"$STATE\"; }\n" <> command],
+          env: [{"STATE", state}, {"GITHUB_OUTPUT", output}],
+          stderr_to_stdout: true
+        )
+
+      {status, File.read!(output)}
+    end
+
+    assert {1, _} = run.("oauth_pending", false)
+    assert {0, "stop_first=true\n"} = run.("oauth_pending", true)
+    assert {0, "stop_first=false\n"} = run.("oauth_ready", false)
+    assert {1, _} = run.("unknown", false)
+  end
+
   defp stub(dir, name, script) do
     path = Path.join(dir, name)
     File.write!(path, "#!/usr/bin/env bash\nset -eu\n" <> script)
