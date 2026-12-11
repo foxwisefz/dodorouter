@@ -197,6 +197,10 @@ defmodule DodoRouterWeb.LogLive.Index do
     end
   end
 
+  def handle_info({:log_pending_removed, %{request_id: request_id}}, socket) do
+    {:noreply, remove_pending(socket, request_id)}
+  end
+
   def handle_info({:log_pending_update, update}, socket) do
     case socket.assigns.pending_by_request[update.request_id] do
       nil ->

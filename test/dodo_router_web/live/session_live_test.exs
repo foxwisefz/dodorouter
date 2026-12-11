@@ -14,6 +14,34 @@ defmodule DodoRouterWeb.SessionLiveTest do
   end
 
   describe "Index" do
+    test "a Gemini session can be opened while its first turn is running", %{
+      conn: conn,
+      router: router
+    } do
+      path = ~p"/routers/#{router.id}/sessions"
+      {:ok, view, _} = live(conn, path)
+      id = Ecto.UUID.generate()
+
+      pending = %{
+        request_id: id,
+        router_id: router.id,
+        session_id: "live-voice",
+        call_type: "realtime",
+        final_provider: "google",
+        inserted_at: DateTime.utc_now()
+      }
+
+      DodoRouter.Activity.request_started(router.id, id, pending)
+      send(view.pid, {:log_pending, pending})
+      assert has_element?(view, "a[href='#{path}/live-voice']", "In flight")
+      {:ok, reopened, _} = live(conn, path)
+      assert has_element?(reopened, "a[href='#{path}/live-voice']", "In flight")
+      DodoRouter.Activity.request_completed(router.id, id)
+      LogsFixtures.log_with_session(router, "live-voice", %{request_id: id})
+      assert has_element?(view, "a[href='#{path}/live-voice']", "1 request")
+      refute has_element?(view, "a[href='#{path}/live-voice']", "In flight")
+    end
+
     test "shows sessions list", %{conn: conn, router: router} do
       session_id = "session-#{System.unique_integer([:positive])}"
       LogsFixtures.log_with_session(router, session_id)

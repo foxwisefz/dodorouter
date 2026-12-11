@@ -59,7 +59,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "Realtime rows report OpenAI Realtime or Gemini Live turns and setup failures. " <>
+          "Realtime rows report saved OpenAI Realtime or Gemini Live turns and setup failures. In-flight Gemini turns appear in the dashboard. " <>
           "Use session_id and provider (openai or google) to find them. Voice turns cannot be replayed. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>

@@ -121,6 +121,53 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       refute html =~ "claude-opus-4-8"
     end
 
+    test "recent logs exclude playground calls at mount and while viewing", %{
+      conn: conn,
+      router: router
+    } do
+      id = Ecto.UUID.generate()
+
+      pending =
+        DodoRouter.Logs.PendingLog.build(
+          router,
+          id,
+          %{provider: "google", model: "gemini-live"},
+          true,
+          "playground"
+        )
+
+      DodoRouter.Activity.request_started(router.id, id, pending)
+      assert [_] = DodoRouter.Activity.list_pending([router.id])
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}")
+      refute has_element?(view, "#recent_logs-#{id}")
+      send(view.pid, {:log_pending, pending})
+      refute has_element?(view, "#recent_logs-#{id}")
+      LogsFixtures.log_fixture(router, %{request_id: id, traffic_type: "playground"})
+      refute has_element?(view, "#recent_logs-#{id}")
+    end
+
+    test "pending cleanup after completion preserves the saved turn", %{
+      conn: conn,
+      router: router
+    } do
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}")
+      id = Ecto.UUID.generate()
+
+      pending =
+        DodoRouter.Logs.PendingLog.build(
+          router,
+          id,
+          %{provider: "google", model: "gemini-live"},
+          true
+        )
+
+      send(view.pid, {:log_pending, pending})
+      LogsFixtures.log_fixture(router, %{request_id: id, call_type: "realtime"})
+      assert has_element?(view, "#recent_logs-#{id}", "success")
+      send(view.pid, {:log_pending_removed, %{request_id: id, router_id: router.id}})
+      assert has_element?(view, "#recent_logs-#{id}", "success")
+    end
+
     test "shows router details", %{conn: conn, router: router} do
       {:ok, _live, html} = live(conn, ~p"/routers/#{router.id}")
 

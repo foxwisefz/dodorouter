@@ -95,6 +95,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
       {:ok, msg} when is_map(msg) ->
         with {:ok, state} <- RealtimeRelay.forward({opcode, data}, state) do
+          state = if client_turn_frame?(msg), do: start_turn(state), else: state
           timeline = GeminiLiveTimeline.forwarded(timeline(state), msg)
           {:ok, Map.put(state, :timeline, timeline)}
         end
@@ -103,6 +104,25 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:stop, :normal, {1007, "Expected a Gemini Live JSON message."}, state}
     end
   end
+
+  defp client_turn_frame?(msg) do
+    Enum.any?(
+      ~w(clientContent client_content realtimeInput realtime_input toolResponse tool_response),
+      fn key ->
+        is_map(msg[key]) and map_size(msg[key]) > 0
+      end
+    )
+  end
+
+  defp start_turn(%{request_id: id} = state) when is_binary(id), do: state
+
+  defp start_turn(%{on_turn: {start, _finish}} = state) do
+    id = Ecto.UUID.generate()
+    start.(id)
+    Map.put(state, :request_id, id)
+  end
+
+  defp start_turn(state), do: state
 
   @impl true
   def handle_info(_message, nil), do: {:ok, nil}
@@ -129,7 +149,11 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     observe_audio? =
       !timeline(state).audio? and String.contains?(data, ["inlineData", "inline_data"])
 
-    if observe_audio? or String.contains?(data, @observed_fields) do
+    observe_start? =
+      is_nil(Map.get(state, :request_id)) and
+        String.contains?(data, ["serverContent", "server_content", "toolCall", "tool_call"])
+
+    if observe_start? or observe_audio? or String.contains?(data, @observed_fields) do
       at = GeminiLiveTimeline.clock()
 
       with {:ok, message} when is_map(message) <- Jason.decode(data) do
@@ -162,6 +186,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     usage = if is_map(usage), do: usage, else: state.usage
     content = message["serverContent"] || message["server_content"]
     content = if is_map(content), do: content, else: %{}
+    complete? = (content["turnComplete"] || content["turn_complete"]) == true
+
+    state =
+      if !complete? and
+           (map_size(content) > 0 or is_map(message["toolCall"] || message["tool_call"])),
+         do: start_turn(state),
+         else: state
+
     interrupted = state.interrupted or content["interrupted"] == true
     input = transcript_text(content["inputTranscription"] || content["input_transcription"])
     output = transcript_text(content["outputTranscription"] || content["output_transcription"])
@@ -173,11 +205,12 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
     timeline = GeminiLiveTimeline.received(timeline(state), content, input, output, at)
 
-    if (content["turnComplete"] || content["turn_complete"]) == true do
+    if complete? do
       status = if interrupted, do: "interrupted", else: "completed"
-      report_turn(state.on_turn, normalize_keys(usage), status, transcript, timeline, at)
+      report_turn(state, normalize_keys(usage), status, transcript, timeline, at)
 
       Map.merge(state, %{
+        request_id: nil,
         usage: nil,
         interrupted: false,
         transcript: %{},
@@ -193,9 +226,20 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     end
   end
 
-  defp report_turn(on_turn, usage, status, transcript, timeline, at) do
+  defp report_turn(%{on_turn: on_turn} = state, usage, status, transcript, timeline, at) do
     # Before a hot upgrade a socket may have a usage-only or transcript-only reporter.
     cond do
+      is_tuple(on_turn) ->
+        {_start, finish} = on_turn
+
+        finish.(
+          Map.get(state, :request_id) || Ecto.UUID.generate(),
+          usage,
+          status,
+          VoiceTranscript.finish(transcript),
+          GeminiLiveTimeline.finish(timeline, at)
+        )
+
       is_function(on_turn, 2) ->
         on_turn.(usage, status)
 

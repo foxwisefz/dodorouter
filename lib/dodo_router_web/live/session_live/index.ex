@@ -2,6 +2,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
   use DodoRouterWeb, :live_view
 
   alias DodoRouter.Logs
+  alias DodoRouter.Activity
   alias DodoRouter.Routers
 
   @impl true
@@ -15,6 +16,12 @@ defmodule DodoRouterWeb.SessionLive.Index do
     socket =
       socket
       |> assign(:router, router)
+      |> assign(
+        :pending,
+        Activity.list_pending([router.id])
+        |> Enum.filter(&voice_session?/1)
+        |> Map.new(&{&1.request_id, &1.session_id})
+      )
       |> assign(:page_title, "Sessions — #{router.slug}")
       |> apply_action(params)
 
@@ -31,16 +38,37 @@ defmodule DodoRouterWeb.SessionLive.Index do
   end
 
   @impl true
-  def handle_info({:log_created, _log}, socket) do
+  def handle_info({:log_created, log}, socket) do
     # Refresh the current page when new logs come in, keeping the reader on
     # whatever page they're on rather than snapping them back to page 1.
-    {:noreply, refetch_sessions(socket)}
+    {:noreply,
+     socket |> update(:pending, &Map.delete(&1, Map.get(log, :request_id))) |> refetch_sessions()}
   end
+
+  def handle_info({:log_pending, log}, socket) do
+    if log.router_id == socket.assigns.router.id && voice_session?(log) do
+      {:noreply, update(socket, :pending, &Map.put(&1, log.request_id, log.session_id))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:log_pending_removed, %{request_id: id}}, socket),
+    do: {:noreply, update(socket, :pending, &Map.delete(&1, id))}
 
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do
+    counts = Enum.frequencies(Map.values(assigns.pending))
+
+    extra =
+      if assigns.page == 1,
+        do: Map.keys(Map.drop(counts, Enum.map(assigns.sessions, & &1.session_id))),
+        else: []
+
+    assigns = assign(assigns, active_counts: counts, active_sessions: Enum.sort(extra))
+
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div>
@@ -64,10 +92,19 @@ defmodule DodoRouterWeb.SessionLive.Index do
             <% else %>
               {pluralize(@session_count, "session")}
             <% end %>
+            <span :if={map_size(@pending) > 0}> recorded</span>
           </span>
         </div>
 
         <div class="space-y-3">
+          <.link
+            :for={id <- @active_sessions}
+            navigate={~p"/routers/#{@router.id}/sessions/#{id}"}
+            class="flex items-center justify-between gap-4 rounded-xl border border-base-300 bg-base-100 p-4"
+          >
+            <span class="font-mono text-sm break-all">{id}</span>
+            <span class="badge badge-info badge-soft">In flight · {@active_counts[id]}</span>
+          </.link>
           <%= for session <- @sessions do %>
             <a
               href={~p"/routers/#{@router.id}/sessions/#{session.session_id}"}
@@ -92,6 +129,9 @@ defmodule DodoRouterWeb.SessionLive.Index do
                   </div>
                 </div>
                 <div class="text-right text-sm text-base-content/60">
+                  <span :if={@active_counts[session.session_id]} class="badge badge-info badge-soft">
+                    In flight · {@active_counts[session.session_id]}
+                  </span>
                   <div>{pluralize(session.request_count, "request")}</div>
                   <.session_cost session={session} />
                   <div>{Calendar.strftime(session.last_activity, "%b %d, %H:%M")}</div>
@@ -100,7 +140,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
             </a>
           <% end %>
 
-          <%= if Enum.empty?(@sessions) do %>
+          <%= if Enum.empty?(@sessions) && @active_sessions == [] do %>
             <div class="text-center py-12 text-base-content/50">
               No sessions yet. Send requests with an
               <code class="bg-base-200 px-1 rounded">X-Session-Id</code>
@@ -169,6 +209,11 @@ defmodule DodoRouterWeb.SessionLive.Index do
   defp decimal_float(nil), do: 0.0
   defp decimal_float(%Decimal{} = d), do: Decimal.to_float(d)
   defp decimal_float(n) when is_number(n), do: n / 1
+
+  defp voice_session?(%{call_type: "realtime", final_provider: "google", session_id: id}),
+    do: is_binary(id) && id != ""
+
+  defp voice_session?(_), do: false
 
   defp apply_action(socket, params) do
     page = String.to_integer(params["page"] || "1")

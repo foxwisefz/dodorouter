@@ -49,6 +49,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
        ctx do
     add_step(ctx, @primary, "primary-provider-secret")
     add_step(ctx, @backup, "backup-provider-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
     session = "voice-session-7"
     headers = [{"x-session-id", session}, {"x-dodo-user-id", "listener"}, {"x-trace-id", "abc"}]
 
@@ -74,8 +75,20 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     send(backup, {:reply, {:binary, @setup_complete}})
     {client, [{:binary, @setup_complete}]} = receive_frames(client, :setup)
 
+    refute_received {:log_pending, _}
     {:ok, client} = RealtimeConnection.send_frame(client, {:text, @input})
     assert_receive {:upstream_frame, ^backup, :text, @input}, 2_000
+
+    assert_receive {:log_pending,
+                    %{
+                      request_id: request_id,
+                      call_type: "realtime",
+                      session_id: ^session,
+                      final_model: @backup
+                    }},
+                   1_000
+
+    assert [%{request_id: ^request_id}] = DodoRouter.Activity.list_pending([ctx.router.id])
 
     # Google can attach usage to a separate event, before the logical end of a turn.
     usage =
@@ -155,6 +168,9 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
     assert {:ok, %{total: 2, logs: logs}, _} =
              Tools.call(ctx.principal, "list_logs", %{"session_id" => session})
+
+    assert Repo.get_by!(RequestLog, request_id: request_id).total_tokens == 9
+    assert DodoRouter.Activity.list_pending([ctx.router.id]) == []
 
     assert Enum.sort(Enum.map(logs, &{&1.prompt_tokens, &1.completion_tokens, &1.total_tokens})) ==
              [{6, 3, 9}, {11, 0, 11}]
@@ -246,6 +262,41 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
         refute stored =~ secret
       end
     end
+  end
+
+  test "server-initiated and abandoned turns have independent pending lifetimes", ctx do
+    add_step(ctx, @primary, "provider-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+    headers = [{"x-goog-api-key", ctx.router_key}, {"x-trace-id", "abc"}]
+    {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, ~s({"setup":{}})})
+    provider = assert_provider_setup(%{}, @primary, "provider-secret", ctx.router_key)
+    send(provider, {:reply, {:text, @setup_complete}})
+    {client, _} = receive_frames(client, :setup)
+    usage = ~s({"usageMetadata":{"totalTokenCount":5}})
+    send(provider, {:reply, {:text, usage}})
+    {client, _} = receive_frames(client, {:frame, usage})
+    assert DodoRouter.Activity.list_pending([ctx.router.id]) == []
+
+    text = ~s({"server_content":{"model_turn":{"parts":[{"text":"Hello"}]}}})
+    send(provider, {:reply, {:text, text}})
+    {client, _} = receive_frames(client, {:frame, text})
+    assert_receive {:log_pending, %{request_id: first}}, 1_000
+
+    finish = ~s({"serverContent":{"interrupted":true,"turnComplete":true}})
+    send(provider, {:reply, {:text, finish}})
+    {client, _} = receive_frames(client, {:frame, finish})
+    assert_receive {:log_created, %{request_id: ^first}}, 1_000
+
+    hint = ~s({"client_content":{"turn_complete":false,"turns":[{"parts":[{"text":"context"}]}]}})
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, hint})
+    assert_receive {:log_pending, %{request_id: second} = pending}, 1_000
+    assert first != second
+    refute inspect(pending) =~ "context"
+    RealtimeConnection.close(client)
+    assert_receive {:log_pending_removed, %{request_id: ^second}}, 2_000
+    assert DodoRouter.Activity.list_pending([ctx.router.id]) == []
+    refute Repo.get_by(RequestLog, request_id: second)
   end
 
   test "accepts the Python SDK header and refuses audio sent before setup", ctx do

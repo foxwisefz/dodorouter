@@ -48,7 +48,7 @@ provider. For example, `list_logs { "session_id": "lesson-42", "provider": "goog
 returns that session's Google calls. A `realtime` row represents one finished
 voice turn. With `logs:read_bodies`, `get_log` returns the terminal status and
 reported usage in `response_body`. OpenAI reports `usage` at `response.done`.
-Gemini reports `usageMetadata` at `turnComplete`. Read
+The dashboard shows active Gemini turns while they are in flight. MCP lists a turn once its log has been saved. Gemini reports `usageMetadata` at `turnComplete`. Read
 `response_body.transcript.input` for the user's speech and
 `response_body.transcript.output` for the model's reply. Each side is optional.
 OpenAI input transcription is a client option. If the transcript arrives after
