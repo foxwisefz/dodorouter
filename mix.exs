@@ -102,7 +102,7 @@ defmodule DodoRouter.MixProject do
       {:logger_file_backend, "~> 0.0.14"},
       {:castle, "~> 0.3.1"},
       {:forecastle, "~> 0.1.3"},
-      {:stripity_stripe, "~> 3.2"}
+      {:stripity_stripe, "~> 3.3.3"}
     ]
   end
 
