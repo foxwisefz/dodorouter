@@ -1,55 +1,80 @@
 defmodule DodoRouterWeb.StripeWebhookHandler do
   @moduledoc """
-  Applies Stripe webhook events to local billing state.
+  Verifies Stripe deliveries before Plug.Parsers consumes the raw body.
 
-  Mounted via `Stripe.WebhookPlug` in the endpoint (before `Plug.Parsers`,
-  which would otherwise consume the raw body needed for signature
-  verification). Handlers are idempotent — they mirror the event's current
-  object state, so replays and out-of-order deliveries are harmless.
-
-  Unknown users are acknowledged (not errored): Stripe retries would not fix
-  them, and erroring keeps the event in Stripe's retry queue for days.
+  Stripe's generated subscription struct drops the top-level period end
+  sent by older webhook versions. Read the verified map to retain both formats.
   """
 
-  @behaviour Stripe.WebhookHandler
+  @behaviour Plug
 
+  import Plug.Conn
   require Logger
-
   alias DodoRouter.Billing
 
   @impl true
-  def handle_event(%Stripe.Event{type: "checkout.session.completed", data: %{object: session}}) do
-    if Billing.enabled?() do
-      case Billing.handle_checkout_completed(session) do
-        {:ok, _user} ->
-          :ok
+  def init(opts), do: opts
 
-        {:error, reason} ->
-          Logger.warning("stripe checkout.session.completed not applied: #{inspect(reason)}")
-          :ok
+  @impl true
+  def call(%{method: "POST", path_info: ["webhooks", "stripe"]} = conn, _) do
+    with secret when is_binary(secret) and secret != "" <- Billing.webhook_secret(),
+         [signature] <- get_req_header(conn, "stripe-signature"),
+         {:ok, payload, conn} <- read_body(conn) do
+      case Stripe.Webhook.construct_event(payload, signature, secret, response_as: :map) do
+        {:ok, %{"object" => "event", "type" => type, "data" => %{"object" => object}}}
+        when is_binary(type) and is_map(object) ->
+          :telemetry.span([:stripe, :webhook], %{event: type, handler_status: nil}, fn ->
+            if Billing.enabled?(), do: apply_event(type, object)
+            {:ok, %{event: type, handler_status: :ok}}
+          end)
+
+          halt(send_resp(conn, 200, "Webhook received."))
+
+        _ ->
+          reject(conn)
       end
     else
-      :ok
+      {:more, _, conn} -> reject(conn)
+      _ -> reject(conn)
     end
   end
 
-  def handle_event(%Stripe.Event{
-        type: "customer.subscription." <> _,
-        data: %{object: subscription}
-      }) do
-    if Billing.enabled?() do
-      case Billing.sync_subscription(subscription) do
-        {:ok, _user} ->
-          :ok
+  def call(%{path_info: ["webhooks", "stripe"]} = conn, _), do: reject(conn)
+  def call(conn, _), do: conn
 
-        {:error, reason} ->
-          Logger.warning("stripe subscription event not applied: #{inspect(reason)}")
-          :ok
-      end
-    else
-      :ok
-    end
+  defp reject(conn), do: halt(send_resp(conn, 400, "Bad request."))
+
+  defp apply_event("checkout.session.completed", session) do
+    Billing.handle_checkout_completed(%{
+      client_reference_id: session["client_reference_id"],
+      customer: session["customer"],
+      subscription: session["subscription"]
+    })
+    |> acknowledge()
   end
 
-  def handle_event(_event), do: :ok
+  defp apply_event(
+         "customer.subscription." <> _,
+         %{"id" => id, "customer" => customer, "status" => status} = subscription
+       )
+       when not is_nil(customer) do
+    Billing.sync_subscription(%{
+      id: id,
+      customer: customer,
+      status: status,
+      metadata: subscription["metadata"],
+      current_period_end: subscription["current_period_end"],
+      items: subscription["items"]
+    })
+    |> acknowledge()
+  end
+
+  defp apply_event(_, _), do: :ok
+
+  defp acknowledge({:ok, _}), do: :ok
+
+  # A retry won't link an unknown account.
+  defp acknowledge({:error, reason}) do
+    Logger.warning("stripe event not applied: #{inspect(reason)}")
+  end
 end

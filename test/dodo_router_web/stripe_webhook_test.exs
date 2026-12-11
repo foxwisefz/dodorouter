@@ -42,6 +42,37 @@ defmodule DodoRouterWeb.StripeWebhookTest do
     assert conn.status == 400
   end
 
+  test "rejects events when no signing secret is configured", %{conn: conn} do
+    config = Application.fetch_env!(:dodo_router, :billing)
+    on_exit(fn -> Application.put_env(:dodo_router, :billing, config) end)
+    Application.put_env(:dodo_router, :billing, Keyword.delete(config, :webhook_secret))
+    payload = event_payload("invoice.finalized", %{object: "invoice", id: "in_1"})
+    assert post_event(conn, payload, sign(payload, "")).status == 400
+  end
+
+  test "subscription item period ends survive signed webhook delivery", %{conn: conn} do
+    user = user_fixture()
+    period_end = System.os_time(:second) + 3600
+
+    payload =
+      event_payload("customer.subscription.updated", %{
+        object: "subscription",
+        id: "sub_items",
+        status: "active",
+        customer: %{object: "customer", id: "cus_items"},
+        metadata: %{user_id: user.id},
+        items: %{
+          object: "list",
+          data: [%{object: "subscription_item", current_period_end: period_end}]
+        }
+      })
+
+    assert post_event(conn, payload, sign(payload)).status == 200
+    saved = Repo.reload!(user)
+    assert saved.stripe_customer_id == "cus_items"
+    assert DateTime.to_unix(saved.subscription_current_period_end) == period_end
+  end
+
   test "checkout.session.completed links the user to the customer", %{conn: conn} do
     user = user_fixture()
 

@@ -69,9 +69,9 @@ defmodule DodoRouter.MixProject do
       # MCP endpoint before committing to it. Remove if the answer is no.
       # Dev-only: required by `mix attesto_phoenix.install` scaffolding.
       {:igniter, "~> 0.5", only: [:dev], runtime: false},
-      {:attesto, "~> 1.14"},
-      {:attesto_phoenix, "~> 2.12"},
-      {:attesto_mcp, "~> 1.1"},
+      {:attesto, "~> 2.39"},
+      {:attesto_phoenix, "~> 5.4"},
+      {:attesto_mcp, "~> 2.15"},
       {:phoenix, "~> 1.8.1"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
@@ -102,7 +102,7 @@ defmodule DodoRouter.MixProject do
       {:logger_file_backend, "~> 0.0.14"},
       {:castle, "~> 0.3.1"},
       {:forecastle, "~> 0.1.3"},
-      {:stripity_stripe, "~> 3.2"}
+      {:stripity_stripe, "~> 3.3.3"}
     ]
   end
 

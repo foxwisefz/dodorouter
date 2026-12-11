@@ -10,7 +10,7 @@ on:
         required: false
         type: string
       full_install:
-        description: 'Force full install (stop, replace, restart) instead of hot upgrade. Required when the release was built with a different OTP/ERTS than the running node.'
+        description: 'Stop, replace and restart. Required for OTP/ERTS changes and releases marked full-install-required.'
         required: false
         type: boolean
         default: false
@@ -151,19 +151,44 @@ jobs:
               echo "ERROR: Failed to download v${VERSION}"
               exit 1
             }
+            # An automatic fallback is not operator approval for this restart.
+            if [ "${{ inputs.full_install }}" != "true" ]; then
+              tar tzf "dodo_router-${VERSION}.tar.gz" > "contents-${VERSION}"
+              if grep -Fxq "dodo_router/releases/${VERSION}/full-install-required" "contents-${VERSION}"; then
+                echo "::error::v${VERSION} requires a restart. Rerun with Force full install during a maintenance window."
+                exit 1
+              fi
+            fi
           done
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check pending migrations
+        id: migrations
         if: steps.deploy_path.outputs.deploy_versions != ''
         run: |
-          echo "Checking pending migrations..."
-          ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+          # Check the target as well as the upgrade path. Missing intermediate
+          # archives can trigger an automatic full install without a marker.
+          VERSION="${{ steps.version.outputs.version }}"
+          tar tzf "/tmp/release/dodo_router-${VERSION}.tar.gz" > /tmp/release/target-contents
+          if ! grep -Fxq "dodo_router/lib/dodo_router-${VERSION}/priv/repo/migrations/20261211212925_upgrade_attesto_phoenix_to_4_19.exs" /tmp/release/target-contents; then
+            echo "stop_first=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Attesto 2.x writers cannot run during the refresh-store upgrade.
+          # A fresh install may have no running release to answer this check.
+          STATE=$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
             ${{ secrets.APP_DEPLOY_USER }}@${{ secrets.APP_DEPLOY_HOST }} \
-            "~/dodorouter/current/dodo_router/bin/dodo_router eval 'Ecto.Migrator.with_repo(DodoRouter.Repo, fn repo -> IO.inspect(Ecto.Migrator.migrations(repo)) end)'" || {
-            echo "WARNING: Could not check pending migrations"
-          }
+            "~/dodorouter/current/dodo_router/bin/dodo_router eval 'Ecto.Migrator.with_repo(DodoRouter.Repo, fn repo -> IO.puts(if 20261211212925 in Ecto.Migrator.migrated_versions(repo), do: :oauth_ready, else: :oauth_pending) end)'" || echo unknown)
+          if grep -Fxq oauth_ready <<< "$STATE"; then
+            echo "stop_first=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.full_install }}" = "true" ]; then
+            echo "stop_first=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::OAuth schema upgrade pending or unverified. Confirm the database state and select Force full install during maintenance."
+            exit 1
+          fi
 
       - name: Deploy to server
         if: steps.deploy_path.outputs.deploy_versions != ''
@@ -178,18 +203,20 @@ jobs:
               /tmp/release/dodo_router-${VERSION}.tar.gz \
               ${{ secrets.APP_DEPLOY_USER }}@${{ secrets.APP_DEPLOY_HOST }}:/tmp/dodo_router-${VERSION}.tar.gz
 
-            # Run the new release's migrations BEFORE stopping the old one:
-            # just the migration .exs files from the tarball, executed through
-            # the still-running release, so a failure leaves it serving. The
-            # in-place migrate below then re-runs as a no-op.
-            echo "Running v${VERSION} migrations before install..."
-            MIGRATIONS_DIR="/tmp/dodo_migrations/dodo_router/lib/dodo_router-${VERSION}/priv/repo/migrations"
-            ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
-              ${{ secrets.APP_DEPLOY_USER }}@${{ secrets.APP_DEPLOY_HOST }} \
-              "rm -rf /tmp/dodo_migrations && mkdir -p /tmp/dodo_migrations && tar xzf /tmp/dodo_router-${VERSION}.tar.gz -C /tmp/dodo_migrations dodo_router/lib/dodo_router-${VERSION}/priv/repo/migrations && ~/dodorouter/current/dodo_router/bin/dodo_router eval 'Ecto.Migrator.with_repo(DodoRouter.Repo, fn repo -> Ecto.Migrator.run(repo, ~s(${MIGRATIONS_DIR}), :up, all: true) end)' && rm -rf /tmp/dodo_migrations" || {
-              echo "ERROR: Database migration failed — aborting before install (old version untouched)"
-              exit 1
-            }
+            if [ "${{ steps.migrations.outputs.stop_first }}" != "true" ]; then
+              # Run the new release's migrations BEFORE stopping the old one:
+              # just the migration .exs files from the tarball, executed through
+              # the still-running release, so a failure leaves it serving. The
+              # in-place migrate below then re-runs as a no-op.
+              echo "Running v${VERSION} migrations before install..."
+              MIGRATIONS_DIR="/tmp/dodo_migrations/dodo_router/lib/dodo_router-${VERSION}/priv/repo/migrations"
+              ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+                ${{ secrets.APP_DEPLOY_USER }}@${{ secrets.APP_DEPLOY_HOST }} \
+                "rm -rf /tmp/dodo_migrations && mkdir -p /tmp/dodo_migrations && tar xzf /tmp/dodo_router-${VERSION}.tar.gz -C /tmp/dodo_migrations dodo_router/lib/dodo_router-${VERSION}/priv/repo/migrations && ~/dodorouter/current/dodo_router/bin/dodo_router eval 'Ecto.Migrator.with_repo(DodoRouter.Repo, fn repo -> Ecto.Migrator.run(repo, ~s(${MIGRATIONS_DIR}), :up, all: true) end)' && rm -rf /tmp/dodo_migrations" || {
+                echo "ERROR: Database migration failed — aborting before install (old version untouched)"
+                exit 1
+              }
+            fi
 
             # Stop current version, extract new version
             ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \

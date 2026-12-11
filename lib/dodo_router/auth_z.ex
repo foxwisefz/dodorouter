@@ -57,6 +57,9 @@ defmodule DodoRouter.AuthZ do
   """
   def principal_kinds, do: [Attesto.PrincipalKind.new("user", PrincipalStore.prefix())]
 
+  @doc "Check the exact configured audience, including any deployment-specific path."
+  def resource_audience(_conn), do: server_config().audience
+
   @doc """
   The resource server's own origin, for pinning URLs derived per request.
 

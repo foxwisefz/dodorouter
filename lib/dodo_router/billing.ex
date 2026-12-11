@@ -134,6 +134,9 @@ defmodule DodoRouter.Billing do
   defp period_end(%{items: %{data: [%{current_period_end: ts} | _]}}) when is_integer(ts),
     do: DateTime.from_unix!(ts)
 
+  defp period_end(%{items: %{"data" => [%{"current_period_end" => ts} | _]}}) when is_integer(ts),
+    do: DateTime.from_unix!(ts)
+
   defp period_end(_), do: nil
 
   defp subscription_data(user) do
@@ -163,6 +166,7 @@ defmodule DodoRouter.Billing do
   defp stripe_id(nil), do: nil
   defp stripe_id(id) when is_binary(id), do: id
   defp stripe_id(%{id: id}), do: id
+  defp stripe_id(%{"id" => id}), do: id
 
   defp stripe_client, do: Application.fetch_env!(:dodo_router, :stripe_client)
 

@@ -11,7 +11,7 @@ DodoRouter is a standard Phoenix 1.8 application backed by PostgreSQL. Source: [
 
 ## Prerequisites
 
-- Elixir 1.18 or later in the 1.x series with a matching Erlang/OTP. The project's CI uses Elixir 1.18 and OTP 27.
+- Elixir 1.18 or later in the 1.x series with Erlang/OTP 27 or later for Hackney 4. The project's CI uses Elixir 1.18 and OTP 27.
 - PostgreSQL (CI uses 16).
 - [mkcert](https://github.com/FiloSottile/mkcert) for the local development HTTPS listener.
 - An [Infisical](https://infisical.com) project (free tier is fine) — see the callout below, this is currently required, not optional
@@ -69,6 +69,16 @@ Call `GET /health` to check the database connection. A healthy instance returns 
 <span id="environment-variables"></span>
 
 ## Production environment variables
+
+When upgrading an existing MCP installation, follow the
+[stopped OAuth migration procedure](/docs/deployment/#upgrading-mcp-authorization)
+before starting the new version. All nodes need the same stable
+`SECRET_KEY_BASE` for session cookies and refresh retry encryption.
+
+If you enable Stripe billing, set `STRIPE_WEBHOOK_SECRET` to the signing secret
+for `POST /webhooks/stripe`. Missing or invalid signatures and an unset or empty
+signing secret return HTTP 400. The webhook accepts subscription period ends
+on the subscription itself or on its first item.
 
 Serve the dashboard over HTTPS. Production session and remember-me cookies carry `Secure` even when your reverse proxy connects to Phoenix over HTTP. Browsers using plain HTTP may return to the sign-in page after login.
 

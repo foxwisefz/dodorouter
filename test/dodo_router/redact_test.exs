@@ -14,7 +14,7 @@ defmodule DodoRouter.RedactTest do
 
     test "redacts sk- prefixed keys" do
       assert Redact.redact_secrets("sk-abcdefghij1234567890") == "[REDACTED]"
-      assert Redact.redact_secrets("key: sk-proj-abc123def456ghi789jkl") == "key: [REDACTED]"
+      assert Redact.redact_secrets("key: sk-" <> String.duplicate("X", 24)) == "key: [REDACTED]"
     end
 
     test "redacts JWTs" do
@@ -29,11 +29,11 @@ defmodule DodoRouter.RedactTest do
 
     test "redacts AWS access key IDs" do
       assert Redact.redact_secrets("AKIAIOSFODNN7EXAMPLE") == "[REDACTED]"
-      assert Redact.redact_secrets("ASIAXYZ123456789ABCD") == "[REDACTED]"
+      assert Redact.redact_secrets("ASIA" <> String.duplicate("X", 16)) == "[REDACTED]"
     end
 
     test "redacts Google API keys" do
-      assert Redact.redact_secrets("AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe") == "[REDACTED]"
+      assert Redact.redact_secrets("AIza" <> String.duplicate("X", 35)) == "[REDACTED]"
     end
 
     test "redacts GCP OAuth tokens" do

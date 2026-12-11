@@ -52,21 +52,22 @@ defmodule DodoRouterWeb.IdempotencyTest do
     router: router,
     api_key: api_key
   } do
-    first = chat(router, api_key, body("hello"), [{"idempotency-key", "meeting-3821-q7"}])
+    meeting_id = Ecto.UUID.generate()
+    first = chat(router, api_key, body("hello"), [{"idempotency-key", meeting_id}])
     assert %{"choices" => [%{"message" => %{"content" => content}}]} = json_response(first, 200)
     assert get_resp_header(first, "idempotent-replayed") == []
 
-    second = chat(router, api_key, body("hello"), [{"idempotency-key", "meeting-3821-q7"}])
+    second = chat(router, api_key, body("hello"), [{"idempotency-key", meeting_id}])
     assert %{"choices" => [%{"message" => %{"content" => ^content}}]} = json_response(second, 200)
     assert get_resp_header(second, "idempotent-replayed") == ["true"]
 
     # Two rows — the audit sees every served request — but the answer and
     # its cost exist exactly once.
     assert [original, replay] = logs(router)
-    assert original.idempotency_key == "meeting-3821-q7"
+    assert original.idempotency_key == meeting_id
     assert original.idempotent_replay_of_id == nil
 
-    assert replay.idempotency_key == "meeting-3821-q7"
+    assert replay.idempotency_key == meeting_id
     assert replay.idempotent_replay_of_id == original.id
     assert replay.total_tokens == 0
     assert Decimal.equal?(replay.estimated_cost_usd, 0)
@@ -83,7 +84,7 @@ defmodule DodoRouterWeb.IdempotencyTest do
            )
 
     assert %{status: "completed"} =
-             Repo.get_by(IdempotencyKey, router_id: router.id, key: "meeting-3821-q7")
+             Repo.get_by(IdempotencyKey, router_id: router.id, key: meeting_id)
   end
 
   test "a reused key with a different body is rejected, never served-anyway", %{

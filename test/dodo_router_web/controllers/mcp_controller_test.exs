@@ -235,6 +235,11 @@ defmodule DodoRouterWeb.MCPControllerTest do
     end
 
     @tag :capture_log
+    test "a valid token issued for a different resource is refused", %{conn: conn, user: user} do
+      token = AuthZFixtures.access_token(user, audience: "https://localhost/other")
+      assert rpc(conn, token, "tools/list").status == 401
+    end
+
     test "a foreign Origin is refused", %{conn: conn, token: token} do
       conn = rpc(conn, token, "tools/list", nil, origin: "https://evil.example")
 

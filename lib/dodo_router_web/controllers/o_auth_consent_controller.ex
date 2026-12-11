@@ -62,13 +62,12 @@ defmodule DodoRouterWeb.OAuthConsentController do
               |> Map.drop(~w(decision _csrf_token granted_scopes router_access granted_routers))
               |> Map.put("scope", Enum.join(granted ++ router_scopes, " "))
 
-            binding = ConsentGrant.binding_from_params(authorize_params, subject)
-
-            case consent_grant_store().mint(binding, @grant_ttl_seconds) do
-              {:ok, token} ->
-                query = authorize_params |> Map.put("consent_token", token) |> URI.encode_query()
-                redirect(conn, to: "/oauth/authorize?" <> query)
-
+            with {:ok, binding} <-
+                   ConsentGrant.safe_binding_from_params(authorize_params, subject),
+                 {:ok, token} <- consent_grant_store().mint(binding, @grant_ttl_seconds) do
+              query = authorize_params |> Map.put("consent_token", token) |> URI.encode_query()
+              redirect(conn, to: "/oauth/authorize?" <> query)
+            else
               {:error, _reason} ->
                 render_consent(conn, params, "Could not record that approval. Try again.")
             end

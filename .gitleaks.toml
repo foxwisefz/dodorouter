@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+# Only Phoenix's local signing defaults. Production requires SECRET_KEY_BASE.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)config/(dev|test)\.exs$''']
+regexTarget = "line"
+regexes = ['''^\s*secret_key_base: "[a-zA-Z0-9+/]{64}",?\s*$''']

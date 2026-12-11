@@ -65,7 +65,15 @@ commit before looking up the release. If production already serves the
 target version, a normal deploy skips installation and checks health. To target
 a specific published release, enter its version with or without the `v`
 prefix. Leave **Force full install** disabled for a normal hot upgrade.
-Enable it when required by an OTP/ERTS change. Confirm the running version
+Enable it when required by an OTP/ERTS change or when crossing the Decimal
+2 to 3 or Hackney 1 to 4 upgrade. Those dependency transitions require a
+restart. Schedule a maintenance window and expect a brief interruption.
+If a selected or intermediate release carries the `full-install-required`
+marker, deployment stops before migrations or installation unless you
+explicitly select **Force full install**. The build also marks releases
+when it cannot download the previous archive to generate upgrade instructions.
+Rerun with **Force full install** to install the target version directly.
+Later releases can use hot upgrades again. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
 
 OAuth configuration caches are cleared during the application's hot-upgrade
@@ -75,6 +83,24 @@ must agree with registration and token exchange. For the Claude registration
 fix, the list is `client_secret_basic`, `client_secret_post`, and `none`.
 Previously broken confidential clients need a fresh registration: remove and
 re-add the connector after upgrading.
+
+## Upgrading MCP authorization
+
+The AttestoPhoenix 2 to 5 transition requires **Force full install**.
+Back up PostgreSQL and schedule downtime. Drain any additional instances
+and stop all OAuth writers before applying the eight migrations from
+`20261211212915` through `20261211212925`. The deploy workflow stops the
+managed service before running pending OAuth migrations with the new
+release. Do not run a mixed-version cluster. If migration fails, keep the
+service stopped while investigating. Some schema changes cannot be safely
+reversed after new tokens have been issued.
+
+Keep the issuer, audience, OAuth signing key and `SECRET_KEY_BASE` stable.
+The last value also derives the key for encrypted refresh retry state.
+After startup, verify discovery, registration, consent, a tool call and a
+token refresh. Old access tokens remain valid until expiry. Clients then
+[reconnect once](/docs/agent-access/#reconnecting-after-the-oauth-upgrade).
+Leave older refresh tokens without issuer bindings unmodified.
 
 ## Upgrading to multiple router API keys
 

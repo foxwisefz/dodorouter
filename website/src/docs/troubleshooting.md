@@ -12,6 +12,14 @@ Start with the HTTP status and the endpoint your client called. If the request r
 
 ## Connection and authentication
 
+### MCP refresh returns `invalid_grant`
+
+[Reconnect the MCP client](/docs/agent-access/#reconnecting-after-the-oauth-upgrade)
+if its refresh token predates the OAuth upgrade. If a confidential client gets
+`invalid_client`, verify its registered authentication method. A client with
+no recorded method needs a new registration. Changing a router API key will
+not refresh an OAuth connection.
+
 ### 401 Invalid API key
 
 Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **API Keys** if you no longer have the secret. The key entered on **Providers** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).

@@ -89,6 +89,76 @@ defmodule DodoRouter.DeployWorkflowTest do
              plan(context, "0.1.152", "0.1.152", true)
   end
 
+  test "a marked intermediate release stops a hot deploy before installation", ctx do
+    path = "dodo_router/releases/0.1.153"
+    File.mkdir_p!(Path.join(ctx.tmp_dir, path))
+    File.touch!(Path.join([ctx.tmp_dir, path, "full-install-required"]))
+
+    for version <- ["0.1.153", "0.1.154"] do
+      {_, 0} =
+        System.cmd("tar", ["czf", "dodo_router-#{version}.tar.gz", "dodo_router"],
+          cd: ctx.tmp_dir
+        )
+    end
+
+    script =
+      ctx.steps["Download releases"]["run"]
+      |> String.replace("/tmp/release", ctx.tmp_dir)
+      |> String.replace("${{ steps.deploy_path.outputs.deploy_versions }}", "0.1.153,0.1.154")
+      |> String.replace("${{ github.repository }}", "local/example")
+
+    run = fn force, automatic ->
+      body =
+        script
+        |> String.replace("${{ inputs.full_install }}", to_string(force))
+        |> String.replace("${{ steps.deploy_path.outputs.full_install }}", to_string(automatic))
+
+      System.cmd("bash", ["-e", "-c", "gh() { return 0; }\n" <> body], stderr_to_stdout: true)
+    end
+
+    assert {log, 1} = run.(false, false)
+    assert log =~ "Force full install"
+    assert {_, 1} = run.(false, true)
+    assert {_, 0} = run.(true, true)
+  end
+
+  test "pending OAuth migrations require an explicit stopped install", ctx do
+    output = Path.join(ctx.tmp_dir, "preflight")
+    dir = Path.join(ctx.tmp_dir, "dodo_router/lib/dodo_router-0.1.154/priv/repo/migrations")
+    File.mkdir_p!(dir)
+    File.touch!(Path.join(dir, "20261211212925_upgrade_attesto_phoenix_to_4_19.exs"))
+
+    {_, 0} =
+      System.cmd("tar", ["czf", "dodo_router-0.1.154.tar.gz", "dodo_router"], cd: ctx.tmp_dir)
+
+    script =
+      ctx.steps["Check pending migrations"]["run"]
+      |> String.replace("/tmp/release", ctx.tmp_dir)
+      |> String.replace("${{ steps.version.outputs.version }}", "0.1.154")
+
+    run = fn state, force ->
+      File.write!(output, "")
+
+      command =
+        script
+        |> String.replace("${{ inputs.full_install }}", to_string(force))
+        |> String.replace(~r/\$\{\{ [^}]+ \}\}/, "test")
+
+      {_, status} =
+        System.cmd("bash", ["-e", "-c", "ssh() { echo \"$STATE\"; }\n" <> command],
+          env: [{"STATE", state}, {"GITHUB_OUTPUT", output}],
+          stderr_to_stdout: true
+        )
+
+      {status, File.read!(output)}
+    end
+
+    assert {1, _} = run.("oauth_pending", false)
+    assert {0, "stop_first=true\n"} = run.("oauth_pending", true)
+    assert {0, "stop_first=false\n"} = run.("oauth_ready", false)
+    assert {1, _} = run.("unknown", false)
+  end
+
   defp stub(dir, name, script) do
     path = Path.join(dir, name)
     File.write!(path, "#!/usr/bin/env bash\nset -eu\n" <> script)
