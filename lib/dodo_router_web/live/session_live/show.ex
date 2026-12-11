@@ -264,6 +264,11 @@ defmodule DodoRouterWeb.SessionLive.Show do
               @stats.request_count
             )}
           </span>
+          <span id="request-copy-result" class="text-xs text-primary"></span>
+          <details id="investigation-help" class="text-xs text-base-content/70">
+            <summary class="cursor-pointer">Keyboard shortcuts (?)</summary>
+            J/K select · Enter opens · T traces · C copies request ID
+          </details>
           <div class="join">
             <.link
               :for={oldest <- [false, true]}
@@ -453,6 +458,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                     />
                     <article
                       :if={!GeminiTurn.matches?(log)}
+                      data-request-id={log.request_id}
                       id={dom_id}
                       class={[
                         "rounded-xl border border-base-300 bg-base-100 text-sm transition-colors hover:border-primary/40",

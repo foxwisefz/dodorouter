@@ -1,3 +1,6 @@
+import {nextRow} from "./commands"
+
+const selectedSelector = "#logs [data-selected], #workspace-entries [data-selected], #session-timeline > [data-selected]"
 // Page-level listeners survive LiveView patches. A navigation rebuilds the
 // request stream, so keep a row anchor rather than a scroll offset.
 const byId = id => document.getElementById(id)
@@ -27,7 +30,7 @@ window.addEventListener("phx:page-loading-stop", () => {
 })
 
 function highlight(row) {
-  const last = document.querySelector("#logs [data-selected]")
+  const last = document.querySelector(selectedSelector)
   if (last) {
     delete last.dataset.selected
     last.classList.remove("bg-primary/10")
@@ -41,7 +44,7 @@ async function copyId(id) {
   const result = byId("request-copy-result")
   try {
     await navigator.clipboard.writeText(id)
-    result.textContent = "Request ID copied"
+    result.textContent = "ID copied"
   } catch {
     result.textContent = id
   }
@@ -54,30 +57,30 @@ document.addEventListener("keydown", event => {
       event.target.closest("input, textarea, select, [role=textbox], [role=dialog]") ||
       document.querySelector("dialog[open], #go-to-modal:not(.hidden)")) return
   const detail = byId("request-detail")
-  const list = byId("request-logs")
+  const activity = byId("workspace-entries")
+  const list = byId("request-logs") || activity || byId("session-timeline")
   if (!detail && !list) return
   const key = event.key.toLowerCase()
-  const selected = document.querySelector("#logs [data-selected]")
+  const selected = document.querySelector(selectedSelector)
+  const link = activity ? selected : selected?.querySelector(".request-open, a[href^='/logs/']")
   if (list && (key === "j" || key === "k")) {
-    const rows = Array.from(list.querySelectorAll("#logs tr:has(.request-open)"))
-    if (!rows.length) return
-    const index = rows.indexOf(selected)
-    const next = index < 0 ? (key === "j" ? 0 : rows.length - 1) : index + (key === "j" ? 1 : -1)
-    if (rows[next]) highlight(rows[next])
-  } else if (list && key === "f") {
-    list.querySelector('input[name="filters[request_id]"]')?.focus()
-  } else if (list && key === "?") {
+    const rows = Array.from(list.querySelectorAll("#logs tr:has(.request-open), :scope > [data-entry-id], :scope > article[data-request-id]"))
+    const next = nextRow(rows, selected, key)
+    if (next) highlight(next)
+  } else if (list && key === "f" && !byId("session-timeline")) {
+    document.querySelector('#activity-search input[type=search], #request-logs input[name="filters[request_id]"]')?.focus()
+  } else if (list && key === "?" && byId("investigation-help")) {
     byId("investigation-help").open = !byId("investigation-help").open
   } else if (detail && key === "escape") {
     byId("log-back-link").click()
   } else if (detail && key === "t") {
     byId("log-trace-tab").click()
   } else if (key === "c" && (detail || selected) && !window.getSelection().toString()) {
-    copyId((detail || selected).dataset.requestId)
-  } else if (selected && key === "enter" && !event.target.closest("a, button, summary")) {
-    selected.querySelector(".request-open").click()
-  } else if (selected && key === "t") {
-    const url = new URL(selected.querySelector(".request-open").href)
+    copyId((detail || selected).dataset.requestId || selected?.dataset.entryId)
+  } else if (link && key === "enter" && !event.target.closest("a, button, summary")) {
+    link.click()
+  } else if (link && !activity && key === "t") {
+    const url = new URL(link.href)
     url.searchParams.set("tab", "trace")
     location.assign(url)
   } else {

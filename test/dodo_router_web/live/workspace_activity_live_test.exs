@@ -30,4 +30,27 @@ defmodule DodoRouterWeb.WorkspaceActivityLiveTest do
     assert has_element?(v, "#workspace-entries", own.name)
     refute has_element?(v, "#workspace-entries", foreign.name)
   end
+
+  test "open resolves only a unique owned ID and preserves session case", %{
+    conn: conn,
+    user: user
+  } do
+    {own, _} = RoutersFixtures.router_fixture(user)
+    {other, _} = RoutersFixtures.router_fixture(user)
+    {foreign, _} = RoutersFixtures.router_fixture()
+    for r <- [own, foreign], do: LogsFixtures.log_with_session(r, "AbCd")
+    LogsFixtures.log_with_session(other, "abcd")
+    assert {:error, {:live_redirect, %{to: path}}} = live(conn, "/sessions?open=AbCd")
+    assert path == "/routers/#{own.id}/sessions/AbCd"
+    LogsFixtures.log_with_session(other, "AbCd")
+    {:ok, v, _} = live(conn, "/sessions?open=AbCd")
+    assert has_element?(v, "#workspace-entries a[data-entry-id='AbCd']", own.name)
+    assert has_element?(v, "#workspace-entries a[data-entry-id='AbCd']", other.name)
+    {:ok, capture} = Recordings.start_recording(own)
+    {:ok, hidden} = Recordings.start_recording(foreign)
+    assert {:error, {:live_redirect, %{to: path}}} = live(conn, "/recordings?open=#{capture.id}")
+    assert path == "/routers/#{own.id}/recordings/#{capture.id}"
+    {:ok, v, _} = live(conn, "/recordings?open=#{hidden.id}")
+    assert has_element?(v, "#no-entries", "No matches")
+  end
 end

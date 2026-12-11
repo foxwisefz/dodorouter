@@ -12,6 +12,15 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
   end
 
   @impl true
+  def handle_params(%{"open" => id}, _, socket) when is_binary(id) and byte_size(id) in 1..512 do
+    kind = socket.assigns.live_action
+
+    case DodoRouter.WorkspaceActivity.lookup(socket.assigns.current_scope, kind, id) do
+      [row] -> {:noreply, push_navigate(socket, to: detail(kind, row))}
+      _ -> handle_params(%{"q" => id}, nil, socket)
+    end
+  end
+
   def handle_params(params, _, socket) do
     kind = socket.assigns.live_action
     title = if kind == :sessions, do: "Sessions", else: "Recordings"
@@ -70,6 +79,11 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
           else:
             "Open a capture to inspect requests or compare models. Start a recording from a router."}
       </p>
+      <details id="investigation-help" class="mt-2 text-xs text-base-content/70">
+        <summary class="cursor-pointer">Keyboard shortcuts (?)</summary>
+        J/K select · Enter opens · C copies ID · F searches
+      </details>
+      <span id="request-copy-result" class="text-xs text-primary"></span>
       <.form
         for={@form}
         id="activity-search"
@@ -97,6 +111,7 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
         <.link
           :for={{id, row} <- @streams.entries}
           id={id}
+          data-entry-id={row.id}
           navigate={detail(@live_action, row)}
           class="flex items-center gap-5 px-5 py-4 hover:bg-base-200 transition-colors"
         >

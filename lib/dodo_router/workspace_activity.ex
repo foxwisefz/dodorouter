@@ -3,6 +3,34 @@ defmodule DodoRouter.WorkspaceActivity do
   import Ecto.Query
   alias DodoRouter.{Repo, Accounts.Scope, Routers.Router, Logs.RequestLog, Recordings.Recording}
 
+  def lookup(%Scope{user: user}, :sessions, id) do
+    from(l in RequestLog,
+      join: r in Router,
+      on: l.router_id == r.id,
+      where: r.user_id == ^user.id and l.session_id == ^id,
+      distinct: true,
+      limit: 2,
+      select: %{router_id: r.id, id: l.session_id}
+    )
+    |> Repo.all()
+  end
+
+  def lookup(%Scope{user: user}, :recordings, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        from(c in Recording,
+          join: r in Router,
+          on: c.router_id == r.id,
+          where: r.user_id == ^user.id and c.id == ^uuid,
+          select: %{router_id: r.id, id: c.id}
+        )
+        |> Repo.all()
+
+      :error ->
+        []
+    end
+  end
+
   def search(%Scope{user: user}, kind, q, page) do
     term = "%" <> String.replace(q, ["\\", "%", "_"], &("\\" <> &1)) <> "%"
 

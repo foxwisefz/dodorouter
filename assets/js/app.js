@@ -1,3 +1,4 @@
+import { commands, contextCommands } from "./commands"
 import {SessionReader} from "./session_reader"
 import "./investigate"
 // If you want to use Phoenix channels, run `mix help phx.gen.channel`
@@ -149,6 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
     {label: "Incidents", path: "/dashboard?router_id=all#incidents", icon: "clock", keywords: ["fleet", "failures"]},
     {label: "Agent activity", path: "/agent-activity", icon: "key", keywords: ["mcp", "oauth"]},
     {label: "Playground", path: "/playground", icon: "beaker", keywords: ["test", "voice"]},
+    {label: "Guided setup", path: "/setup", icon: "server", keywords: ["onboarding"]},
     {label: "Dashboard", path: "/dashboard", icon: "home", keywords: ["home", "dashboard"]},
     {label: "Requests", path: "/logs", icon: "clock", keywords: ["logs", "requests", "log", "request"]},
     {label: "Evaluations", path: "/evals", icon: "beaker", keywords: ["evals", "evaluation", "quality", "judge"]},
@@ -185,7 +187,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = modal?.getAttribute("data-routers")
       if (data) routerItems = JSON.parse(data)
     } catch {}
-    return [...staticItems, ...routerItems]
+    return [...contextCommands(document), ...staticItems, ...routerItems]
   }
 
   const modal = document.getElementById("go-to-modal")
@@ -210,25 +212,32 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderItems(items) {
-    results.innerHTML = items.map((item, i) => {
+    results.replaceChildren(...items.map((item, i) => {
       let iconHtml
       if (item.letter) {
         const cls = colorClasses[item.color] || "bg-accent/10 text-accent"
-        iconHtml = `<span class="flex h-5 w-5 items-center justify-center rounded text-xs font-bold shrink-0 ${cls}">${item.letter}</span>`
+        iconHtml = `<span class="flex h-5 w-5 items-center justify-center rounded text-xs font-bold shrink-0 ${cls}"></span>`
       } else if (heroIcons[item.icon]) {
         iconHtml = `<span class="flex items-center justify-center size-5 text-base-content/40 shrink-0"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">${heroIcons[item.icon]}</svg></span>`
       } else {
         iconHtml = `<span class="size-5 shrink-0"></span>`
       }
-      return `
-        <li>
-          <a href="${item.path}" data-index="${i}"
-             class="go-to-item flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-base-content/70 hover:bg-accent/10 hover:text-accent transition-colors">
-            ${iconHtml}
-            ${item.label}
-          </a>
-        </li>`
-    }).join("")
+      const li = document.createElement("li")
+      const link = document.createElement(item.run ? "button" : "a")
+      link.className = "go-to-item flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-base-content/70 hover:bg-accent/10 hover:text-accent transition-colors"
+      link.dataset.index = i
+      if (item.run) {
+        link.type = "button"
+        link.addEventListener("click", () => { closeModal(); item.run() })
+      } else {
+        link.href = item.path
+      }
+      link.innerHTML = iconHtml
+      if (item.letter) link.firstElementChild.textContent = item.letter
+      link.append(item.label)
+      li.append(link)
+      return li
+    }))
     activeIndex = -1
   }
 
@@ -245,20 +254,11 @@ document.addEventListener("DOMContentLoaded", () => {
   backdrop?.addEventListener("click", closeModal)
 
   input?.addEventListener("input", () => {
-    const q = input.value.toLowerCase().trim()
-    if (!q) { renderItems(getGoToItems()); return }
-    if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(q)) {
-      renderItems([{label: "Find request " + q, path: "/logs?request_id=" + q, icon: "clock"}])
+    renderItems(commands(input.value, getGoToItems()))
+    if (input.value.trim()) {
       activeIndex = 0
       updateActive()
-      return
     }
-    const filtered = getGoToItems().filter(item =>
-      item.label.toLowerCase().includes(q) ||
-      item.keywords.some(k => k.includes(q))
-    )
-    renderItems(filtered)
-    activeIndex = -1
   })
 
   input?.addEventListener("keydown", (e) => {
