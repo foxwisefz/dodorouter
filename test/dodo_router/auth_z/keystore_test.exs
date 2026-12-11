@@ -34,6 +34,29 @@ defmodule DodoRouter.AuthZ.KeystoreTest do
     assert Keystore.signing_pem() =~ "from-file"
   end
 
+  @tag :tmp_dir
+  test "concurrent first use returns the same complete signing key to every caller", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "dev/oauth_signing_key.pem")
+
+    tasks =
+      for _ <- 1..32 do
+        Task.async(fn ->
+          receive do
+            :start -> :crypto.hash(:sha256, Keystore.load_or_create_dev_key(path))
+          end
+        end)
+      end
+
+    Enum.each(tasks, &send(&1.pid, :start))
+    digests = Task.await_many(tasks)
+    pem = File.read!(path)
+    assert Enum.uniq(digests) == [:crypto.hash(:sha256, pem)]
+    assert [{:ECPrivateKey, _, :not_encrypted}] = :public_key.pem_decode(pem)
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+  end
+
   test "an inline PEM still wins over the path" do
     path = Path.join(System.tmp_dir!(), "keystore_test_#{System.unique_integer([:positive])}.pem")
     File.write!(path, "from-file")

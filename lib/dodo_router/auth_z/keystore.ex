@@ -80,16 +80,46 @@ defmodule DodoRouter.AuthZ.Keystore do
 
     path = Path.join(:code.priv_dir(:dodo_router) |> to_string(), "dev/oauth_signing_key.pem")
 
+    load_or_create_dev_key(path)
+  end
+
+  @doc false
+  def load_or_create_dev_key(path) do
     case File.read(path) do
       {:ok, pem} ->
         pem
 
-      {:error, _} ->
-        pem = generate_pem()
-        File.mkdir_p!(Path.dirname(path))
-        File.write!(path, pem)
-        File.chmod!(path, 0o600)
-        pem
+      {:error, :enoent} ->
+        publish_dev_key(path)
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "read", path: path
+    end
+  end
+
+  defp publish_dev_key(path) do
+    File.mkdir_p!(Path.dirname(path))
+    suffix = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    candidate = path <> "." <> suffix <> ".tmp"
+    pem = generate_pem()
+    file = File.open!(candidate, [:write, :binary, :exclusive])
+
+    try do
+      try do
+        File.chmod!(candidate, 0o600)
+        :ok = IO.binwrite(file, pem)
+      after
+        :ok = File.close(file)
+      end
+
+      # Publish a complete file in one operation, even across separate BEAMs.
+      case File.ln(candidate, path) do
+        :ok -> pem
+        {:error, :eexist} -> File.read!(path)
+        {:error, reason} -> raise File.Error, reason: reason, action: "link", path: path
+      end
+    after
+      File.rm!(candidate)
     end
   end
 

@@ -1,6 +1,6 @@
 defmodule DodoRouter.Models.SyncScheduler do
   @moduledoc """
-  Runs the models.dev catalog sync on a timer.
+  Runs the model catalog sync on a timer.
 
   `Models.Sync.sync_from_models_dev/0` had no callers anywhere in the repo:
   no scheduler, no mix task, no button. The only way it ever ran was someone
@@ -61,14 +61,14 @@ defmodule DodoRouter.Models.SyncScheduler do
   defp run_sync do
     case Sync.sync_from_models_dev() do
       {:ok, count} ->
-        Logger.info("models.dev sync updated #{count} model(s)")
+        Logger.info("Model catalog sync updated #{count} model(s)")
         {:ok, count}
 
       {:error, reason} ->
         # Logged, never raised: a failed sync leaves the previous catalog in
         # place, which is exactly what should happen. Crashing the scheduler
         # would stop every later attempt too.
-        Logger.error("models.dev sync failed: #{inspect(reason)}")
+        Logger.error("Model catalog sync failed: #{inspect(reason)}")
         {:error, reason}
     end
   end

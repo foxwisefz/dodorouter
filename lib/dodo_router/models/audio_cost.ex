@@ -30,23 +30,29 @@ defmodule DodoRouter.Models.AudioCost do
     cached = usage["cachedContentTokenCount"] || 0
     thoughts = usage["thoughtsTokenCount"] || 0
 
-    # Gemini Live bills thoughts as additional text output. Only add them
-    # when the response breakdown and reported total account for the other tokens.
+    # Gemini 3.8 Live can include unbilled formatting tokens in the prompt.
+    # Its modality counts and thoughts are the billing meters. The aggregate
+    # total can include or exclude thoughts and is retained on the log.
+    gemini_38? = model.model_id in ["gemini-3.8-live", "gemini-3.8-live-extended-thinking"]
+
     with true <- is_integer(input) and is_integer(output),
          true <- is_integer(thoughts) and thoughts >= 0,
          true <-
-           usage["totalTokenCount"] == input + output or
+           gemini_38? or usage["totalTokenCount"] == input + output or
              (thoughts == 0 and is_nil(usage["totalTokenCount"])),
          true <- usage["toolUsePromptTokenCount"] in [nil, 0],
-         {:ok, audio_in} <- audio_count(usage["promptTokensDetails"], input),
-         {:ok, audio_out} <- audio_count(usage["responseTokensDetails"], output),
-         {:ok, 0} <- audio_count(usage["cacheTokensDetails"], cached) do
+         {:ok, text_in, audio_in} <- modality_counts(usage["promptTokensDetails"], input),
+         itemized = text_in + audio_in,
+         true <- itemized == input or (gemini_38? and itemized > 0 and itemized < input),
+         {:ok, text_out, audio_out} <- modality_counts(usage["responseTokensDetails"], output),
+         true <- text_out + audio_out == output,
+         {:ok, ^cached, 0} <- modality_counts(usage["cacheTokensDetails"], cached) do
       total_cost([
-        {input - audio_in - cached, model.input_price_per_million},
+        {text_in - cached, model.input_price_per_million},
         {cached, model.cache_read_price_per_million},
         {audio_in, model.audio_input_price_per_million},
         {audio_out, model.audio_output_price_per_million},
-        {output - audio_out + thoughts, model.output_price_per_million}
+        {text_out + thoughts, model.output_price_per_million}
       ])
     else
       _ -> nil
@@ -55,28 +61,24 @@ defmodule DodoRouter.Models.AudioCost do
 
   def estimate(_model, _format, _usage), do: nil
 
-  defp audio_count(nil, 0), do: {:ok, 0}
+  defp modality_counts(nil, 0), do: {:ok, 0, 0}
 
-  defp audio_count(details, total) when is_list(details) do
-    counts =
-      Enum.reduce_while(details, {0, 0}, fn
-        %{"modality" => "TEXT", "tokenCount" => n}, {sum, audio} when is_integer(n) and n >= 0 ->
-          {:cont, {sum + n, audio}}
+  defp modality_counts(details, _total) when is_list(details) do
+    Enum.reduce_while(details, {:ok, 0, 0}, fn
+      %{"modality" => "TEXT", "tokenCount" => n}, {:ok, text, audio}
+      when is_integer(n) and n >= 0 ->
+        {:cont, {:ok, text + n, audio}}
 
-        %{"modality" => "AUDIO", "tokenCount" => n}, {sum, audio} when is_integer(n) and n >= 0 ->
-          {:cont, {sum + n, audio + n}}
+      %{"modality" => "AUDIO", "tokenCount" => n}, {:ok, text, audio}
+      when is_integer(n) and n >= 0 ->
+        {:cont, {:ok, text, audio + n}}
 
-        _, _ ->
-          {:halt, :unknown}
-      end)
-
-    case counts do
-      {^total, audio} -> {:ok, audio}
-      _ -> :unknown
-    end
+      _, _ ->
+        {:halt, :unknown}
+    end)
   end
 
-  defp audio_count(_, _), do: :unknown
+  defp modality_counts(_, _), do: :unknown
 
   defp cost(%{} = model, input, %{"audio_tokens" => audio_in} = details, output, %{
          "audio_tokens" => audio_out

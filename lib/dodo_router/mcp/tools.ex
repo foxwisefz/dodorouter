@@ -280,7 +280,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "list_eval_targets",
       title: "List candidate models",
       description:
-        "Provider keys and the models each can serve, with list prices per million tokens. A " <>
+        "Provider keys and the models each can serve, with provider-specific list prices per million tokens from models.dev v2. A " <>
           "candidate is a provider_key_id plus a model. Models come from the synced catalog, so " <>
           "anything a provider has retired is already absent — a model missing here is not " <>
           "available to name. `billing` says whether a key is metered or a subscription plan. " <>

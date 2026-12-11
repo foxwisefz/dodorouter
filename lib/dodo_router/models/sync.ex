@@ -1,9 +1,6 @@
 defmodule DodoRouter.Models.Sync do
   @moduledoc """
-  Syncs model data (pricing, capabilities, limits) from models.dev API.
-
-  models.dev is an open-source database of AI models maintained by the SST team.
-  API: https://models.dev/api.json
+  Syncs chat and realtime model capabilities, limits and prices from models.dev v2.
   """
 
   require Logger
@@ -11,7 +8,7 @@ defmodule DodoRouter.Models.Sync do
 
   alias DodoRouter.Models
 
-  @models_dev_url "https://models.dev/api.json"
+  @models_dev_url "https://models.dev/experimental/v2.0/api.json"
 
   # Keys are models.dev provider ids, values are our adapter slugs.
   # models.dev keys Moonshot under "moonshotai" — a bare "moonshot" key
@@ -32,7 +29,7 @@ defmodule DodoRouter.Models.Sync do
     "wafer.ai" => "wafer",
     # Coding-plan catalogs live under the provider-KEY slug so their model
     # ids/pricing don't collide with the provider's global entries
-    "kimi-for-coding" => "moonshot_coding",
+    "kimi-code-plan-global" => "moonshot_coding",
     "zai-coding-plan" => "zai_coding"
   }
 
@@ -52,11 +49,11 @@ defmodule DodoRouter.Models.Sync do
   end
 
   @doc """
-  Fetches models from models.dev and upserts them into the database.
+  Fetches the v2 catalog and upserts chat and realtime models for supported providers.
   Returns {:ok, count} or {:error, reason}.
   """
-  def sync_from_models_dev do
-    case fetch_models() do
+  def sync_from_models_dev(request_options \\ []) do
+    case fetch_models(request_options) do
       {:ok, providers} ->
         case missing_upstream_keys(providers) do
           [] ->
@@ -99,7 +96,7 @@ defmodule DodoRouter.Models.Sync do
         {:ok, count + mirrored}
 
       {:error, reason} ->
-        Logger.error("Failed to fetch models from models.dev: #{inspect(reason)}")
+        Logger.error("Failed to fetch model catalog: #{inspect(reason)}")
         {:error, reason}
     end
   end
@@ -196,29 +193,29 @@ defmodule DodoRouter.Models.Sync do
   defp mirrored_model?("openai-codex", model_id), do: String.contains?(model_id, "codex")
   defp mirrored_model?(_subscription_slug, _model_id), do: false
 
-  defp fetch_models do
-    case Req.get(@models_dev_url, receive_timeout: 30_000) do
-      {:ok, %{status: 200, body: body}} when is_map(body) ->
+  defp fetch_models(request_options) do
+    options = Keyword.put_new(request_options, :receive_timeout, 30_000)
+
+    case Req.get(@models_dev_url, options) do
+      {:ok, %{status: 200, body: body}} when is_map(body) and map_size(body) > 0 ->
         {:ok, body}
 
+      {:ok, %{status: 200}} ->
+        {:error, {@models_dev_url, :invalid_catalog}}
+
       {:ok, %{status: status}} ->
-        {:error, {:http_error, status}}
+        {:error, {@models_dev_url, {:http_error, status}}}
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, {@models_dev_url, reason}}
     end
   end
 
   defp parse_provider_models({provider_key, provider_data}) do
-    dodo_slug = dodo_slug_for(provider_key)
-    models = provider_data["models"] || %{}
-
-    if dodo_slug == nil do
-      []
-    else
-      Enum.map(models, fn {model_id, model_data} ->
-        parse_model(dodo_slug, model_id, model_data)
-      end)
+    for slug <- List.wrap(dodo_slug_for(provider_key)),
+        {id, %{"type" => type} = model} <- provider_data["models"] || %{},
+        type in ["chat", "realtime"] do
+      parse_model(slug, id, model)
     end
   end
 
@@ -226,7 +223,15 @@ defmodule DodoRouter.Models.Sync do
   def parse_model(provider_slug, model_id, data) do
     cost = data["cost"] || %{}
     limit = data["limit"] || %{}
-    modalities = data["modalities"] || %{}
+
+    modalities =
+      Map.new(data["modalities"] || %{}, fn {direction, formats} ->
+        {direction, Enum.uniq(Enum.map(formats, &modality/1))}
+      end)
+
+    caps = data["capabilities"] || %{}
+    text_input = token_rate(cost, "text", "input")
+    cache = text_input["cache"] || %{}
 
     %{
       provider_slug: provider_slug,
@@ -234,43 +239,46 @@ defmodule DodoRouter.Models.Sync do
       display_name: data["name"] || model_id,
       max_input_tokens: limit["context"],
       max_output_tokens: limit["output"],
-      input_price_per_million: to_decimal(cost["input"]),
-      output_price_per_million: to_decimal(cost["output"]),
-      audio_input_price_per_million: to_decimal(cost["input_audio"]),
-      audio_output_price_per_million: to_decimal(cost["output_audio"]),
-      cache_read_price_per_million: to_decimal(cost["cache_read"]),
-      cache_write_price_per_million: to_decimal(cost["cache_write"]),
+      input_price_per_million: to_decimal(text_input["price"]),
+      output_price_per_million: to_decimal(token_rate(cost, "text", "output")["price"]),
+      audio_input_price_per_million: to_decimal(token_rate(cost, "audio", "input")["price"]),
+      audio_output_price_per_million: to_decimal(token_rate(cost, "audio", "output")["price"]),
+      cache_read_price_per_million: to_decimal(cache["read"]),
+      cache_write_price_per_million: to_decimal(default_write_rate(cache["write"])),
       supports_vision: "image" in (modalities["input"] || []),
       supports_audio_input: "audio" in (modalities["input"] || []),
       supports_audio_output: "audio" in (modalities["output"] || []),
       # Keep the published directions as evidence for routing. Older catalog
       # rows default both booleans to false even when a direction was unknown.
       metadata: %{"modalities" => modalities},
-      supports_function_calling: data["tool_call"] == true,
+      supports_function_calling: get_in(caps, ["tools", "supported"]) == true,
       supports_streaming: true,
       supports_system_messages: true,
-      supports_reasoning: data["reasoning"] == true,
-      supports_response_schema: data["structured_output"] == true,
-      supports_prompt_caching: cost["cache_read"] != nil || cost["cache_write"] != nil,
-      reasoning_efforts: parse_reasoning_efforts(data["reasoning_options"])
+      supports_reasoning: get_in(caps, ["reasoning", "supported"]) == true,
+      supports_response_schema: caps["structured_output"] == true,
+      supports_prompt_caching:
+        caps["cache"] == true or is_map(caps["cache"]) or map_size(cache) > 0,
+      reasoning_efforts: get_in(caps, ["reasoning", "effort"]) || []
     }
   end
 
-  # reasoning_options is a list of option specs, e.g.
-  #   [%{"type" => "effort", "values" => ["low", "high", "xhigh"]}]
-  # possibly alongside "toggle" / "budget_tokens" entries. We only extract the
-  # effort values; other option types don't map to a step-level effort list.
-  defp parse_reasoning_efforts(options) when is_list(options) do
-    Enum.find_value(options, [], fn
-      %{"type" => "effort", "values" => values} when is_list(values) ->
-        Enum.filter(values, &is_binary/1)
+  defp modality("application/pdf"), do: "pdf"
+  defp modality(mime), do: mime |> String.split("/", parts: 2) |> hd()
 
-      _ ->
-        nil
-    end)
+  # A v2 rate with no unit is denominated in USD per million tokens. The
+  # model schema cannot store prices quoted per minute, image, or character.
+  defp token_rate(cost, kind, direction) do
+    rate = get_in(cost, [kind, direction]) || %{}
+    if rate["unit"] in [nil, "token"], do: rate, else: %{}
   end
 
-  defp parse_reasoning_efforts(_), do: []
+  # The catalog retains TTL-specific write prices. Our single cache-write
+  # column represents the shortest published TTL, as in the v1 projection.
+  defp default_write_rate(rates) when is_map(rates) do
+    Enum.find_value(~w(5m 30m 1h 12h), &rates[&1])
+  end
+
+  defp default_write_rate(rate), do: rate
 
   defp to_decimal(nil), do: nil
   defp to_decimal(number) when is_number(number), do: Decimal.new("#{number}")

@@ -9,7 +9,9 @@ order: 10
 
 ## Choose a model
 
-When you add a routing step, choose a provider and then a model. DodoRouter syncs model IDs, context limits, capability flags and prices from the catalog. **Custom…** lets you enter a provider-supported ID that is missing from the catalog. Cost estimates require pricing data. [Model catalog](https://models.dev).
+When you add a routing step, choose a provider and then a model. DodoRouter syncs model IDs, context limits, capabilities and list prices from the models.dev v2 catalog. Realtime entries include Google’s Gemini 3.8 Live and Gemini 4 Live. Each request uses the serving provider’s price at the time of the request. [models.dev v2 catalog](https://models.dev/experimental/v2.0/api.json) · [Google model entries](https://models.dev/experimental/v2.0/providers/google.json).
+
+**Custom…** lets you enter a provider-supported ID missing from the catalog. Cost estimates require a matching price.
 
 Check that the model and the routing step support the input your client sends. For example, a Codex session with native tool-history items may need a Responses-format step. A step set to provider-default reasoning lets the client supply its own reasoning settings. [Responses input compatibility](/docs/api/responses/#typed-input-items).
 
@@ -28,4 +30,4 @@ Catalog pricing can distinguish input, output, cache-read and cache-write tokens
 
 Audio-capable models have separate input and output capability flags. When the catalog supplies audio rates and the provider reports the required token breakdown, DodoRouter prices audio and text separately. Missing rates or an ambiguous split between cached audio and text leave the estimate unavailable. Realtime logs retain the original usage breakdown for each turn.
 
-For Gemini Live, `promptTokenCount` includes the context Google processed for this turn. `responseTokenCount` counts the generated response. The modality details identify text and audio tokens. Google bills separately reported thinking tokens at the text output rate. DodoRouter preserves Google's `totalTokenCount` and leaves cost blank if the reported counts cannot be priced. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs) · [Google usage fields](https://ai.google.dev/api/live#UsageMetadata) · [Google’s billing explanation](https://discuss.ai.google.dev/t/gemini-3-8-live-missing-billable-token-details-and-pre-generation-spending-bounds/188765/2).
+For Gemini Live, `promptTokenCount` includes the context Google processed for this turn. `responseTokenCount` counts the generated response. The modality details identify text and audio tokens. For Gemini 3.8 Live, the estimate uses the itemized input counts, which can exclude unbilled formatting tokens. Separately reported thinking tokens are priced once at the text output rate, whether or not they appear in the aggregate total. DodoRouter preserves Google's `totalTokenCount` and leaves cost blank if the reported counts cannot be priced. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs) · [Google usage fields](https://ai.google.dev/api/live#UsageMetadata) · [Google’s billing explanation](https://discuss.ai.google.dev/t/gemini-3-8-live-missing-billable-token-details-and-pre-generation-spending-bounds/188765/2).
