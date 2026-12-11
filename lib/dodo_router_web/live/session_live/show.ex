@@ -446,7 +446,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                   phx-update="stream"
                   class={if !@has_voice_turns, do: "space-y-2"}
                 >
-                  <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?, growth: growth}} <- @streams.session_rows do %>
+                  <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?, growth: growth, cost_multiple: cost_multiple}} <- @streams.session_rows do %>
                     <GeminiTurn.turn
                       :if={GeminiTurn.matches?(log)}
                       id={dom_id}
@@ -510,17 +510,11 @@ defmodule DodoRouterWeb.SessionLive.Show do
                             Input grew by {format_compact(growth)} tokens
                           </span>
                           <span
-                            :if={
-                              @stats.paid_count >= 5 && log.estimated_cost_usd &&
-                                decimal_float(log.estimated_cost_usd) >= 3 * @stats.median_cost
-                            }
+                            :if={cost_multiple}
                             class="text-warning"
                             title="Compared with all positive metered costs in this session"
                           >
-                            {Float.round(
-                              decimal_float(log.estimated_cost_usd) / @stats.median_cost,
-                              1
-                            )}× paid median
+                            {cost_multiple}× paid median
                           </span>
                           <span class="ml-auto">
                             {if log.latency_ms, do: format_latency(log.latency_ms)}
@@ -866,6 +860,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
         row = %{
           log: log,
           growth: growth,
+          cost_multiple: cost_multiple(log, socket.assigns.stats),
           index: index,
           show_prompt?: !is_nil(prompt) && prompt != last_prompt
         }
@@ -873,12 +868,34 @@ defmodule DodoRouterWeb.SessionLive.Show do
         {row, {prompt || last_prompt, log.prompt_tokens}}
       end)
 
+    previous = socket.assigns[:cost_multiples] || %{}
+    multiples = Map.new(rows, &{&1.log.id, &1.cost_multiple})
+
     socket
+    |> assign(:cost_multiples, multiples)
     |> assign(:voice_only, voice_only)
     |> assign(:session_path, path)
     |> assign(:timeline_ids, ids)
     |> assign(:activity, activity_points(rows))
     |> stream_page(rows, keep)
+    |> refresh_badges(Enum.take(rows, keep), previous)
+  end
+
+  defp cost_multiple(log, %{paid_count: count, median_cost: median})
+       when count >= 5 and median > 0 do
+    cost = decimal_float(log.estimated_cost_usd)
+    if cost >= 3 * median, do: Float.round(cost / median, 1)
+  end
+
+  defp cost_multiple(_, _), do: nil
+
+  # An append can shift the median. Update only affected rows in place.
+  defp refresh_badges(socket, retained, previous) do
+    Enum.reduce(retained, socket, fn row, acc ->
+      if previous[row.log.id] == row.cost_multiple,
+        do: acc,
+        else: stream_insert(acc, :session_rows, row, update_only: true)
+    end)
   end
 
   defp stream_page(%{assigns: %{oldest: true}} = socket, rows, keep) do
