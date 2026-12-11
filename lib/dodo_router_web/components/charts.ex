@@ -400,7 +400,10 @@ defmodule DodoRouterWeb.Components.Charts do
   def format_usd(+0.0), do: "$0"
   def format_usd(v) when v >= 1000, do: "$#{format_compact(v)}"
   def format_usd(v) when v >= 1, do: "$#{:erlang.float_to_binary(v / 1, decimals: 2)}"
-  def format_usd(v) when v >= 0.01, do: "$#{:erlang.float_to_binary(v / 1, decimals: 3)}"
+
+  def format_usd(v) when v >= 0.01,
+    do: "$#{String.replace_suffix(:erlang.float_to_binary(v / 1, decimals: 3), "0", "")}"
+
   def format_usd(v) when v > 0, do: "$#{significant(v, 2)}"
   def format_usd(v) when is_integer(v), do: format_usd(v / 1)
 
@@ -417,6 +420,7 @@ defmodule DodoRouterWeb.Components.Charts do
   def format_ms(nil), do: "-"
   def format_ms(%Decimal{} = d), do: format_ms(Decimal.to_float(d))
   def format_ms(v) when v >= 10_000, do: "#{Float.round(v / 1000, 1) |> trim_zero()}s"
+  def format_ms(v) when v >= 1000, do: "#{:erlang.float_to_binary(v / 1000, decimals: 2)}s"
   def format_ms(v), do: "#{round(v)}ms"
 
   def format_unit(v, :usd), do: format_usd(v)
