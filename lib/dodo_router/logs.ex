@@ -1091,6 +1091,13 @@ defmodule DodoRouter.Logs do
             l.latency_ms,
             l.call_type
           ),
+        paid_count: filter(count(l.id), l.estimated_cost_usd > 0),
+        median_cost:
+          fragment(
+            "percentile_cont(0.5) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? > 0)",
+            l.estimated_cost_usd,
+            l.estimated_cost_usd
+          ),
         avg_latency_ms: avg(l.latency_ms),
         total_cost_usd: sum(l.estimated_cost_usd),
         total_list_cost_usd: sum(l.list_cost_usd),

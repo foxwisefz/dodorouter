@@ -3,6 +3,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
   alias DodoRouter.{Activity, Logs}
   alias DodoRouter.Logs.CacheRegression
+  alias DodoRouter.Logs.SessionInsights
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Routers
   alias DodoRouter.TextDiff
@@ -171,7 +172,9 @@ defmodule DodoRouterWeb.SessionLive.Show do
                   <h1>
                     {if @session_name not in [nil, ""],
                       do: @session_name,
-                      else: if(@voice_only, do: "Gemini Live session", else: "Session")}
+                      else:
+                        @suggested_title ||
+                          if(@voice_only, do: "Gemini Live session", else: "Session")}
                   </h1>
                   <button
                     :if={@stats.request_count > 0}
@@ -282,7 +285,30 @@ defmodule DodoRouterWeb.SessionLive.Show do
         >
           {ngettext("%{count} new exchange", "%{count} new exchanges", @unread)} ↑
         </button>
-        <.activity :if={length(@activity) > 1} points={@activity} />
+        <.activity
+          :if={@stats.request_count > 1}
+          points={@activity}
+          overview={@overview}
+          count={@stats.request_count}
+          router={@router}
+          session={@session_id}
+          oldest={@oldest}
+          page={@page}
+          view={@view}
+        />
+        <div
+          :if={@waits != []}
+          id="tool-waits"
+          class="mb-4 rounded-xl border border-base-300 bg-base-100 p-4 text-sm"
+        >
+          <h2 class="font-semibold">Longest tool waits on this page</h2>
+          <p class="text-xs text-base-content/60">
+            Observed call to matching result, including network and client time. Parallel waits may overlap.
+          </p>
+          <a :for={w <- @waits} href={"#turn-#{w.id}"} class="mt-2 block text-primary hover:underline">
+            {w.name} · {format_ms(w.ms)} · Turn {w.index}
+          </a>
+        </div>
         <div
           class={@has_voice_turns && "voice-workspace"}
           data-details-open={to_string(@details_open)}
@@ -415,7 +441,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                   phx-update="stream"
                   class={if !@has_voice_turns, do: "space-y-2"}
                 >
-                  <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?}} <- @streams.session_rows do %>
+                  <%= for {dom_id, %{log: log, index: index, show_prompt?: show_prompt?, growth: growth}} <- @streams.session_rows do %>
                     <GeminiTurn.turn
                       :if={GeminiTurn.matches?(log)}
                       id={dom_id}
@@ -473,6 +499,22 @@ defmodule DodoRouterWeb.SessionLive.Show do
                           </span>
                           <span :if={diverging_turn?(@cache_regression, log)} class="text-warning">
                             Cache stopped hitting here
+                          </span>
+                          <span :if={growth} class="text-warning">
+                            Input grew by {format_compact(growth)} tokens
+                          </span>
+                          <span
+                            :if={
+                              @stats.paid_count >= 5 && log.estimated_cost_usd &&
+                                decimal_float(log.estimated_cost_usd) >= 3 * @stats.median_cost
+                            }
+                            class="text-warning"
+                            title="Compared with all positive metered costs in this session"
+                          >
+                            {Float.round(
+                              decimal_float(log.estimated_cost_usd) / @stats.median_cost,
+                              1
+                            )}× paid median
                           </span>
                           <span class="ml-auto">
                             {if log.latency_ms, do: format_latency(log.latency_ms)}
@@ -741,6 +783,29 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
     socket
     |> assign(:stats, stats)
+    |> assign(
+      :suggested_title,
+      socket.assigns[:suggested_title] ||
+        if(stats.request_count > 0 && session_name in [nil, ""],
+          do: SessionInsights.title(socket.assigns.current_scope, router, session_id)
+        )
+    )
+    |> assign(
+      :overview,
+      if(stats.request_count > @per_page,
+        do: SessionInsights.overview(socket.assigns.current_scope, router, session_id)
+      )
+    )
+    |> assign(
+      :waits,
+      logs
+      |> Enum.with_index(offset + 1)
+      |> Enum.flat_map(fn {log, i} ->
+        Enum.map(SessionInsights.waits(log), &Map.put(&1, :index, i))
+      end)
+      |> Enum.sort_by(& &1.ms, :desc)
+      |> Enum.take(5)
+    )
     |> assign(:has_voice_turns, has_voice)
     |> assign(:page, page)
     |> assign(:pages, pages)
@@ -770,13 +835,36 @@ defmodule DodoRouterWeb.SessionLive.Show do
     keep =
       if same_order? && socket.assigns[:voice_only] == voice_only, do: length(old_ids), else: 0
 
-    {rows, _last_prompt} =
+    before =
+      if offset > 0 do
+        case Logs.list_logs_by_session(socket.assigns.router, socket.assigns.session_id,
+               limit: 1,
+               offset: offset - 1
+             ) do
+          [prev] -> prev.prompt_tokens
+          _ -> nil
+        end
+      end
+
+    {rows, _state} =
       logs
       |> Enum.with_index(offset + 1)
-      |> Enum.map_reduce(nil, fn {log, index}, last_prompt ->
+      |> Enum.map_reduce({nil, before}, fn {log, index}, {last_prompt, prior} ->
+        growth =
+          if is_integer(prior) && is_integer(log.prompt_tokens) && prior > 0 &&
+               log.prompt_tokens - prior >= 1024 && log.prompt_tokens >= prior * 1.5,
+             do: log.prompt_tokens - prior
+
         prompt = GeminiTurn.system_prompt_key(log)
-        row = %{log: log, index: index, show_prompt?: !is_nil(prompt) && prompt != last_prompt}
-        {row, prompt || last_prompt}
+
+        row = %{
+          log: log,
+          growth: growth,
+          index: index,
+          show_prompt?: !is_nil(prompt) && prompt != last_prompt
+        }
+
+        {row, {prompt || last_prompt, log.prompt_tokens}}
       end)
 
     socket
@@ -827,22 +915,24 @@ defmodule DodoRouterWeb.SessionLive.Show do
 
     assigns = assign(assigns, :switches, changes)
 
-    assigns =
-      assign(
-        assigns,
-        :series,
-        for(
-          {key, label} <- [
+    series =
+      for {key, label} <- [
             cost: "Cost",
             context: "Input",
             latency: "Latency",
             cache: "Cache read"
           ],
-          values = Enum.map(assigns.points, &Map.fetch!(&1, key)),
-          Enum.any?(values, &is_number/1),
-          do: {key, label, Enum.max(Enum.reject(values, &is_nil/1))}
-        )
-      )
+          points =
+            if(assigns.overview,
+              do: Map.fetch!(assigns.overview, Atom.to_string(key)),
+              else: Enum.map(assigns.points, &Map.put(&1, :value, Map.fetch!(&1, key)))
+            ),
+          values = Enum.map(points, & &1.value) |> Enum.reject(&is_nil/1),
+          values != [] do
+        {key, label, Enum.max(values), points}
+      end
+
+    assigns = assign(assigns, :series, series)
 
     ~H"""
     <details
@@ -852,10 +942,15 @@ defmodule DodoRouterWeb.SessionLive.Show do
     >
       <summary class="cursor-pointer text-sm font-semibold">
         Session activity
-        <span class="font-normal text-base-content/60">· This page, earliest to latest</span>
+        <span class="font-normal text-base-content/60">
+          · All {@count} exchanges, earliest to latest
+        </span>
       </summary>
+      <p :if={@overview} class="mt-2 text-xs text-base-content/65">
+        Each column covers consecutive exchanges. Each bar opens the peak request for that metric.
+      </p>
       <div
-        :for={{key, label, peak} <- @series}
+        :for={{key, label, peak, points} <- @series}
         class="mt-3 grid grid-cols-[6rem_1fr] items-center gap-3 text-xs"
       >
         <span>
@@ -863,13 +958,13 @@ defmodule DodoRouterWeb.SessionLive.Show do
         </span>
         <div class="flex h-12 items-end gap-px border-b border-base-300">
           <a
-            :for={p <- @points}
-            href={"#turn-#{p.id}"}
-            title={"##{p.index} · #{p.model} · #{point_value(key,Map.fetch!(p,key))} · #{p.status} #{Enum.join(p.tools,", ")}"}
+            :for={p <- points}
+            href={peak_path(assigns, p)}
+            title={"##{p.index} · #{point_value(key,p.value)} · #{p.status}"}
             class="flex h-full min-w-0 flex-1 items-end hover:bg-primary/10"
           >
             <span
-              :if={is_number(Map.fetch!(p, key))}
+              :if={is_number(p.value)}
               class={[
                 "block w-full rounded-t-sm",
                 case p.status do
@@ -878,7 +973,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                   _ -> "bg-primary/60"
                 end
               ]}
-              style={"height: #{if peak > 0,do: max(4,round(Map.fetch!(p,key)/peak*100)),else: 4}%"}
+              style={"height: #{if peak > 0,do: max(4,round(p.value/peak*100)),else: 4}%"}
             >
             </span>
           </a>
@@ -892,6 +987,15 @@ defmodule DodoRouterWeb.SessionLive.Show do
       </p>
     </details>
     """
+  end
+
+  defp peak_path(a, p) do
+    page = 1 + div(if(a.oldest, do: p.index - 1, else: max(0, a.count - p.index)), @per_page)
+
+    prefix =
+      if page == a.page, do: "", else: session_path(a.router, a.session, page, a.view, a.oldest)
+
+    prefix <> "#turn-#{p.id}"
   end
 
   defp point_value(_, nil), do: "Unavailable"
@@ -991,16 +1095,8 @@ defmodule DodoRouterWeb.SessionLive.Show do
   defp status_badge_class(_), do: "bg-base-300 text-base-content/60"
 
   defp answer_preview(assigns) do
-    text =
-      case MessageNormalizer.parse_response_body(assigns.log.response_body) do
-        %{content: content} when is_binary(content) and content != "" ->
-          String.slice(content, 0, 500)
-
-        _ ->
-          nil
-      end
-
-    assigns = assign(assigns, :text, text)
+    text = SessionInsights.response(assigns.log)
+    assigns = assign(assigns, :text, text && String.slice(text, 0, 500))
 
     ~H"""
     <details :if={@text} class="px-4 pb-3 text-sm">
@@ -1011,30 +1107,9 @@ defmodule DodoRouterWeb.SessionLive.Show do
   end
 
   defp last_message_preview(log) do
-    if is_nil(Map.get(log, :request_body)) do
-      nil
-    else
-      {messages, _} = MessageNormalizer.parse_request_body(log.request_body)
-
-      messages
-      |> Enum.reverse()
-      |> Enum.find(fn msg ->
-        msg.role in ~w(user assistant)
-      end)
-      |> case do
-        nil -> nil
-        %{content: content} when is_binary(content) and content != "" -> truncate_preview(content)
-        %{reasoning_content: rc} when is_binary(rc) and rc != "" -> truncate_preview(rc)
-        _ -> nil
-      end
-    end
-  end
-
-  defp truncate_preview(content) do
-    if String.length(content) > 120 do
-      String.slice(content, 0, 120) <> "..."
-    else
-      content
+    case SessionInsights.prompt(log) do
+      nil -> nil
+      text -> if String.length(text) > 120, do: String.slice(text, 0, 120) <> "…", else: text
     end
   end
 end
