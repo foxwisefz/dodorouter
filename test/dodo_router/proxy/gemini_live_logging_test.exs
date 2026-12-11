@@ -98,6 +98,9 @@ defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
 
     for usage <- [
           Map.put(@usage, "promptTokensDetails", [image]),
+          Map.delete(@usage, "promptTokensDetails"),
+          Map.put(@usage, "promptTokensDetails", []),
+          Map.put(@usage, "promptTokenCount", 19),
           Map.put(@usage, "responseTokenCount", 12),
           Map.put(@usage, "toolUsePromptTokenCount", 1),
           Map.delete(@usage, "cacheTokensDetails")
@@ -106,8 +109,47 @@ defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
     end
   end
 
+  test "prices reported transcript text as output once regardless of the captured text", ctx do
+    usage =
+      Map.put(@usage, "responseTokensDetails", [
+        %{"modality" => "AUDIO", "tokenCount" => 7},
+        %{"modality" => "TEXT", "tokenCount" => 3}
+      ])
+
+    transcript = %{"input" => "What time is it?", "output" => "Three o'clock."}
+    RealtimeLog.record_gemini_turn(ctx.context, usage, "completed", {transcript, []})
+    [log] = Logs.list_logs(ctx.router)
+    assert Decimal.equal?(log.estimated_cost_usd, "0.000253")
+  end
+
   test "Gemini 3.8 Live prices separately reported thoughts at the text output rate", ctx do
     usage = Map.put(@usage, "thoughtsTokenCount", 2)
     assert Decimal.equal?(AudioCost.estimate(ctx.model, :gemini_live, usage), "0.000303")
+  end
+
+  test "Gemini 3.8 Live prices the reported modalities and thoughts once across total formats",
+       ctx do
+    usage = %{
+      "promptTokenCount" => 774,
+      "promptTokensDetails" => [
+        %{"modality" => "TEXT", "tokenCount" => 484},
+        %{"modality" => "AUDIO", "tokenCount" => 215}
+      ],
+      "responseTokenCount" => 226,
+      "responseTokensDetails" => [%{"modality" => "AUDIO", "tokenCount" => 226}],
+      "thoughtsTokenCount" => 45
+    }
+
+    for total <- [1_045, 1_000] do
+      RealtimeLog.record_gemini_turn(
+        ctx.context,
+        Map.put(usage, "totalTokenCount", total),
+        "completed"
+      )
+    end
+
+    logs = Logs.list_logs(ctx.router)
+    assert Enum.sort(Enum.map(logs, & &1.total_tokens)) == [1_000, 1_045]
+    assert Enum.all?(logs, &Decimal.equal?(&1.estimated_cost_usd, "0.007013"))
   end
 end

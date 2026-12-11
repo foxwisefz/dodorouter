@@ -9,8 +9,8 @@ defmodule DodoRouter.Proxy.AudioLoggingTest do
   test "sync reads both directions and distinct audio prices from the catalog" do
     attrs =
       Sync.parse_model("openai", "voice", %{
-        "modalities" => %{"input" => ["text"], "output" => ["text", "audio"]},
-        "cost" => %{"input_audio" => 32, "output_audio" => 64}
+        "modalities" => %{"input" => ["text"], "output" => ["text", "audio/pcm"]},
+        "cost" => %{"audio" => %{"input" => %{"price" => 32}, "output" => %{"price" => 64}}}
       })
 
     {:ok, model} = Models.upsert_model(attrs)

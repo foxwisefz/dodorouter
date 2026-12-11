@@ -71,6 +71,8 @@ During an active turn the dashboard shows an in-flight row, including when you o
 
 Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. Audio stays on the live connection.
 
+When the client enables input or output transcription, Google bills the generated transcript tokens at the model’s **text output** rate in addition to audio usage. The Playground requests output transcription when showing a Gemini transcript. The estimate prices the text output Gemini reports once. If Gemini omits transcript tokens from its usage breakdown, their charge can be missing from the estimate. [Google Live API billing](https://ai.google.dev/gemini-api/docs/live-api/best-practices#audio-tokens-and-transcriptions).
+
 In MCP, filter `list_logs` by `provider: "google"` and `session_id`, then call `get_log` with body access. The turn’s text appears in `response_body.transcript.input` and `response_body.transcript.output`. Each speaker’s transcript retains up to the first 64 KiB of UTF-8 text per turn. If text was clipped, the log’s top-level `truncation_flags` includes `input_transcript_truncated` or `output_transcript_truncated` for each affected speaker. A turn without captured text, including a log from before transcript capture, has no `transcript` field. [Agent access](/docs/agent-access/).
 
 ### System prompt

@@ -62,7 +62,7 @@ An interrupted turn can have missing token counts. A failed connection can also
 produce an error row. Even a turn with both sides transcribed has
 `not_evaluable_because: "realtime_session"` because the original audio is
 unavailable for replay. On Chat Completions requests, large
-audio clips are truncated in stored bodies. An unavailable audio cost is null.
+audio clips are truncated in stored bodies. An unavailable audio cost is null. Gemini Live estimates price the reported audio and text usage. A transcription charge that Gemini does not itemize can be missing.
 
 To read the system instruction sent when a Gemini Live connection opened, use
 `get_log` with `logs:read_bodies` on a completed or interrupted turn. Read
@@ -164,7 +164,7 @@ are looking for, pass `provider` (exact slug), `model` (case-insensitive
 substring) or `limit` — a capped result carries `truncated: true` so you can
 tell a short list from a complete one.
 
-Prices here are the catalog's list prices. The `avg_cost_usd` you get back after
+List prices come from the serving provider’s model entry in the models.dev v2 catalog. The `avg_cost_usd` you get back after
 a run is measured from the actual call, which is the number to trust.
 
 ### 3. Create the evaluation
