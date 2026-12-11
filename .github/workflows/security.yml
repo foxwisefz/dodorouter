@@ -26,7 +26,7 @@ jobs:
         continue-on-error: true
         run: |
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" \
-            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact --verbose /src
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --config /src/.gitleaks.toml --redact --verbose /src
 
       - name: Audit website dependencies
         id: npm_scan
