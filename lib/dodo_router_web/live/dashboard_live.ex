@@ -1018,16 +1018,18 @@ defmodule DodoRouterWeb.DashboardLive do
                   <.icon name="hero-bolt" class="size-8 text-accent" />
                 </div>
                 <h2 class="text-xl font-semibold mb-2 font-display">Welcome to DodoRouter</h2>
-                <p class="text-base-content/75 mb-5">Send your first request through DodoRouter.</p>
+                <p class="text-base-content/75 mb-5">
+                  Set up one model and follow its first response into Trace.
+                </p>
                 <ol id="first-request-steps" class="mx-auto mb-6 w-fit space-y-3 text-left text-sm">
                   <li
                     :for={
                       {step, index} <-
                         Enum.with_index(
                           [
-                            "Create a router",
                             "Connect a provider",
                             "Choose a model",
+                            "Create a router",
                             "Send a test request"
                           ],
                           1
@@ -1044,7 +1046,10 @@ defmodule DodoRouterWeb.DashboardLive do
                     {step}
                   </li>
                 </ol>
-                <a href={~p"/routers/new"} class="btn btn-primary">Create Router</a>
+                <div class="flex justify-center gap-3">
+                  <.link navigate={~p"/setup"} class="btn btn-primary">Send your first request</.link>
+                  <a href={~p"/routers/new"} class="btn btn-ghost">Create Router</a>
+                </div>
               </div>
             </div>
         <% end %>

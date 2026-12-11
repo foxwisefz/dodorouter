@@ -25,6 +25,7 @@ import "phoenix_html"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/dodo_router"
+import {SetupTest} from "./setup_test"
 import {RequestFlowAnimation} from "./request_flow_animation"
 import {LogEntryAnimations} from "./log_entry_animations"
 import {CopyButton} from "./copy_button"
@@ -46,7 +47,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
+  hooks: {...colocatedHooks, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
 })
 
 // Show progress bar on live navigation and form submits

@@ -14,6 +14,22 @@ You'll need an email address and a credential for the model provider you want to
 
 Register with your email, open the sign-in link and choose **Continue to DodoRouter**. If you arrive at **Billing**, activate the subscription to access the hosted dashboard. [Create an account](https://api.dodorouter.com/users/register).
 
+## Guided setup
+
+Choose **Send your first request** on the empty dashboard or [open guided setup](https://api.dodorouter.com/setup).
+
+1. Choose a saved connection, save a new provider key or connect ChatGPT with the device code.
+2. Choose a text model from the catalog or enter the provider’s exact model ID.
+3. Name the router. **Create router** creates the router, its default client key and the primary routing step together.
+4. Copy the router key before leaving or refreshing. Store it in your application’s secret manager. If you lose it, create a replacement under **Router keys** and revoke the original.
+5. Choose **Send test request** to send a short prompt through the live router. Your provider may charge you. Creating the router alone sends no inference request.
+
+The result shows the model, latency and estimated charge when available. Choose **Inspect the trace** to follow the provider attempt or diagnose a failure. The test uses Chat Completions, or Responses for a ChatGPT connection. Use the integration links to connect your application.
+
+If you prefer to configure the router manually and test from your terminal, continue below.
+
+After a successful guided test, choose Claude Code, Codex or the OpenAI SDK. **Copy settings** uses your router URL and leaves the key out of the snippet. Set it in your environment before launching the client.
+
 ## 2. Create a router
 
 Choose **New Router**, give it a name and save. Copy the **router API key** from the one-time banner. This is the secret your app sends to DodoRouter. You can issue another under **Router keys**.

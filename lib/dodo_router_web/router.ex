@@ -154,6 +154,7 @@ defmodule DodoRouterWeb.Router do
         {DodoRouterWeb.NavHooks, :load_routers},
         {DodoRouterWeb.NavHooks, :load_providers}
       ] do
+      live "/setup", RouterLive.Setup, :new
       live "/routers", RouterLive.Index, :index
       live "/routers/new", RouterLive.Index, :new
       live "/routers/:id", RouterLive.Show, :show
