@@ -23,8 +23,9 @@ function renderLocalTime(el) {
   const clock = el.dataset.format === "time_ms"
     ? {...timeOptions, fractionalSecondDigits: 3}
     : timeOptions
+  const today = date.toDateString() === new Date().toDateString()
   const formatter = new Intl.DateTimeFormat(undefined, {
-    ...(el.dataset.format === "datetime" ? dateOptions : {}),
+    ...(el.dataset.format === "datetime" && !today ? dateOptions : {}),
     ...clock,
   })
   const fullFormatter = new Intl.DateTimeFormat(undefined, {

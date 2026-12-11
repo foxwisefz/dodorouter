@@ -1159,7 +1159,13 @@ defmodule DodoRouterWeb.EvalLive.Show do
               >
                 Latest
               </span>
-              <span>{Calendar.strftime(batch.started_at, "%b %-d, %H:%M UTC")}</span>
+              <span>
+                <.local_time
+                  id={"batch-at-#{batch.dom_id}"}
+                  datetime={batch.started_at}
+                  format="datetime"
+                />
+              </span>
               <span class="text-xs text-base-content/45">
                 {length(batch.runs)} runs
               </span>
@@ -1715,7 +1721,12 @@ defmodule DodoRouterWeb.EvalLive.Show do
                   </span>
                 </span>
                 <span class="text-xs text-base-content/45">
-                  applied {Calendar.strftime(event.inserted_at, "%b %d, %H:%M")}
+                  applied
+                  <.local_time
+                    id={"applied-at-#{event.id}"}
+                    datetime={event.inserted_at}
+                    format="datetime"
+                  />
                 </span>
               </div>
               <span
@@ -2087,8 +2098,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
   end
 
   defp duration(nil), do: "—"
-  defp duration(value) when value >= 1_000, do: "#{Float.round(value / 1_000, 1)}s"
-  defp duration(value), do: "#{value}ms"
+  defp duration(value), do: format_ms(value)
   defp humanize(value), do: value |> String.replace("_", " ") |> String.capitalize()
   # A judge failure and a candidate failure are not the same news: one means
   # the model never answered, the other that the answer is sitting there

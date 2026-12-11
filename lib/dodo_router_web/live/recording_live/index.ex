@@ -171,7 +171,12 @@ defmodule DodoRouterWeb.RecordingLive.Index do
               </div>
             </div>
             <div class="text-sm text-base-content/60">
-              Started {Calendar.strftime(@active_recording.started_at, "%H:%M:%S")}
+              Started
+              <.local_time
+                id="ongoing-start"
+                datetime={@active_recording.started_at}
+                format="datetime"
+              />
             </div>
           </div>
         </div>
@@ -205,10 +210,18 @@ defmodule DodoRouterWeb.RecordingLive.Index do
                     </span>
                   </div>
                   <div class="text-sm text-base-content/60 mt-1">
-                    {Calendar.strftime(recording.started_at, "%b %d, %H:%M")}
+                    <.local_time
+                      id={"started-#{recording.id}"}
+                      datetime={recording.started_at}
+                      format="datetime"
+                    />
                     <%= if recording.stopped_at do %>
                       <span class="mx-1">→</span>
-                      {Calendar.strftime(recording.stopped_at, "%b %d, %H:%M")}
+                      <.local_time
+                        id={"stopped-#{recording.id}"}
+                        datetime={recording.stopped_at}
+                        format="datetime"
+                      />
                       <span class="ml-2 text-base-content/40">
                         ({format_duration(recording.started_at, recording.stopped_at)})
                       </span>

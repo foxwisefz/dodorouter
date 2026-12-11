@@ -123,10 +123,12 @@ defmodule DodoRouterWeb.AgentActivityLive.Index do
           <div class="min-w-0">
             <p class="font-semibold">{client.name}</p>
             <p class="mt-0.5 text-xs text-base-content/55">
-              {client.calls} calls · last seen {Calendar.strftime(
-                client.last_seen_at,
-                "%b %d %H:%M"
-              )}
+              {client.calls} calls · last seen
+              <.local_time
+                id={"last-seen-#{Base.url_encode64(client.name,padding: false)}"}
+                datetime={client.last_seen_at}
+                format="datetime"
+              />
             </p>
             <%!-- Reading transcript text is the permission a user would want to
                   know was actually exercised, not merely granted. --%>
@@ -205,7 +207,11 @@ defmodule DodoRouterWeb.AgentActivityLive.Index do
               ]}
             >
               <td class="whitespace-nowrap px-4 py-2 text-xs text-base-content/55">
-                {Calendar.strftime(call.inserted_at, "%b %d %H:%M:%S")}
+                <.local_time
+                  id={"call-time-#{call.id}"}
+                  datetime={call.inserted_at}
+                  format="datetime"
+                />
               </td>
               <td class="px-4 py-2">
                 <span class="text-xs">{call.principal_name || "—"}</span>

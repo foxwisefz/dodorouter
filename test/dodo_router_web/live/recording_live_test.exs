@@ -77,6 +77,24 @@ defmodule DodoRouterWeb.RecordingLiveTest do
   end
 
   describe "Show" do
+    test "the latency summary interpolates over every measured exchange", %{
+      conn: conn,
+      router: router
+    } do
+      {:ok, recording} = Recordings.start_recording(router, %{name: "Test"})
+
+      for i <- 1..102 do
+        DodoRouter.LogsFixtures.log_fixture(router, %{
+          recording_id: recording.id,
+          latency_ms: i * 4
+        })
+      end
+
+      {:ok, _, html} = live(conn, ~p"/routers/#{router.id}/recordings/#{recording.id}")
+      assert html =~ "p50 206ms"
+      assert html =~ "388ms"
+    end
+
     test "latency stat shows p95 with p50 subtext, not a bare mean", %{
       conn: conn,
       router: router

@@ -11,6 +11,8 @@ Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a re
 
 ## Dashboard
 
+Timestamps use your browser’s local time. Hover for the full date and time zone. Before the page connects, times are marked UTC. Summary durations use milliseconds below one second and seconds for longer calls. Recording latency covers all measured non-realtime calls, including requests beyond the first 100.
+
 Use **All routers** to compare your fleet and review [router health and incidents](/docs/router-health/). Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
 
 **Request outcomes** shows how many client requests received a successful response, alongside the total for that window. **Served directly** means the first attempt succeeded. **Recovered by fallback** means a later attempt delivered the response. Both count toward the delivery rate. **Failed** means the request ended in an error. Select any outcome to see its requests. When the window has no requests, **View request history** opens the same router across all time.

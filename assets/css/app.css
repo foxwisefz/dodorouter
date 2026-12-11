@@ -5,6 +5,7 @@
 @import "./voice-session.css";
 @import "./voice-turn.css";
 @import "./voice-details.css";
+@import "./workspace.css";
 @source "../css";
 @source "../js";
 @source "../../lib/dodo_router_web";
