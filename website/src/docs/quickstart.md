@@ -16,7 +16,7 @@ Register with your email, open the sign-in link and choose **Continue to DodoRou
 
 ## 2. Create a router
 
-Choose **New Router**, give it a name and save. Copy the **router API key** from the one-time banner. This is the secret your app sends to DodoRouter. You can issue another under **API Keys**.
+Choose **New Router**, give it a name and save. Copy the **router API key** from the one-time banner. This is the secret your app sends to DodoRouter. You can issue another under **Router keys**.
 
 In Bash or Zsh, replace `my-agent` with the slug shown on your router. Run these commands, paste the key at the blank prompt and press Enter. The shell hides the key as you type.
 
@@ -36,15 +36,15 @@ curl -sS -i "$DODO_ROUTER_URL/v1/models" \
   -H "Authorization: Bearer $DODO_ROUTER_API_KEY"
 ```
 
-Look for HTTP `200` and your slug in `data[0].id`. If you get `401`, check that the key is active under **API Keys** for the router named in the URL. For `402`, the router owner can check **Billing**.
+Look for HTTP `200` and your slug in `data[0].id`. If you get `401`, check that the key is active under **Router keys** for the router named in the URL. For `402`, the router owner can check **Billing**.
 
 ## 3. Add a provider API key
 
-From **Router setup**, choose **Add a provider key**. Select the provider and enter the credential issued by that provider. Choose **Continue setup** to return to the router.
+On the router page, choose **Add a provider key**. Select the provider and enter the credential issued by that provider. Choose **Continue setup** to return to the router.
 
 ## 4. Add a routing step
 
-Choose **Add a routing step**, select the provider and model, and save. Under **Routing Chain**, check that the step has its provider key assigned. One step is enough to start. Add more to try other providers on failure.
+Choose **Add a routing step**, select the provider and model, then choose **Add to draft**. Under **Routing Chain**, check the assigned provider key and choose **Apply changes**. [Review routing changes](/docs/routing-changes/). One step is enough to start. Add more to try other providers on failure.
 
 ## 5. Send your first request
 

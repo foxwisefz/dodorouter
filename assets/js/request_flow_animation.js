@@ -1,3 +1,5 @@
+import {bindRoutingDrag} from "./routing_draft"
+
 /**
  * RequestFlowAnimation Hook
  *
@@ -14,6 +16,7 @@
 
 export const RequestFlowAnimation = {
   mounted() {
+    this.unbindRoutingDrag = bindRoutingDrag(this)
     this.stepStates = new Map()
     this.particle = null
     this.animationActive = false
@@ -38,12 +41,14 @@ export const RequestFlowAnimation = {
   },
 
   destroyed() {
+    this.unbindRoutingDrag()
     if (this.observer) this.observer.disconnect()
     this.removeParticle()
     this.animationActive = false
   },
 
   onStepStarted({ step_id, step_index, provider, model }) {
+    if (this.el.querySelector("#routing-draft")) return
     this.animationActive = true
 
     // Find the step card by data-step-id
@@ -69,6 +74,7 @@ export const RequestFlowAnimation = {
   },
 
   onStepCompleted({ step_id, status, latency_ms }) {
+    if (this.el.querySelector("#routing-draft")) return
     const stepEl = document.querySelector(`[data-step-id="${step_id}"]`)
 
     if (stepEl) {

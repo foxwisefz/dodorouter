@@ -1,7 +1,8 @@
 defmodule DodoRouterWeb.RouterLive.Show do
   use DodoRouterWeb, :live_view
 
-  require Logger
+  alias DodoRouter.Routers.RoutingVersion
+  import DodoRouter.Routers.RoutingVersion, only: [matching_keys: 2, plan_type_for_slug: 1]
 
   alias DodoRouter.Models
   alias DodoRouter.Routers
@@ -13,6 +14,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   alias DodoRouter.Proxy.Adapter.Registry
   alias DodoRouter.Usage
   alias DodoRouterWeb.Components.Charts
+  alias DodoRouterWeb.RequestComponents
   alias DodoRouterWeb.RouterLive.Connect
 
   @impl true
@@ -61,6 +63,10 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:provider_keys, provider_keys)
       |> assign(:provider_info, Registry.provider_info())
       |> assign(:steps_list, router.routing_steps)
+      |> assign(:prices, prices(router.routing_steps))
+      |> assign(:history, RoutingVersion.history(socket.assigns.current_scope, router.id))
+      |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+      |> assign(:draft, nil)
       |> assign(:new_api_key, Phoenix.Flash.get(socket.assigns.flash, :new_api_key))
       |> stream(:routing_steps, router.routing_steps)
       |> stream(:recent_logs, recent_logs)
@@ -93,7 +99,10 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   defp apply_action(socket, :edit_step, %{"step_id" => step_id}) do
-    step = Routers.get_routing_step!(socket.assigns.router, step_id)
+    step =
+      Enum.find(socket.assigns.steps_list, &(&1.id == step_id)) ||
+        raise Ecto.NoResultsError, queryable: RoutingStep
+
     # Asked of the catalog, not the adapter's hardcoded list: that list was
     # written mid-2025, so a step on a current model was classified "custom"
     # and got a free-text box, while a retired one counted as known.
@@ -162,36 +171,9 @@ defmodule DodoRouterWeb.RouterLive.Show do
     {:noreply, assign(socket, :connect_collapsed, false)}
   end
 
-  def handle_event(
-        "toggle_fail_on_context_overflow",
-        %{
-          "fail_on_context_overflow" => value
-        },
-        socket
-      ) do
-    enabled = value == "true"
-
-    case Routers.update_router(socket.assigns.router, %{
-           "fail_on_context_overflow" => enabled
-         }) do
-      {:ok, router} ->
-        {:noreply, assign(socket, :router, router)}
-
-      {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to update setting")}
-    end
-  end
-
-  def handle_event("toggle_fail_on_context_overflow", _params, socket) do
-    case Routers.update_router(socket.assigns.router, %{
-           "fail_on_context_overflow" => false
-         }) do
-      {:ok, router} ->
-        {:noreply, assign(socket, :router, router)}
-
-      {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to update setting")}
-    end
+  def handle_event("toggle_fail_on_context_overflow", params, socket) do
+    {:noreply,
+     stage(socket, socket.assigns.steps_list, params["fail_on_context_overflow"] == "true")}
   end
 
   def handle_event("update_step_form", %{"step" => step_params}, socket) do
@@ -230,126 +212,180 @@ defmodule DodoRouterWeb.RouterLive.Show do
     {:noreply, socket}
   end
 
-  def handle_event("add_step", %{"step" => step_params}, socket) do
-    attrs = step_form_attrs(step_params, socket.assigns, nil)
+  def handle_event(event, %{"step" => params}, socket)
+      when event in ["add_step", "update_step"] do
+    editing = socket.assigns.editing_step
+    attrs = step_form_attrs(params, socket.assigns, editing)
+    steps = socket.assigns.steps_list
 
-    case Routers.create_routing_step(socket.assigns.router, attrs) do
-      {:ok, step} ->
-        {:noreply,
-         socket
-         |> stream_insert(:routing_steps, step)
-         |> assign(:has_routing_steps, true)
-         |> assign(:steps_list, Routers.list_routing_steps(socket.assigns.router))
-         |> put_flash(:info, "Step added")
-         |> push_patch(to: ~p"/routers/#{socket.assigns.router}")}
+    step =
+      editing ||
+        %RoutingStep{
+          id: Ecto.UUID.generate(),
+          router_id: socket.assigns.router.id,
+          position: length(steps)
+        }
 
-      {:error, changeset} ->
-        errors = Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
-        Logger.error("Failed to add routing step: #{inspect(errors)}")
-        {:noreply, put_flash(socket, :error, "Failed to add step: #{inspect(errors)}")}
-    end
-  end
+    changeset =
+      step |> RoutingStep.changeset(attrs) |> Ecto.Changeset.validate_length(:model, max: 255)
 
-  def handle_event("update_step", %{"step" => step_params}, socket) do
-    step = Routers.get_routing_step!(socket.assigns.router, socket.assigns.editing_step.id)
-    attrs = step_form_attrs(step_params, socket.assigns, step)
-
-    case Routers.update_routing_step(step, attrs) do
-      {:ok, _updated_step} ->
-        steps = Routers.list_routing_steps(socket.assigns.router)
+    case Ecto.Changeset.apply_action(changeset, :validate) do
+      {:ok, updated} ->
+        proposed =
+          if editing,
+            do: Enum.map(steps, &if(&1.id == updated.id, do: updated, else: &1)),
+            else: steps ++ [updated]
 
         {:noreply,
-         socket
-         |> assign(:steps_list, steps)
-         |> stream(:routing_steps, steps, reset: true)
-         |> put_flash(:info, "Step updated")
-         |> push_patch(to: ~p"/routers/#{socket.assigns.router}")}
+         socket |> stage(proposed) |> push_patch(to: ~p"/routers/#{socket.assigns.router}")}
 
       {:error, changeset} ->
-        errors = Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
-        Logger.error("Failed to update routing step: #{inspect(errors)}")
-        {:noreply, put_flash(socket, :error, "Failed to update step: #{inspect(errors)}")}
+        {field, {message, _}} = hd(changeset.errors)
+        {:noreply, put_flash(socket, :error, "Check #{field} — #{message}")}
     end
   end
 
   def handle_event("delete_step", %{"id" => id}, socket) do
-    step = Routers.get_routing_step!(socket.assigns.router, id)
-    {:ok, _} = Routers.delete_routing_step(step)
-
-    remaining = Routers.list_routing_steps(socket.assigns.router)
-
-    {:noreply,
-     socket
-     |> stream_delete(:routing_steps, step)
-     |> assign(:steps_list, remaining)
-     |> assign(:has_routing_steps, length(remaining) > 0)}
+    {:noreply, stage(socket, Enum.reject(socket.assigns.steps_list, &(&1.id == id)))}
   end
 
-  def handle_event("move_step_up", %{"id" => id}, socket) do
-    steps = Routers.list_routing_steps(socket.assigns.router)
-    step_idx = Enum.find_index(steps, &(&1.id == id))
+  def handle_event(event, %{"id" => id} = params, socket)
+      when event in ~w(move_step_up move_step_down drop_step) do
+    steps = socket.assigns.steps_list
+    from = Enum.find_index(steps, &(&1.id == id))
 
-    if step_idx && step_idx > 0 do
-      new_order =
-        steps
-        |> Enum.map(& &1.id)
-        |> swap_at(step_idx, step_idx - 1)
+    target =
+      case event do
+        "drop_step" -> Enum.find_index(steps, &(&1.id == params["target"]))
+        "move_step_up" -> from && from - 1
+        "move_step_down" -> from && from + 1
+      end
 
-      Routers.reorder_routing_steps(socket.assigns.router, new_order)
-      updated_steps = Routers.list_routing_steps(socket.assigns.router)
-
-      {:noreply,
-       socket
-       |> assign(:steps_list, updated_steps)
-       |> stream(:routing_steps, updated_steps, reset: true)}
+    if from && is_integer(target) && target >= 0 && target < length(steps) do
+      {step, rest} = List.pop_at(steps, from)
+      {:noreply, stage(socket, List.insert_at(rest, target, step))}
     else
       {:noreply, socket}
     end
   end
 
-  def handle_event("move_step_down", %{"id" => id}, socket) do
-    steps = Routers.list_routing_steps(socket.assigns.router)
-    step_idx = Enum.find_index(steps, &(&1.id == id))
+  def handle_event("assign_key", %{"key_id" => key_id, "step_id" => id}, socket) do
+    steps = socket.assigns.steps_list
+    step = Enum.find(steps, &(&1.id == id))
 
-    if step_idx && step_idx < length(steps) - 1 do
-      new_order =
-        steps
-        |> Enum.map(& &1.id)
-        |> swap_at(step_idx, step_idx + 1)
-
-      Routers.reorder_routing_steps(socket.assigns.router, new_order)
-      updated_steps = Routers.list_routing_steps(socket.assigns.router)
-
-      {:noreply,
-       socket
-       |> assign(:steps_list, updated_steps)
-       |> stream(:routing_steps, updated_steps, reset: true)}
+    if step &&
+         (key_id == "" or
+            Enum.any?(matching_keys(socket.assigns.provider_keys, step), &(&1.id == key_id))) do
+      updated = %{step | provider_key_id: if(key_id != "", do: key_id)}
+      {:noreply, stage(socket, Enum.map(steps, &if(&1.id == id, do: updated, else: &1)))}
     else
-      {:noreply, socket}
+      {:noreply, put_flash(socket, :error, "Choose a key for this provider and plan.")}
     end
   end
 
-  def handle_event("assign_key", %{"key_id" => key_id, "step_id" => step_id}, socket) do
-    step = Routers.get_routing_step!(socket.assigns.router, step_id)
-    provider_key_id = if key_id == "", do: nil, else: key_id
+  def handle_event("restore_version", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.history, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
 
-    eligible = matching_keys(socket.assigns.provider_keys, step)
+      version ->
+        {:noreply, stage(socket, RoutingVersion.steps(version), version.fail_on_context_overflow)}
+    end
+  end
 
-    with true <- is_nil(provider_key_id) or Enum.any?(eligible, &(&1.id == provider_key_id)),
-         {:ok, _step} <- Routers.update_routing_step(step, %{provider_key_id: provider_key_id}) do
-      updated_steps = Routers.list_routing_steps(socket.assigns.router)
+  def handle_event("discard_routing", _, socket), do: {:noreply, reload_chain(socket)}
 
-      {:noreply,
-       socket
-       |> assign(:steps_list, updated_steps)
-       |> stream(:routing_steps, updated_steps, reset: true)}
-    else
-      false ->
-        {:noreply, put_flash(socket, :error, "Choose a key for this provider and plan.")}
+  def handle_event("apply_routing", _, %{assigns: %{draft: nil}} = socket), do: {:noreply, socket}
+
+  def handle_event("apply_routing", _, socket) do
+    %{current_scope: scope, baseline: baseline, draft: draft} = socket.assigns
+
+    case RoutingVersion.publish(scope, baseline, draft) do
+      {:ok, _} ->
+        {:noreply, socket |> reload_chain() |> put_flash(:info, "Routing changes applied")}
+
+      {:error, :stale} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Routing changed elsewhere. Discard this draft to load the latest configuration."
+         )}
+
+      {:error, :invalid_key} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "A provider key is no longer available. Discard and reopen the draft to choose a replacement."
+         )}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Failed to assign API key")}
+        {:noreply, put_flash(socket, :error, "Check all routing steps before applying changes.")}
     end
+  end
+
+  defp reload_chain(socket) do
+    scope = socket.assigns.current_scope
+
+    router =
+      Routers.get_router!(scope.user, socket.assigns.router.id) |> Routers.with_routing_steps()
+
+    socket
+    |> assign(:router, router)
+    |> assign(:history, RoutingVersion.history(scope, router.id))
+    |> assign(:provider_keys, Providers.list_provider_keys(scope.user))
+    |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+    |> assign(:draft, nil)
+    |> show_steps(router.routing_steps)
+  end
+
+  defp stage(socket, steps) do
+    version = socket.assigns.draft || socket.assigns.baseline
+    stage(socket, steps, version.fail_on_context_overflow)
+  end
+
+  defp stage(socket, steps, overflow) do
+    steps = Enum.with_index(steps, fn step, i -> %{step | position: i} end)
+
+    draft =
+      RoutingVersion.snapshot(
+        %{socket.assigns.router | fail_on_context_overflow: overflow},
+        steps
+      )
+
+    socket
+    |> assign(:draft, if(draft != socket.assigns.baseline, do: draft))
+    |> show_steps(steps)
+  end
+
+  defp show_steps(socket, steps) do
+    socket
+    |> assign(:steps_list, steps)
+    |> assign(:prices, prices(steps, socket.assigns.prices))
+    |> assign(:has_routing_steps, steps != [])
+    |> stream(:routing_steps, steps, reset: true)
+  end
+
+  defp prices(steps, cached \\ %{}) do
+    steps
+    |> Enum.map(&{&1.provider, &1.model})
+    |> Enum.uniq()
+    |> Map.new(fn {provider, model} = key ->
+      label =
+        Map.get_lazy(cached, key, fn ->
+          case Models.get_metered_model(provider, model) do
+            %{input_price_per_million: input, output_price_per_million: output}
+            when not is_nil(input) and not is_nil(output) ->
+              "List price · $#{Decimal.to_string(Decimal.normalize(input), :normal)} in / $#{Decimal.to_string(Decimal.normalize(output), :normal)} out per 1M tokens"
+
+            _ ->
+              "List price unavailable"
+          end
+        end)
+
+      {key, label}
+    end)
   end
 
   @impl true
@@ -491,7 +527,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
        )
        when status in ["success", "fallback", "error"] do
     assign(socket,
-      connection_result: Map.take(log, [:status, :request_id]),
+      connection_result: Map.take(log, [:status, :request_id, :latency_ms]),
       has_served_request: status in ["success", "fallback"]
     )
   end
@@ -592,8 +628,10 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 </svg>
               </div>
               <div class="flex-1">
-                <h3 class="font-semibold text-warning">New API key generated!</h3>
-                <p class="text-sm text-base-content/60">Save it now - this won't be shown again.</p>
+                <h3 class="font-semibold text-warning">Save your router key</h3>
+                <p class="text-sm text-base-content/60">
+                  Your app uses this key to call DodoRouter. Copy it now. It only appears once.
+                </p>
                 <div class="flex items-start gap-2 mt-2">
                   <code class="flex-1 p-3 bg-base-300 rounded-lg font-mono text-sm break-all select-all">
                     {@new_api_key}
@@ -612,7 +650,12 @@ defmodule DodoRouterWeb.RouterLive.Show do
             </div>
           </div>
 
+          <div :if={@draft} class="card-bordered mb-6">
+            <a href="#routing-draft" class="link link-primary font-medium">Review routing draft</a>
+            <span class="ml-2 text-sm">Live requests still use the saved chain.</span>
+          </div>
           <.router_setup
+            :if={is_nil(@draft)}
             router={@router}
             steps={@steps_list}
             provider_keys={@provider_keys}
@@ -636,7 +679,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
             <Charts.stat_tile
               id="router-tokens"
               label="Tokens Used"
-              value={format_number(@stats.total_tokens)}
+              value={Charts.format_compact(@stats.total_tokens)}
               spark={Enum.map(@timeseries, &(&1.total_tokens || 0))}
             />
             <Charts.stat_tile
@@ -682,7 +725,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       type="checkbox"
                       name="fail_on_context_overflow"
                       value="true"
-                      checked={@router.fail_on_context_overflow}
+                      checked={(@draft || @baseline).fail_on_context_overflow}
                       class="sr-only peer"
                     />
                     <div class="w-9 h-5 bg-base-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary">
@@ -706,6 +749,16 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 </.link>
               </div>
             </div>
+            <.routing_review
+              baseline={@baseline}
+              draft={@draft}
+              history={@history}
+              keys={@provider_keys}
+            />
+            <p :if={@has_routing_steps} class="mb-4 text-sm text-base-content/65">
+              Requests start at the primary model. If it cannot serve a request, the next eligible fallback takes over.
+              Drag a step number or use the arrows to change the order.
+            </p>
             <div id="routing-steps" phx-update="stream" class="relative">
               <div
                 :for={{dom_id, step} <- @streams.routing_steps}
@@ -719,7 +772,13 @@ defmodule DodoRouterWeb.RouterLive.Show do
                   <!-- Animated border glow overlay -->
                   <div class="step-glow-overlay"></div>
                   <!-- Step number with status ring -->
-                  <div class="step-number-ring" data-step-number={step.position + 1}>
+                  <div
+                    draggable="true"
+                    data-routing-handle
+                    title="Drag to reorder"
+                    class="step-number-ring cursor-grab active:cursor-grabbing"
+                    data-step-number={step.position + 1}
+                  >
                     <div class="w-8 h-8 rounded-full bg-primary/20 text-primary flex items-center justify-center font-bold text-sm flex-shrink-0 relative z-10">
                       {step.position + 1}
                     </div>
@@ -732,6 +791,9 @@ defmodule DodoRouterWeb.RouterLive.Show do
                           class="w-3.5 h-3.5"
                         />
                       </div>
+                      <span class="text-xs font-semibold text-primary">
+                        {if step.position == 0, do: "Primary", else: "Fallback #{step.position}"}
+                      </span>
                       <span class="font-medium text-base-content/90">{step.provider}</span>
                       <span class="text-base-content/40">/</span>
                       <span class="font-mono text-sm text-base-content/70">{step.model}</span>
@@ -755,7 +817,11 @@ defmodule DodoRouterWeb.RouterLive.Show do
                         thinking
                       </span>
                     </div>
+                    <p class="mt-1 text-xs text-base-content/60">
+                      {@prices[{step.provider, step.model}]}
+                    </p>
                     <.step_traffic_indicator
+                      :if={is_nil(@draft)}
                       step={step}
                       traffic={Map.get(@step_traffic, step.id)}
                       total_served={step_traffic_total(@step_traffic)}
@@ -778,7 +844,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                           ]}
                           style="background-image: url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 20 20%22 fill=%22%236b7280%22%3E%3Cpath fill-rule=%22evenodd%22 d=%22M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z%22 clip-rule=%22evenodd%22/%3E%3C/svg%3E');"
                         >
-                          <option value="">-- Select API Key --</option>
+                          <option value="">Choose a provider key</option>
                           <%!-- Same label as every other provider-key picker. --%>
                           <%= for key <- eligible_keys do %>
                             <option value={key.id} selected={step.provider_key_id == key.id}>
@@ -800,6 +866,15 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       </p>
                     </div>
                   </div>
+                  <.link
+                    :if={assigned? && is_nil(@draft)}
+                    id={"test-step-#{step.id}"}
+                    navigate={~p"/playground?router_id=#{@router.id}&step_id=#{step.id}"}
+                    class="btn btn-sm btn-ghost text-primary"
+                    title="Try this model and key in Playground. Sending may incur provider charges."
+                  >
+                    Test in Playground
+                  </.link>
                   <div class="flex flex-col gap-1">
                     <button
                       phx-click="move_step_up"
@@ -855,7 +930,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                     phx-click="delete_step"
                     phx-value-id={step.id}
                     class="p-2 rounded-lg hover:bg-error/10 text-base-content/40 hover:text-error transition-colors"
-                    data-confirm="Remove this step?"
+                    title="Remove from draft"
                   >
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -902,15 +977,13 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 id={dom_id}
                 navigate={
                   if log.status != "pending",
-                    do:
-                      ~p"/logs/#{log}" <>
-                        "?return_to=" <> URI.encode_www_form("/routers/#{@router.id}"),
+                    do: RequestComponents.detail_path(log, ~p"/routers/#{@router.id}"),
                     else: nil
                 }
                 class={[
                   "block p-3 rounded-lg text-sm transition-colors",
                   log.status == "pending" && "bg-info/10 animate-pulse",
-                  log.status == "success" && "bg-success/10 hover:bg-success/20",
+                  log.status == "success" && "hover:bg-base-200",
                   log.status == "fallback" && "bg-warning/10 hover:bg-warning/20",
                   log.status == "error" && "bg-error/10 hover:bg-error/20"
                 ]}
@@ -943,7 +1016,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       "px-1.5 py-0.5 rounded text-xs font-medium",
                       status_badge_class(log.status)
                     ]}>
-                      {log.status}
+                      {RequestComponents.status_label(log.status)}
                     </span>
                   </div>
                   <div class="flex items-center gap-4 text-base-content/50 text-sm shrink-0">
@@ -960,7 +1033,9 @@ defmodule DodoRouterWeb.RouterLive.Show do
                         {cache_pct(log)}
                       </span>
                     <% end %>
-                    <span :if={Map.get(log, :latency_ms)} class="font-mono">{log.latency_ms}ms</span>
+                    <span :if={Map.get(log, :latency_ms)} class="font-mono">
+                      {Charts.format_ms(log.latency_ms)}
+                    </span>
                     <.local_time
                       id={"#{dom_id}-time"}
                       datetime={log.inserted_at}
@@ -1200,7 +1275,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                   Cancel
                 </button>
                 <button type="submit" class="btn btn-primary">
-                  {if @editing_step, do: "Save Changes", else: "Add Step"}
+                  {if @editing_step, do: "Save to draft", else: "Add to draft"}
                 </button>
               </div>
             </form>
@@ -1229,11 +1304,104 @@ defmodule DodoRouterWeb.RouterLive.Show do
     """
   end
 
+  defp routing_review(assigns) do
+    ~H"""
+    <div
+      :if={@draft}
+      id="routing-draft"
+      class="mb-5 scroll-mt-24 rounded-xl border border-primary/25 bg-primary/5 p-5"
+      phx-hook="ScrollIntoView"
+    >
+      <h3 class="font-semibold">Review routing draft</h3>
+      <p class="text-sm mt-1 text-base-content/70">
+        Changes take effect together on the next request after you apply them. This draft lasts only while the page stays connected.
+      </p>
+      <div class="grid grid-cols-2 gap-5 my-4">
+        <div :for={{title, version} <- [{"Live", @baseline}, {"Draft", @draft}]} class="min-w-0">
+          <h4 class="font-medium text-sm">{title}</h4>
+          <.version_summary version={version} keys={@keys} />
+        </div>
+      </div>
+      <p :if={@draft.steps == []} class="mb-3 text-error text-sm">
+        Removing the entire chain stops requests from reaching any model.
+      </p>
+      <p
+        :if={Enum.any?(@draft.steps, &is_nil(&1["provider_key_id"]))}
+        class="mb-3 text-warning text-sm"
+      >
+        Steps without a provider key cannot serve requests.
+      </p>
+      <div class="flex gap-2">
+        <button
+          id="apply-routing"
+          phx-click="apply_routing"
+          phx-disable-with="Applying…"
+          class="btn btn-primary btn-sm"
+        >
+          Apply changes
+        </button>
+        <button id="discard-routing" phx-click="discard_routing" class="btn btn-ghost btn-sm">
+          Discard draft
+        </button>
+      </div>
+    </div>
+    <details :if={@history != [] && is_nil(@draft)} id="routing-history" class="mb-4">
+      <summary class="cursor-pointer text-sm font-medium text-primary">Routing history</summary>
+      <p class="mt-2 text-xs text-base-content/70">
+        Previous configurations, newest first. Restore opens a draft for review.
+      </p>
+      <div :for={version <- @history} class="flex justify-between gap-4 border-b border-base-300 py-3">
+        <div>
+          <p class="text-sm font-medium">
+            Before {Calendar.strftime(version.inserted_at, "%d %b %Y · %H:%M:%S UTC")}
+          </p>
+          <.version_summary version={version} keys={@keys} />
+        </div>
+        <button class="btn btn-ghost btn-sm" phx-click="restore_version" phx-value-id={version.id}>
+          Restore
+        </button>
+      </div>
+    </details>
+    """
+  end
+
+  defp version_summary(assigns) do
+    ~H"""
+    <ol class="text-sm break-words">
+      <li :for={step <- RoutingVersion.steps(@version)} class="my-2">
+        <strong>{step.position + 1}. {step.model}</strong>
+        <p class="text-xs text-base-content/75">
+          {step.provider} · {step.plan_type} · {case assigned_key(@keys, step) do
+            nil -> if step.provider_key_id, do: "Key unavailable", else: "No key"
+            key -> DodoRouterWeb.ProviderComponents.provider_key_option_label(key)
+          end}
+        </p>
+        <p class="text-xs text-base-content/75">
+          {Enum.join(
+            Enum.reject(
+              [
+                step.reasoning_effort && "Effort #{step.reasoning_effort}",
+                if(!is_nil(step.thinking_enabled), do: "Thinking #{step.thinking_enabled}"),
+                step.max_tokens && "Max tokens #{step.max_tokens}",
+                step.temperature && "Temperature #{step.temperature}"
+              ],
+              &is_nil/1
+            ),
+            " · "
+          )}
+        </p>
+      </li>
+    </ol>
+    <p :if={@version.steps == []} class="text-sm">No steps</p>
+    <p class="text-xs text-base-content/70">
+      Context overflow · {if @version.fail_on_context_overflow, do: "Stop", else: "Try fallback"}
+    </p>
+    """
+  end
+
   defp success_rate(%{total_requests: 0}), do: "-"
 
-  defp success_rate(%{total_requests: total, successful_requests: success}) do
-    "#{round(success / total * 100)}%"
-  end
+  defp success_rate(stats), do: RequestComponents.delivery_rate(stats)
 
   defp effort_label("none"), do: "None (disabled)"
   defp effort_label("minimal"), do: "Minimal"
@@ -1256,11 +1424,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
     end
   end
 
-  defp format_number(nil), do: "0"
-  defp format_number(n) when n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)}M"
-  defp format_number(n) when n >= 1_000, do: "#{Float.round(n / 1_000, 1)}K"
-  defp format_number(n), do: to_string(n)
-
   defp event_class(%{status: :success}), do: "bg-success/10"
   defp event_class(%{status: :fallback}), do: "bg-warning/10"
   defp event_class(_), do: "bg-error/10"
@@ -1269,7 +1432,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   defp event_dot_class(%{status: :fallback}), do: "bg-warning"
   defp event_dot_class(_), do: "bg-error"
 
-  defp status_badge_class("success"), do: "bg-success/20 text-success"
+  defp status_badge_class("success"), do: "text-base-content/70"
   defp status_badge_class("fallback"), do: "bg-warning/20 text-warning"
   defp status_badge_class("error"), do: "bg-error/20 text-error"
   defp status_badge_class("pending"), do: "bg-info/20 text-info"
@@ -1330,10 +1493,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
       else: Registry.to_key_slug(step.provider, step.plan_type || "standard")
   end
 
-  defp plan_type_for_slug(key_slug) do
-    if String.contains?(key_slug, "coding"), do: "coding", else: "standard"
-  end
-
   defp step_slug_options do
     DodoRouter.Providers.ProviderKey.provider_slugs()
     |> Enum.reject(&(&1 == "test_provider"))
@@ -1391,8 +1550,27 @@ defmodule DodoRouterWeb.RouterLive.Show do
     >
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div>
-          <h2 id="setup-heading" class="text-lg font-semibold tracking-tight">Router setup</h2>
+          <h2 id="setup-heading" class="text-lg font-semibold tracking-tight">
+            {if @has_served_request,
+              do: "Complete your routing setup",
+              else: "Send your first request through DodoRouter"}
+          </h2>
           <p class="mt-0.5 text-sm text-base-content/65">{@complete_count} of 4 complete</p>
+          <p class="mt-1 text-sm text-base-content/70">
+            {case @next_step do
+              :provider ->
+                "Your app calls DodoRouter with a router key. A separate provider key connects DodoRouter to your model."
+
+              :routing ->
+                "Choose your primary model and review the provider key that will be billed."
+
+              :assignment ->
+                "Each model needs a matching provider key. Review your draft before applying it."
+
+              :request ->
+                "Run the example in your terminal with your router key. Your provider may charge for this request."
+            end}
+          </p>
         </div>
 
         <%= case @next_step do %>
@@ -1546,24 +1724,5 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
   defp assigned_key(keys, step) do
     Enum.find(matching_keys(keys, step), &(&1.id == step.provider_key_id))
-  end
-
-  defp matching_keys(provider_keys, %{provider: provider, plan_type: plan_type}) do
-    slugs =
-      case Registry.all_adapters()[provider] do
-        %{key_slugs: key_slugs} -> key_slugs
-        _ -> [provider]
-      end
-
-    Enum.filter(provider_keys, fn key ->
-      key.provider_slug in slugs and
-        plan_type_for_slug(key.provider_slug) == (plan_type || "standard")
-    end)
-  end
-
-  defp swap_at(list, i, j) do
-    list
-    |> List.replace_at(i, Enum.at(list, j))
-    |> List.replace_at(j, Enum.at(list, i))
   end
 end

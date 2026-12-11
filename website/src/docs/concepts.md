@@ -23,8 +23,8 @@ By default a recognized context overflow can fall back to a model with a larger 
 
 | Credential | Where it is used | What it grants |
 | --- | --- | --- |
-| Router API key | Your client sends it to the router URL. Create or revoke keys under **API Keys**. | Send requests through that router and manage its recording window. |
-| Provider key | Add the credential from the inference provider under **Providers** and assign it to a routing step. | DodoRouter can call that provider on your behalf. |
+| Router API key | Your client sends it to the router URL. Create or revoke keys under **Router keys**. | Send requests through that router and manage its recording window. |
+| Provider key | Add the credential from the inference provider under **Provider connections** and assign it to a routing step. | DodoRouter can call that provider on your behalf. |
 | MCP OAuth authorization | Approve a connected agent at `/mcp` in the browser. | The agent can use the tools permitted by the scopes you approved. [Agent access](/docs/agent-access/). |
 
 A router can have a named key for each client. To rotate one, create a replacement, update the client, verify the connection, then revoke the old key. [Check a router URL and key](/docs/quickstart/#check-the-url-and-key).

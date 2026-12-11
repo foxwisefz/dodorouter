@@ -47,6 +47,8 @@ defmodule DodoRouterWeb.RouterSetupLiveTest do
     |> form("#step-key-form-#{second.id}", key_id: key.id)
     |> render_change()
 
+    view |> element("#apply-routing") |> render_click()
+
     assert has_element?(view, "#setup-action[href='#connect']")
     assert has_element?(view, "#setup-request[aria-current='step']")
 
@@ -108,6 +110,7 @@ defmodule DodoRouterWeb.RouterSetupLiveTest do
     view |> form("#routing-modal form", step: %{key_slug: "zai_coding"}) |> render_change()
     view |> form("#routing-modal form", step: %{model: "glm-5"}) |> render_submit()
     assert_patch(view, ~p"/routers/#{router}")
+    view |> element("#apply-routing") |> render_click()
 
     {:ok, providers, _} =
       view |> element("#setup-action") |> render_click() |> follow_redirect(conn)
@@ -144,6 +147,7 @@ defmodule DodoRouterWeb.RouterSetupLiveTest do
     view |> form("#routing-modal form", step: %{key_slug: "openai"}) |> render_change()
     view |> form("#routing-modal form", step: %{model: "router-test"}) |> render_submit()
     assert_patch(view, ~p"/routers/#{router}")
+    view |> element("#apply-routing") |> render_click()
 
     assert %{provider: "openai", provider_key_id: nil} =
              Routers.get_routing_step!(router, step.id)
@@ -243,6 +247,7 @@ defmodule DodoRouterWeb.RouterSetupLiveTest do
 
       assert has_element?(view, "#setup-action[href='#step-key-#{step.id}']")
       view |> form("#step-key-form-#{step.id}", key_id: replacement.id) |> render_change()
+      view |> element("#apply-routing") |> render_click()
 
       assert has_element?(
                view,
@@ -271,6 +276,7 @@ defmodule DodoRouterWeb.RouterSetupLiveTest do
     {:ok, view, _} = live(conn, ~p"/routers/#{router}")
     assert has_element?(view, "#step-key-#{step.id} option[value='#{oauth.id}'][selected]")
     view |> form("#step-key-form-#{step.id}", key_id: api.id) |> render_change()
+    view |> element("#apply-routing") |> render_click()
     assert has_element?(view, "#step-key-#{step.id} option[value='#{api.id}'][selected]")
     assert has_element?(view, "#setup-request[aria-current='step']")
   end

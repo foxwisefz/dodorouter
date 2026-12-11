@@ -67,6 +67,9 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           <% else %>
             <span class="inline-flex items-center gap-2">
               <.icon name="hero-check-circle" class="size-4 text-success" /> First response received
+              <span :if={@result[:latency_ms]} class="tabular-nums">
+                in {DodoRouterWeb.Components.Charts.format_ms(@result.latency_ms)}
+              </span>
             </span>
           <% end %>
           <.link
@@ -159,7 +162,20 @@ defmodule DodoRouterWeb.RouterLive.Connect do
             navigate={~p"/api-keys" <> "#router-#{@router.id}"}
             class="link link-primary"
           >
-            API key for this router</.link>.
+            router key</.link>. Keep the upstream provider key in DodoRouter.
+        </p>
+        <p>
+          Set up a coding client ·
+          <a
+            class="link link-primary"
+            href="https://www.dodorouter.com/docs/integrations/claude-code/"
+          >
+            Claude Code
+          </a>
+          ·
+          <a class="link link-primary" href="https://www.dodorouter.com/docs/integrations/codex-cli/">
+            Codex
+          </a>
         </p>
         <p :if={@format == "openai_realtime"}>
           Choose an OpenAI Realtime model such as <code>gpt-realtime-2.1</code>

@@ -9,10 +9,10 @@ defmodule DodoRouterWeb.ProvidersLiveTest do
 
   describe "Index" do
     test "shows providers page", %{conn: conn} do
-      {:ok, _live, html} = live(conn, ~p"/providers")
+      {:ok, view, html} = live(conn, ~p"/providers")
 
-      assert html =~ "Providers"
-      assert html =~ "Connect your LLM provider API keys"
+      assert has_element?(view, "h1", "Provider connections")
+      assert html =~ "Your app only needs a router key"
     end
 
     test "shows all provider cards", %{conn: conn} do
