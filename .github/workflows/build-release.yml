@@ -126,6 +126,19 @@ jobs:
 
           echo "From: $FROMTO"
 
+          # These major releases do not ship OTP appups. Only the transition
+          # needs a restart. Keep failing on missing relups for normal builds.
+          TARGET_DIR="_build/prod/rel/dodo_router/releases/${CURR_VERSION}"
+          crosses_major() {
+            grep -Fq "{${1},\"${2}." "${FROMTO}.rel" &&
+              grep -Fq "{${1},\"${3}." "$TARGET_DIR/dodo_router.rel"
+          }
+          if crosses_major decimal 2 3 || crosses_major hackney 1 4; then
+            touch "$TARGET_DIR/full-install-required"
+            echo "::notice::Dependency upgrade requires Force full install for v${CURR_VERSION}."
+            exit 0
+          fi
+
           MIX_ENV=prod mix forecastle.relup \
             --target "_build/prod/rel/dodo_router/releases/${CURR_VERSION}/dodo_router" \
             --fromto "$FROMTO"
@@ -147,17 +160,22 @@ jobs:
             exit 1
           fi
 
-      - name: Rebuild tarball with relup
+      - name: Rebuild tarball with upgrade instructions
         if: steps.previous.outputs.prev_version != ''
         run: |
           CURR_VERSION="${{ steps.version.outputs.version }}"
-          # Recreate tarball with relup included
+          # If the prior artifact was unavailable, no comparison or relup
+          # was possible. Never advertise that archive as hot-upgradable.
+          if [ "${{ steps.previous.outputs.prev_extracted }}" != "true" ]; then
+            touch "_build/prod/rel/dodo_router/releases/${CURR_VERSION}/full-install-required"
+            echo "::warning::Previous archive unavailable. Force full install required."
+          fi
           cd _build/prod/rel
           tar czf "dodo_router-${CURR_VERSION}.tar.gz" dodo_router
           mv "dodo_router-${CURR_VERSION}.tar.gz" ../
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: Release v${{ steps.version.outputs.version }}

@@ -89,6 +89,39 @@ defmodule DodoRouter.DeployWorkflowTest do
              plan(context, "0.1.152", "0.1.152", true)
   end
 
+  test "a marked intermediate release stops a hot deploy before installation", ctx do
+    path = "dodo_router/releases/0.1.153"
+    File.mkdir_p!(Path.join(ctx.tmp_dir, path))
+    File.touch!(Path.join([ctx.tmp_dir, path, "full-install-required"]))
+
+    for version <- ["0.1.153", "0.1.154"] do
+      {_, 0} =
+        System.cmd("tar", ["czf", "dodo_router-#{version}.tar.gz", "dodo_router"],
+          cd: ctx.tmp_dir
+        )
+    end
+
+    script =
+      ctx.steps["Download releases"]["run"]
+      |> String.replace("/tmp/release", ctx.tmp_dir)
+      |> String.replace("${{ steps.deploy_path.outputs.deploy_versions }}", "0.1.153,0.1.154")
+      |> String.replace("${{ github.repository }}", "local/example")
+
+    run = fn force, automatic ->
+      body =
+        script
+        |> String.replace("${{ inputs.full_install }}", to_string(force))
+        |> String.replace("${{ steps.deploy_path.outputs.full_install }}", to_string(automatic))
+
+      System.cmd("bash", ["-e", "-c", "gh() { return 0; }\n" <> body], stderr_to_stdout: true)
+    end
+
+    assert {log, 1} = run.(false, false)
+    assert log =~ "Force full install"
+    assert {_, 1} = run.(false, true)
+    assert {_, 0} = run.(true, true)
+  end
+
   defp stub(dir, name, script) do
     path = Path.join(dir, name)
     File.write!(path, "#!/usr/bin/env bash\nset -eu\n" <> script)

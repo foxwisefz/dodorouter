@@ -65,7 +65,15 @@ commit before looking up the release. If production already serves the
 target version, a normal deploy skips installation and checks health. To target
 a specific published release, enter its version with or without the `v`
 prefix. Leave **Force full install** disabled for a normal hot upgrade.
-Enable it when required by an OTP/ERTS change. Confirm the running version
+Enable it when required by an OTP/ERTS change or when crossing the Decimal
+2 to 3 or Hackney 1 to 4 upgrade. Those dependency transitions require a
+restart. Schedule a maintenance window and expect a brief interruption.
+If a selected or intermediate release carries the `full-install-required`
+marker, deployment stops before migrations or installation unless you
+explicitly select **Force full install**. The build also marks releases
+when it cannot download the previous archive to generate upgrade instructions.
+Rerun with **Force full install** to install the target version directly.
+Later releases can use hot upgrades again. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
 
 OAuth configuration caches are cleared during the application's hot-upgrade

@@ -10,7 +10,7 @@ on:
         required: false
         type: string
       full_install:
-        description: 'Force full install (stop, replace, restart) instead of hot upgrade. Required when the release was built with a different OTP/ERTS than the running node.'
+        description: 'Stop, replace and restart. Required for OTP/ERTS changes and releases marked full-install-required.'
         required: false
         type: boolean
         default: false
@@ -151,6 +151,14 @@ jobs:
               echo "ERROR: Failed to download v${VERSION}"
               exit 1
             }
+            # An automatic fallback is not operator approval for this restart.
+            if [ "${{ inputs.full_install }}" != "true" ]; then
+              tar tzf "dodo_router-${VERSION}.tar.gz" > "contents-${VERSION}"
+              if grep -Fxq "dodo_router/releases/${VERSION}/full-install-required" "contents-${VERSION}"; then
+                echo "::error::v${VERSION} requires a restart. Rerun with Force full install during a maintenance window."
+                exit 1
+              fi
+            fi
           done
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
