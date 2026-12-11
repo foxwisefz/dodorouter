@@ -63,7 +63,7 @@ defmodule DodoRouterWeb.InvestigationTest do
     {:ok, view, _} = live(conn, ~p"/logs/#{log.id}")
     refute has_element?(view, "#fidelity-clean")
     view |> element("#log-trace-tab") |> render_click()
-    refute has_element?(view, "#log-content-panel", "Passed through unchanged")
+    refute has_element?(view, "#log-content-panel", "No policy edits recorded")
   end
 
   test "trace overview and changes identify each affected field", %{conn: conn, router: router} do

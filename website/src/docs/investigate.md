@@ -27,7 +27,13 @@ Each page shows up to 100 rows. Choose **Older requests** to move back in time. 
 
 ## Follow the route
 
-Open **Trace** and select an attempt in the route summary to inspect the recorded headers, body and timing. **Changes** groups the fields DodoRouter dropped or rewrote. Expand **Compare recorded values** when available. If DodoRouter didn't record the replacement, inspect the full attempt for more context. An unchanged payload alone cannot tell you whether delivery succeeded.
+Open **Trace** and choose an attempt in the waterfall to inspect the recorded headers, payload and timing. The bars share a scale from the first recorded start to the final finish. Gaps show elapsed time between attempts. If a timestamp is missing, the chart compares durations from a common origin. **First byte** includes upload time. The total includes work outside the attempts.
+
+## Compare request fields
+
+Choose **Changes**, then select an attempt to compare its outbound request against the saved baseline. For HTTP requests DodoRouter stores a normalized body and captured client headers. The original client body is unavailable. Look under **Recorded policy decisions** for pre-conversion values and reasons when DodoRouter preserved them. **No policy edits recorded** means DodoRouter has no reportable policy actions for this request. Routing and format conversion can still change the payload.
+
+Fields are matched by JSON path, including array positions. For example, `/messages/0/content` points to the first message's content. A field absent at one path may have moved during format conversion. **Absent** differs from an explicit JSON `null`. **Redacted** and **Truncated** indicate incomplete evidence. An unreadable capture produces no field comparison. The view lists up to 200 differences per section and shortens long values in the list. Inspect the side-by-side captures for the complete stored values.
 
 ## Try a different answer
 
