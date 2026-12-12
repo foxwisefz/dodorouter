@@ -1163,6 +1163,26 @@ defmodule DodoRouterWeb.PlaygroundLive do
           <p class="break-all font-mono text-xs text-base-content/60">{@model}</p>
         </div>
       </div>
+      <div :if={@protocol == :gemini}>
+        <.input
+          type="select"
+          id="voice-capture"
+          name="capture_audio"
+          data-voice-capture
+          autocomplete="off"
+          label="Save audio for this conversation"
+          value="off"
+          options={[
+            {"Off", "off"},
+            {"Microphone only", "input"},
+            {"Gemini only", "output"},
+            {"Both", "both"}
+          ]}
+        />
+        <p class="text-xs text-base-content/65">
+          Record only with permission. Saved clips stay with the turn log and are private to the router owner.
+        </p>
+      </div>
       <p data-voice-status role="status" aria-live="polite" class="text-sm text-base-content/70">
         Start a conversation to speak through your microphone.
       </p>

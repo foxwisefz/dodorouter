@@ -110,6 +110,10 @@ If you use the repository's GitHub Actions deployment workflows, follow
 [GitHub Actions and Tailscale](/docs/deployment/#github-actions-and-tailscale)
 for the supported action version, OAuth setup, and release deployment steps.
 
+## Gemini Live audio storage
+
+Run database migrations before enabling [optional audio capture](/docs/api/gemini-live/#save-audio-for-playback). The `gemini_voice_clips` table stores WAV files in PostgreSQL. Allow up to 32 MiB of PCM per opted-in connection plus headers and database overhead. Deleting a request log also deletes its clips. Include audio in your database access, backup and retention policies.
+
 ## License
 
 DodoRouter is source-available under the [O'Saasy License](https://osaasy.dev). In short: you're free to use, modify, self-host, and even sell copies of it — the one thing you can't do is turn around and offer it as a competing hosted/managed service where the software itself is the product. See the full license text in the repository for the exact terms.

@@ -26,6 +26,10 @@ defmodule DodoRouterWeb.PlaygroundVoiceLiveTest do
       assert has_element?(view, "#playground-chat-panel[hidden]")
       assert has_element?(view, "#playground-voice-panel:not([hidden]) #playground-start-voice")
       assert has_element?(view, "#playground-stop-voice[disabled]")
+
+      assert has_element?(view, "#voice-capture option[value='off'][selected]") ==
+               (protocol == "gemini")
+
       assert has_element?(view, ~s([phx-hook="PlaygroundVoice"][data-protocol="#{protocol}"]))
 
       assert %{"router_id" => router_id, "model" => ^model, "provider_key_id" => key_id} =

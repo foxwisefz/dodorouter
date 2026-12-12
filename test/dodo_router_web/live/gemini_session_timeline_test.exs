@@ -11,6 +11,33 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     %{router: router, path: ~p"/routers/#{router.id}/sessions/voice"}
   end
 
+  test "owner-only playback on session and log with no preloading", ctx do
+    log = turn(ctx.router, %{"audio_capture" => %{"output" => "saved"}})
+    href = "/logs/#{log.id}/audio/output"
+
+    for path <- [ctx.path, "/logs/#{log.id}"] do
+      {:ok, view, _} = live(ctx.conn, path)
+      assert has_element?(view, "audio[controls][preload=none][src='#{href}']")
+      refute has_element?(view, "audio[src$='/input']")
+    end
+
+    DodoRouter.Repo.insert_all(DodoRouter.Logs.VoiceClip, [
+      %{log_id: log.id, side: "output", wav: "RIFFexample"}
+    ])
+
+    conn = get(ctx.conn, href)
+    assert response(conn, 200) == "RIFFexample"
+    assert get_resp_header(conn, "content-type") == ["audio/wav"]
+    assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+    assert response(ctx.conn |> put_req_header("range", "bytes=0-3") |> get(href), 206) == "RIFF"
+    assert response(ctx.conn |> put_req_header("range", "bytes=-3") |> get(href), 206) == "ple"
+    assert response(ctx.conn |> put_req_header("range", "bytes=11-") |> get(href), 416) == ""
+    assert response(get(ctx.conn, "/logs/#{log.id}/audio/input"), 404)
+    other = DodoRouter.AccountsFixtures.user_fixture()
+    assert response(build_conn() |> log_in_user(other) |> get(href), 404)
+    assert redirected_to(get(build_conn(), href)) == "/users/log-in"
+  end
+
   test "newest turns appear first and client text stays in observed order with local millisecond timestamps",
        ctx do
     first = turn(ctx.router, %{"transcript" => %{"output" => "Earlier reply"}})

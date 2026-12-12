@@ -59,6 +59,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       # The page is the client: none of its browser, dashboard or cookie
       # headers belong on a provider request. Bind Gemini resumption handles
       # to this surface so a Playground turn cannot resume production traffic.
+      mode = DodoRouterWeb.Plugs.GeminiLiveCredentials.capture_mode(conn, "capture_audio", [])
+      conn = assign(conn, :gemini_audio, mode)
       upgrade_socket(conn, [step], protocol, context, [], "playground:" <> router.id)
     else
       :error ->
@@ -127,7 +129,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
             connect_gemini(steps, headers, context, target, setup, opcode)
           end
 
-          {conn, GeminiLiveSocket, %{connect: connect, router_id: resumption_scope}}
+          audio = DodoRouter.Proxy.GeminiAudio.new(conn.assigns[:gemini_audio])
+          {conn, GeminiLiveSocket, %{connect: connect, router_id: resumption_scope, audio: audio}}
       end
 
     conn

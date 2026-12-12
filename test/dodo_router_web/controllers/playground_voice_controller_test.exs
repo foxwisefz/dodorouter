@@ -80,6 +80,26 @@ defmodule DodoRouterWeb.PlaygroundVoiceControllerTest do
     end
   end
 
+  test "only an explicit, unambiguous Playground choice captures audio", ctx do
+    key = ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "google"})
+    params = %{ctx.params | provider_key_id: key.id, model: "gemini-3.1-flash-live-preview"}
+
+    for {suffix, mode} <- [
+          {"", nil},
+          {"&capture_audio=output", "output"},
+          {"&capture_audio=off&capture_audio=both", nil}
+        ] do
+      conn =
+        ctx.conn
+        |> log_in_user(ctx.user)
+        |> handshake("http://www.example.com")
+        |> get("/playground/voice?" <> URI.encode_query(params) <> suffix)
+
+      [{:websocket, {DodoRouterWeb.GeminiLiveSocket, state, _}}] = Plug.Test.sent_upgrades(conn)
+      assert state.audio == DodoRouter.Proxy.GeminiAudio.new(mode)
+    end
+  end
+
   test "Playground rejects a Gemini resume token issued through the production API", ctx do
     alias DodoRouterWeb.{GeminiLiveResumption, GeminiLiveSocket}
     key = ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "google"})

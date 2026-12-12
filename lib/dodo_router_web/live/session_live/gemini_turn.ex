@@ -48,6 +48,58 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
     """
   end
 
+  attr :log, :map, required: true
+  attr :body, :map, default: nil
+
+  def audio_clips(assigns) do
+    body = assigns.body || response(assigns.log)
+
+    clips =
+      for {side, label} <- [{"input", "Microphone"}, {"output", "Gemini"}],
+          status = get_in(body, ["audio_capture", side]),
+          status in ["saved", "partial", "unavailable"],
+          do: {side, label, status}
+
+    assigns =
+      assign(assigns,
+        clips: clips,
+        failed?: "gemini_audio_unavailable" in (assigns.log.truncation_flags || [])
+      )
+
+    ~H"""
+    <p :if={@failed?} class="text-xs text-base-content/70">Audio could not be saved.</p>
+    <div :if={@clips != []} class="flex flex-wrap gap-3 py-2">
+      <div
+        :for={{side, label, status} <- @clips}
+        class="min-w-0 flex-[1_1_16rem] rounded-xl bg-base-200 p-3"
+      >
+        <div class="flex items-center gap-2 text-xs font-semibold">
+          <.icon name="hero-speaker-wave" class="size-4" /> {label}
+          <span :if={status != "saved"} class="font-normal text-base-content/70">
+            {if status == "partial", do: "Partial recording", else: "Recording unavailable"}
+          </span>
+        </div>
+        <audio
+          :if={status != "unavailable"}
+          controls
+          preload="none"
+          class="mt-2 h-9 w-full"
+          aria-label={"#{label} recording"}
+          src={~p"/logs/#{@log.id}/audio/#{side}"}
+        >
+        </audio>
+      </div>
+    </div>
+    """
+  end
+
+  defp response(log) do
+    case Jason.decode(log.response_body || "") do
+      {:ok, body} when is_map(body) -> body
+      _ -> %{}
+    end
+  end
+
   defp prompt_truncated?(log) do
     "gemini_system_instruction_truncated" in (log.truncation_flags || [])
   end
@@ -76,11 +128,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
   attr :events_href, :string, required: true
 
   def turn(assigns) do
-    body =
-      case Jason.decode(assigns.log.response_body || "") do
-        {:ok, body} when is_map(body) -> body
-        _ -> %{}
-      end
+    body = response(assigns.log)
 
     events = body["timeline"] || []
     transcript = body["transcript"] || %{}
@@ -90,6 +138,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
     assigns =
       assign(assigns,
+        body: body,
         event_groups: group_events(events),
         audio_offset: first_audio && first_audio["offset_ms"],
         transcript: transcript,
@@ -127,6 +176,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
         </a>
       </header>
 
+      <.audio_clips log={@log} body={@body} />
       <p :if={!@has_transcript?} class="voice-empty">No transcript was captured for this turn.</p>
       <%= if @event_groups == [] do %>
         <div class="voice-legacy">

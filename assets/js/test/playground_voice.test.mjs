@@ -89,6 +89,7 @@ function browser(t, {protocol = "openai", permission} = {}) {
     t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key])
   }
   const ui = Object.fromEntries(["start", "stop", "status", "transcript"].map(key => [key, new EventTarget()]))
+  if (protocol === "gemini") ui.capture = {value: "off"}
   const dataset = {protocol, url: "/playground/voice?router_id=router", instructions: "Be concise."}
   const hook = {...PlaygroundVoice, el: {dataset, querySelector: selector => ui[selector.slice(12, -1)]}}
   hook.mounted()
@@ -135,6 +136,7 @@ test("Gemini sends native setup, handles binary JSON and stops playback on inter
   const b = browser(t, {protocol: "gemini"})
   await b.start()
   const [socket] = b.sockets
+  assert.equal(socket.url.searchParams.has("capture_audio"), false)
   assert.equal(socket.sent[0].setup.systemInstruction.parts[0].text, "Be concise.")
   assert.deepEqual(socket.sent[0].setup.generationConfig.responseModalities, ["AUDIO"])
   socket.event({setupComplete: {}}, true)
@@ -169,4 +171,15 @@ test("a microphone error or rejected WebSocket releases the device and allows re
   assert.equal(b.ui.start.disabled, false)
   assert.equal(b.ui.stop.disabled, true)
   assert.match(b.ui.status.textContent, /connection failed/i)
+})
+
+test("Gemini capture is explicit, fixed at start and resets when the session ends", async t => {
+  const b = browser(t, {protocol: "gemini"})
+  b.ui.capture.value = "output"
+  await b.start()
+  assert.equal(b.sockets[0].url.searchParams.get("capture_audio"), "output")
+  assert.equal(b.ui.capture.disabled, true)
+  b.hook.onStop()
+  assert.equal(b.ui.capture.value, "off")
+  assert.equal(b.ui.capture.disabled, false)
 })

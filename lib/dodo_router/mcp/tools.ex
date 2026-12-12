@@ -244,6 +244,7 @@ defmodule DodoRouter.MCP.Tools do
           "truncation_flags identifies clipped sides. " <>
           "For OpenAI Realtime tools, inspect request_body.session, request_body.response_create, response_body.tool_calls and response_body.tool_results. " <>
           "With logs:read_bodies, new Gemini Live turns include response_body.timeline in router-observed order. " <>
+          "Optional Gemini response_body.audio_capture reports saved, partial or unavailable per input/output side. Audio is private to the owner dashboard and never returned here. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>

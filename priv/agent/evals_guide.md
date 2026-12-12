@@ -68,7 +68,9 @@ The entire `transcript` field is absent on older logs and turns without captured
 An interrupted turn can have missing token counts. A failed connection can also
 produce an error row. Even a turn with both sides transcribed has
 `not_evaluable_because: "realtime_session"` because the original audio is
-unavailable for replay. On Chat Completions requests, large
+unavailable for replay. Gemini Live clients can opt into private dashboard playback.
+With body access, `response_body.audio_capture` may report `saved`, `partial` or
+`unavailable` for `input` or `output`. MCP never returns these clips. On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null. Gemini Live estimates price the reported audio and text usage. A transcription charge that Gemini does not itemize can be missing.
 
 To read the system instruction sent when a Gemini Live connection opened, use

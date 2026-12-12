@@ -874,6 +874,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     id="gemini-system-prompt"
                     log={@log}
                   />
+                  <GeminiTurn.audio_clips :if={GeminiTurn.matches?(@log)} log={@log} />
                   <div :if={is_list(@voice_transcript)} id="voice-transcript">
                     <.link
                       :if={@log.final_provider == "google" && @log.session_id}

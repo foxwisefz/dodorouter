@@ -196,6 +196,8 @@ For OpenAI Realtime, inspect the captured session and response tool settings in 
 
 For Gemini Live, `get_log` with body access also exposes `response_body.timeline` on turns recorded with event timing. Read its events in order to see when the router forwarded text or tool results, received tool calls, cancellations, transcripts or first reply audio, and observed turn completion. Check `truncation_flags` for `timeline_truncated`. [Timeline fields and limits](/docs/api/gemini-live/#session-timeline).
 
+When a Gemini Live client opts into audio capture, `get_log` with body access can report `response_body.audio_capture.input` or `.output` as `saved`, `partial` or `unavailable`. Only the router owner can listen in the dashboard. MCP never returns audio clips from Gemini Live.
+
 Read Gemini tool declarations in `request_body.setup.tools` and calling options in `request_body.setup.toolConfig`. To read the system prompt sent at Gemini Live setup, inspect `request_body.setup.systemInstruction.parts[].text` with the same body scope. An empty `setup` means this connection supplied no instruction text. A resumed connection can still have earlier context. A null request body on an older turn means its setup was never captured. [System prompt fields and limits](/docs/api/gemini-live/#system-prompt).
 
 Dashboard Playground calls are excluded from `list_logs` and production spend. Use `get_log` with the ID from a Playground turn’s log link to inspect that call. [Playground](/docs/dashboard/#playground).
