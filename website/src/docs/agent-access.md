@@ -96,7 +96,9 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
-| `fork_session` | Recompute selected text requests on one candidate model. Provider charges apply. | `logs:read` + `evals:write` |
+| `list_experiments` | Page through saved text forks, newest first. | `logs:read` |
+| `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
 | `get_spend` | Spend grouped by served model or application user over a window | `logs:read` |
@@ -131,6 +133,8 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 ## Investigate a conversation across routers
 
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
+
+For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt` to `fork_session`. Independent calls overlap within a 20-second window. Stateful calls carry new answers into consecutive plain text turns. Use the returned `experiment_id` as `id` with `get_experiment` to read results without spending again.
 
 Use `offset` and `limit` for event lists. The default is 50 and the maximum is 100. Continue from `next_offset` until null. A `truncated` trace is incomplete. The timeline shows event names, IDs and times. To inspect transcripts, tool arguments or application attributes, also grant `logs:read_bodies`. Use an event’s router slug and log ID with `get_log` or `get_audio`.
 

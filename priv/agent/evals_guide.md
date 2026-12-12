@@ -63,10 +63,10 @@ heard audio or would have behaved differently in a simulation.
 
 `replay_session` exports recorded events without spending money. Assemble
 all pages before running the SDK. `fork_session` sends up to ten original
-text `log_ids` from a 20-second start window to a `provider_key_id` and
+text `log_ids` to a `provider_key_id` and
 `model` with optional `system_prompt`. It bills real calls. Use only when
 authorized. Compare latency and cost against the original, keeping in mind
-the frozen histories and non-streaming alternative. Application policy and
+the non-streaming alternative. Default `mode: "independent"` preserves recorded history and start offsets within 20 seconds. Use `mode: "stateful"` only for consecutive plain text turns. Each history must extend the preceding one with its exact assistant reply and one new user message. The candidate reply replaces the recorded one going forward. Turns run sequentially, skipping the rest after failure or the 45-second deadline. User inputs remain fixed. Give the experiment a short `name` (120 bytes maximum). Use `get_experiment` with `id` set to the returned `experiment_id` to check results without paying again. `list_experiments` supports offset and limit. Application policy and
 live voice behavior require application-side replay.
 
 ## The loop
@@ -513,7 +513,9 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
-| `fork_session` | Recompute selected text requests on one candidate model. Provider charges apply. | `logs:read` + `evals:write` |
+| `list_experiments` | Page through saved text forks, newest first. | `logs:read` |
+| `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost/tokens/latency | `logs:read` |
 | `get_session` | One session's aggregates ("this question cost $1.40") | `logs:read` |
 | `get_spend` | Spend by served model or end user over a window | `logs:read` |

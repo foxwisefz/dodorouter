@@ -1,7 +1,7 @@
 defmodule DodoRouter.Traces.Tools do
   @moduledoc "Trace projections for MCP. The MCP catalogue enforces the tool scopes before dispatch."
   alias DodoRouter.{Accounts.Scope, Agents, Agents.Principal}
-  alias DodoRouter.Traces.{Conversations, Timeline, Fork}
+  alias DodoRouter.Traces.{Conversations, Timeline, Experiment}
 
   @pages %{
     "offset" => %{"type" => "integer", "minimum" => 0},
@@ -33,8 +33,13 @@ defmodule DodoRouter.Traces.Tools do
     {"replay_session", "Export recorded replay",
      "Recorded event inputs for the replay SDK. Merge pages in order using next_offset. No provider calls. Use fork_session for a paid model experiment.",
      ["logs:read", "logs:read_bodies"], ["session_id"], @base},
+    {"list_experiments", "List saved experiments",
+     "Newest saved text forks available across the granted routers.", @read, [], @pages},
+    {"get_experiment", "Read a saved experiment",
+     "Return saved measurements and log IDs for an experiment. No provider calls.", @read, ["id"],
+     %{"id" => %{"type" => "string"}}},
     {"fork_session", "Run a paid model experiment",
-     "Recompute selected text model calls at recorded start offsets. Up to ten original log IDs in a 20 second window. Calls a provider and costs money. No application actions or voice turns.",
+     "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. No application actions or voice turns.",
      ["logs:read", "evals:write"], ~w(session_id log_ids provider_key_id model),
      %{
        "session_id" => @id,
@@ -46,6 +51,8 @@ defmodule DodoRouter.Traces.Tools do
        },
        "provider_key_id" => %{"type" => "string"},
        "model" => %{"type" => "string"},
+       "mode" => %{"type" => "string", "enum" => ["independent", "stateful"]},
+       "name" => %{"type" => "string", "description" => "Optional label, up to 120 bytes."},
        "system_prompt" => %{"type" => "string"}
      }}
   ]
@@ -81,6 +88,18 @@ defmodule DodoRouter.Traces.Tools do
       not is_binary(q) ->
         {:error, "q must be text."}
 
+      name == "list_experiments" ->
+        rows = Experiment.list(scope, ids, limit + 1, offset)
+
+        {:ok,
+         %{
+           experiments: Enum.take(rows, limit),
+           next_offset: if(length(rows) > limit, do: offset + limit)
+         }}
+
+      name == "get_experiment" ->
+        Experiment.get(scope, ids, args["id"])
+
       name == "list_conversations" ->
         rows = Conversations.list(scope, ids, q, limit + 1, offset)
 
@@ -97,10 +116,12 @@ defmodule DodoRouter.Traces.Tools do
         target = %{
           provider_key_id: args["provider_key_id"],
           model: args["model"],
+          name: args["name"],
+          mode: args["mode"],
           system_prompt: args["system_prompt"]
         }
 
-        with {:ok, result} <- Fork.run(scope, id, args["log_ids"], target, ids) do
+        with {:ok, result} <- Experiment.run(scope, id, args["log_ids"], target, ids) do
           result =
             update_in(result.comparisons, fn rows ->
               Enum.map(rows, fn row ->
