@@ -244,7 +244,7 @@ defmodule DodoRouter.MCP.Tools do
           "truncation_flags identifies clipped sides. " <>
           "For OpenAI Realtime tools, inspect request_body.session, request_body.response_create, response_body.tool_calls and response_body.tool_results. " <>
           "With logs:read_bodies, new Gemini Live turns include response_body.timeline in router-observed order. " <>
-          "Optional Gemini response_body.audio_capture reports saved, partial or unavailable per input/output side. Audio is private to the owner dashboard and never returned here. " <>
+          "Optional Gemini response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
@@ -274,6 +274,22 @@ defmodule DodoRouter.MCP.Tools do
             "description" =>
               "Log ID or the x-request-id response header from a logged model call."
           }
+        }
+      }
+    },
+    %{
+      name: "get_audio",
+      title: "Get a Gemini Live recording",
+      description:
+        "Retrieve one saved Gemini Live turn as an MCP audio/wav content block. Choose input (microphone) or output (Gemini). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
+      scopes: ["logs:read", "logs:read_audio"],
+      schema: %{
+        "type" => "object",
+        "required" => ["id", "side"],
+        "properties" => %{
+          "router" => @router_arg,
+          "id" => %{"type" => "string", "description" => "Turn log ID or request ID."},
+          "side" => %{"type" => "string", "enum" => ["input", "output"]}
         }
       }
     },
@@ -626,7 +642,7 @@ defmodule DodoRouter.MCP.Tools do
       String.trim(tool.description)
     else
       String.trim(tool.description) <>
-        "\n\nUNAVAILABLE: this token is missing the #{Enum.join(tool.scopes, " ")} scope."
+        "\n\nUNAVAILABLE: this token is missing the #{Enum.join(tool.scopes -- principal.scopes, " ")} scope."
     end
   end
 
@@ -659,7 +675,7 @@ defmodule DodoRouter.MCP.Tools do
 
           true ->
             {:denied,
-             "This token is missing the #{Enum.join(tool.scopes, " ")} scope, which #{name} requires."}
+             "This token is missing the #{Enum.join(tool.scopes -- principal.scopes, " ")} scope, which #{name} requires."}
         end
     end
   end
@@ -926,6 +942,31 @@ defmodule DodoRouter.MCP.Tools do
        }), %{returned_bodies: bodies?, target_type: "request_log", target_id: log.id}}
     end
   end
+
+  defp run("get_audio", principal, %{"side" => side} = args) when side in ["input", "output"] do
+    with {:ok, router} <- resolve_router(principal, args),
+         {:ok, log} <- fetch_log(principal, router, args["id"]),
+         scope = DodoRouter.Accounts.Scope.for_user(principal.user),
+         wav when is_binary(wav) <- Logs.VoiceClip.get(scope, log.id, side) do
+      status =
+        case Jason.decode(log.response_body || "") do
+          {:ok, %{"audio_capture" => %{^side => "partial"}}} -> "partial"
+          _ -> "saved"
+        end
+
+      {:ok, {:audio, wav, %{id: log.id, side: side, status: status}},
+       %{target_type: "request_log", target_id: log.id}}
+    else
+      nil ->
+        {:error,
+         "No saved #{side} audio for this turn. Capture must be enabled when connecting to Gemini Live."}
+
+      error ->
+        error
+    end
+  end
+
+  defp run("get_audio", _, _), do: {:error, "Choose side input or output."}
 
   defp run("list_eval_targets", principal, args) do
     with {:ok, _router} <- resolve_router(principal, args) do

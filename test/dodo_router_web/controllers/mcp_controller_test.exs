@@ -277,6 +277,71 @@ defmodule DodoRouterWeb.MCPControllerTest do
       rpc(conn, token, "tools/call", %{"name" => name, "arguments" => args})
     end
 
+    test "get_audio requires both scopes and returns only the selected WAV once", ctx do
+      log =
+        LogsFixtures.log_fixture(ctx.router, %{
+          response_body: Jason.encode!(%{audio_capture: %{output: "partial"}})
+        })
+
+      wav = <<"RIFF", 0, 255, 2, 3>>
+
+      DodoRouter.Repo.insert_all(DodoRouter.Logs.VoiceClip, [
+        %{log_id: log.id, side: "output", wav: wav}
+      ])
+
+      args = %{"id" => log.id, "side" => "output"}
+
+      for scopes <- [~w(logs:read logs:read_bodies), ~w(logs:read_audio)] do
+        token = AuthZFixtures.access_token(ctx.user, scopes: scopes)
+        body = json_response(call_tool(ctx.conn, token, "get_audio", args), 200)
+        assert body["result"]["isError"]
+        assert hd(body["result"]["content"])["text"] =~ "missing"
+        refute Jason.encode!(body) =~ Base.encode64(wav)
+      end
+
+      assert length(Agents.list_calls(ctx.user, outcome: "denied")) == 2
+      token = AuthZFixtures.access_token(ctx.user, scopes: ~w(logs:read logs:read_audio))
+      body = json_response(call_tool(ctx.conn, token, "get_audio", args), 200)
+      assert %{"id" => id, "side" => "output", "status" => "partial"} = tool_json(body)
+      assert id == log.id
+
+      assert [%{"type" => "audio", "mimeType" => "audio/wav", "data" => data}] =
+               body["result"]["content"]
+
+      assert Base.decode64!(data) == wav
+      refute Jason.encode!(tool_json(body)) =~ data
+      assert [%{tool: "get_audio", target_id: ^id}] = Agents.list_calls(ctx.user, outcome: "ok")
+
+      for side <- ["input", "both", nil] do
+        assert json_response(
+                 call_tool(ctx.conn, token, "get_audio", %{args | "side" => side}),
+                 200
+               )["result"]["isError"]
+      end
+    end
+
+    test "get_audio honors router narrowing even with a known clip ID", ctx do
+      {other, _} = RoutersFixtures.router_fixture(ctx.user)
+      log = LogsFixtures.log_fixture(other)
+
+      DodoRouter.Repo.insert_all(DodoRouter.Logs.VoiceClip, [
+        %{log_id: log.id, side: "input", wav: "secret"}
+      ])
+
+      token =
+        AuthZFixtures.access_token(ctx.user,
+          scopes: ["logs:read", "logs:read_audio", "router:" <> ctx.router.id]
+        )
+
+      for slug <- [ctx.router.slug, other.slug] do
+        args = %{"router" => slug, "id" => log.id, "side" => "input"}
+
+        assert json_response(call_tool(ctx.conn, token, "get_audio", args), 200)["result"][
+                 "isError"
+               ]
+      end
+    end
+
     test "an agent can retry only what failed, without re-running everything", %{
       conn: conn,
       token: token,

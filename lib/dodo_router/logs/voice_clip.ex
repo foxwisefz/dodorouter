@@ -1,5 +1,5 @@
 defmodule DodoRouter.Logs.VoiceClip do
-  @moduledoc "Private Gemini Live audio. Never preload on logs, including public shares."
+  @moduledoc "Private Gemini Live audio. Load only after dashboard or MCP authorization."
   use Ecto.Schema
   import Ecto.Query
   alias DodoRouter.{Accounts.Scope, Logs.RequestLog, Repo, Routers.Router}

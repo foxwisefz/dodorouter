@@ -120,14 +120,12 @@ defmodule DodoRouterWeb.OAuthConsentHTML do
                   !scope.sensitive? && "border-base-300/60 hover:border-primary/40"
                 ]}
               >
-                <%!-- Offered ticked, because the client asked for it and silently
-                      dropping a scope would break the agent — but declinable. A
-                      screen that only lists permissions is a notice, not consent. --%>
+                <%!-- Voice recordings always require an explicit opt-in. --%>
                 <input
                   type="checkbox"
                   name="granted_scopes[]"
                   value={scope.name}
-                  checked
+                  checked={scope.name != "logs:read_audio"}
                   form="consent-approve"
                   class="mt-0.5 size-4 rounded border-base-300"
                 />

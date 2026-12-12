@@ -47,6 +47,7 @@ config :dodo_router, AttestoPhoenix.Config,
     "offline_access",
     "logs:read",
     "logs:read_bodies",
+    "logs:read_audio",
     "evals:read",
     "evals:write"
   ],

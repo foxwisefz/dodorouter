@@ -1180,7 +1180,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
           ]}
         />
         <p class="text-xs text-base-content/65">
-          Record only with permission. Saved clips stay with the turn log and are private to the router owner.
+          Record only with permission. Saved clips stay with the turn log. The owner and agents granted audio access can listen.
         </p>
       </div>
       <p data-voice-status role="status" aria-live="polite" class="text-sm text-base-content/70">

@@ -109,7 +109,7 @@ Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with 
 
 The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Audio is not saved by default.
 
-For **Gemini Live**, choose **Save audio for this conversation** before starting. Select **Microphone only**, **Gemini only** or **Both** with participants’ permission. The setting returns to **Off** when the conversation ends. Listen from the turn log or the session’s **Conversation** view. Only the router owner can play clips. Deleting the log deletes its audio. [Capture limits and formats](/docs/api/gemini-live/#save-audio-for-playback).
+For **Gemini Live**, choose **Save audio for this conversation** before starting. Select **Microphone only**, **Gemini only** or **Both** with participants’ permission. The setting returns to **Off** when the conversation ends. Listen from the turn log or the session’s **Conversation** view. The router owner can also [grant agents access to saved clips](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Deleting the log deletes its audio. [Capture limits and formats](/docs/api/gemini-live/#save-audio-for-playback).
 
 ### Send an audio clip
 

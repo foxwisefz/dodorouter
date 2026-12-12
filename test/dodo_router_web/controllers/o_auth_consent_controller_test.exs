@@ -19,6 +19,19 @@ defmodule DodoRouterWeb.OAuthConsentControllerTest do
     URI.decode_query(query)["scope"]
   end
 
+  test "recording access requires an explicit tick even when requested", %{conn: conn} do
+    refute "logs:read_audio" in DodoRouter.Agents.Scopes.defaults()
+
+    html =
+      get(conn, ~p"/oauth/consent", %{"client_id" => "c", "scope" => "logs:read logs:read_audio"})
+      |> html_response(200)
+
+    assert html =~ "Listen to Gemini Live recordings"
+    assert html =~ ~s(value="logs:read_audio")
+    refute html =~ ~r/<input[^>]*value="logs:read_audio"[^>]*checked/
+    assert html =~ ~s(value="logs:read" checked)
+  end
+
   describe "router narrowing on the consent screen" do
     test "shows the router picker with the user's routers", %{conn: conn, user: user} do
       {router, _key} = router_fixture(user)

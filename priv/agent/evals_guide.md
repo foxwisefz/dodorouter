@@ -67,10 +67,23 @@ Check the top-level `truncation_flags` for `input_transcript_truncated` or
 The entire `transcript` field is absent on older logs and turns without captured text.
 An interrupted turn can have missing token counts. A failed connection can also
 produce an error row. Even a turn with both sides transcribed has
-`not_evaluable_because: "realtime_session"` because the original audio is
-unavailable for replay. Gemini Live clients can opt into private dashboard playback.
-With body access, `response_body.audio_capture` may report `saved`, `partial` or
-`unavailable` for `input` or `output`. MCP never returns these clips. On Chat Completions requests, large
+`not_evaluable_because: "realtime_session"` because live turns cannot be replayed as evaluations.
+
+For Gemini Live audio, call `get_audio` with the turn log ID or request ID as
+`id` and one `side` (`input` for the microphone or `output` for Gemini). Include
+`router` when more than one is reachable. This requires `logs:read` and
+`logs:read_audio`. The owner must explicitly approve audio when authorizing
+the client. Only request recordings needed for the task. The result contains
+one MCP audio block (base64 WAV) and metadata. A `partial` clip may end early.
+If your client cannot process audio, say so. A transcript cannot establish
+pronunciation or voice quality.
+
+Recording is off by default. The Gemini client opts in at connection time
+with `X-Dodo-Capture-Audio: input`, `output` or `both`. With separate body
+access, `get_log` may report `response_body.audio_capture` entries of `saved`,
+`partial` or `unavailable`. Body access alone never grants audio access.
+
+On Chat Completions requests, large
 audio clips are truncated in stored bodies. An unavailable audio cost is null. Gemini Live estimates price the reported audio and text usage. A transcription charge that Gemini does not itemize can be missing.
 
 To read the system instruction sent when a Gemini Live connection opened, use
