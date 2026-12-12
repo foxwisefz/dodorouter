@@ -83,7 +83,11 @@ Median and p95 latency cover all measured non-realtime requests in the session a
 
 ### Follow a conversation across routers
 
-Select **Sessions** in the sidebar to see **Conversations**. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
+Select **Conversations** in the sidebar or command palette. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
+
+Filter by **Interruptions**, **Failed requests**, **Playback** or **Multiple routers**. The directory counts application reports of interruptions, discards and cancellations. The timeline can also show provider interruptions. Playback counts reported starts. Missing playback reports leave the listener experience unknown. Activity bars group request completions and app events into 24 intervals per conversation, with failed requests in red. Each row scales independently. Span includes estimated request starts. Known cost excludes unpriced requests. Use **Hide previews** to omit prompt and transcript excerpts while keeping names and IDs.
+
+Open a row from **Interruptions** to jump to the first interruption. **All**, **Highlights** and **Interruptions** in the player narrow the list of moments. Choose a moment to inspect its evidence and related events. Use the Conversations back link to restore your search and filter.
 
 Open a conversation and press Play. Scrub, zoom or mute individual tracks. Select an event to see its parent, cause and linked request when available. Click a gap or drag on the ruler to see the requests active in the interval. Costs count each overlapping request in full. **New activity** lets you refresh without moving the playhead during inspection.
 
@@ -91,7 +95,7 @@ Use **Device reconstruction** to listen to [reported playback segments](/docs/ap
 
 The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
 
-**Conversations → Experiments** lists saved text runs and [external application comparisons](/docs/elixir-replay/), offers paid batch comparisons and opens [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+**Experiments** in the sidebar opens **Saved** with timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
 
 ### Inspect a single router
 

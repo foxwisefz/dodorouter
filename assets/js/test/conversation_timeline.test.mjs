@@ -155,3 +155,20 @@ test("Fork here visibly labels the control and sends the playhead position", asy
     assert.deepEqual(action.slice(0,2),["fork_here",{ms:111}])
   } finally { globalThis.document = old }
 })
+
+test("highlights surface the first device start, reports of repeated requests and every interruption",async()=>{
+  const {filterMoments} = await import("../conversation_timeline.js")
+  const events = [
+    {name:"request",status:"success"},
+    {name:"playback.started"},
+    {name:"playback.progress"},
+    {name:"playback.started"},
+    {name:"user.repeated"},
+    {name:"story.generation.cancelled",interruption:true},
+    {name:"request",status:"error"},
+    {name:"input_transcript",label:"Just do it!"}
+  ]
+  assert.deepEqual(filterMoments(events,"highlights"),[events[1],events[4],events[5],events[6],events[7]])
+  assert.deepEqual(filterMoments(events,"interruptions"),[events[5]])
+  assert.deepEqual(filterMoments(events,"all"),events)
+})

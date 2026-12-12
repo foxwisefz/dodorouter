@@ -149,7 +149,9 @@ document.addEventListener("DOMContentLoaded", () => {
   })
 
   const staticItems = [
-    {label: "Sessions", path: "/sessions", icon: "clock", keywords: ["conversation", "turns", "jobs"]},
+    {label: "Conversations", path: "/conversations", icon: "clock", keywords: ["sessions", "timeline", "playback"]},
+    {label: "Sessions by router", path: "/sessions", icon: "clock", keywords: ["turns", "jobs"]},
+    {label: "Experiments", path: "/experiments", icon: "beaker", keywords: ["fork", "replay", "compare"]},
     {label: "Recordings", path: "/recordings", icon: "clock", keywords: ["capture"]},
     {label: "Incidents", path: "/dashboard?router_id=all#incidents", icon: "clock", keywords: ["fleet", "failures"]},
     {label: "Agent activity", path: "/agent-activity", icon: "key", keywords: ["mcp", "oauth"]},

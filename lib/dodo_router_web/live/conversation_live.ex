@@ -4,7 +4,7 @@ defmodule DodoRouterWeb.ConversationLive do
   alias DodoRouter.Traces.{Experiment, Timeline}
 
   @impl true
-  def mount(%{"session_id" => id}, _, socket) do
+  def mount(%{"session_id" => id} = params, _, socket) do
     scope = socket.assigns.current_scope
     routers = Routers.list_routers(scope.user)
 
@@ -29,6 +29,8 @@ defmodule DodoRouterWeb.ConversationLive do
           assign(socket,
             page_title: "Conversation timeline",
             session_id: id,
+            directory: directory(params),
+            heading: heading(scope, trace, params),
             router_ids: Enum.map(routers, & &1.id),
             router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
             keys: keys,
@@ -36,6 +38,9 @@ defmodule DodoRouterWeb.ConversationLive do
             voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
             changed: false,
             running: false,
+            focus: if(params["focus"] == "interruptions", do: "interruptions"),
+            fork_at: nil,
+            fork_open: false,
             result: nil,
             form: to_form(%{"log_ids" => []}, as: :fork)
           )
@@ -44,19 +49,48 @@ defmodule DodoRouterWeb.ConversationLive do
     end
   end
 
+  defp directory(params) do
+    filters =
+      for {key, value} <- Map.take(params, ~w(q page filter previews)),
+          is_binary(value),
+          into: %{},
+          do: {key, value}
+
+    filters =
+      if params["focus"] == "interruptions",
+        do: Map.put(filters, "filter", "interruptions"),
+        else: filters
+
+    ~p"/conversations?#{filters}"
+  end
+
+  defp heading(scope, trace, params) do
+    preview =
+      if is_nil(trace.name) and params["previews"] != "off" do
+        DodoRouter.Logs.SessionInsights.conversation_previews(scope, [trace.session_id])[
+          trace.session_id
+        ]
+      end
+
+    trace.name || (preview && String.slice(preview, 0, 85)) || trace.session_id
+  end
+
   defp present(socket, t) do
     choices =
       for e <- t.events,
           e.name == "request",
           not Map.has_key?(e, :event_id),
           e.attributes["call_type"] not in ["realtime", "speech"] do
-        {"+#{e.offset_ms} ms · #{e.router} · #{e.label}", e.log_id}
+        %{id: e.log_id, offset: e.offset_ms, model: e.label, router: e.router}
       end
 
     mic = Enum.find(t.events, &(&1.name == "audio.input" and &1[:audio_url]))
 
     assign(socket,
-      trace: t,
+      trace: %{
+        t
+        | events: Enum.map(t.events, &Map.put(&1, :interruption, Timeline.interruption?(&1)))
+      },
       choices: choices,
       changed: false,
       microphone: mic,
@@ -76,21 +110,39 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   @impl true
-  def handle_event("fork_here", %{"ms" => ms}, socket) when is_integer(ms) and ms >= 0 do
-    ids = for {_, id} <- socket.assigns.choices, do: id
-
+  def handle_event("fork_here", %{"ms" => ms}, %{assigns: %{running: false}} = socket)
+      when is_integer(ms) and ms >= 0 do
     selected =
-      socket.assigns.trace.events
-      |> Enum.filter(
-        &(&1.name == "request" and &1.offset_ms >= ms and &1.log_id in ids and
-            not Map.has_key?(&1, :event_id))
-      )
+      socket.assigns.choices
+      |> Enum.filter(&(&1.offset >= ms))
       |> Enum.take(10)
-      |> Enum.map(& &1.log_id)
+      |> Enum.map(& &1.id)
 
-    form = to_form(%{"log_ids" => selected, "mode" => "stateful"}, as: :fork)
-    {:noreply, assign(socket, form: form)}
+    params = Map.merge(socket.assigns.form.params, %{"log_ids" => selected, "mode" => "stateful"})
+
+    {:noreply,
+     assign(socket,
+       form: to_form(params, as: :fork),
+       fork_open: true,
+       fork_at: if(selected == [], do: ms)
+     )}
   end
+
+  def handle_event("fork_here", _, socket), do: {:noreply, socket}
+
+  def handle_event("configure_fork", %{"fork" => params}, %{assigns: %{running: false}} = socket)
+      when is_map(params) do
+    selected = if is_list(params["log_ids"]), do: Enum.take(params["log_ids"], 10), else: []
+
+    {:noreply,
+     assign(socket,
+       form: to_form(Map.put(params, "log_ids", selected), as: :fork),
+       fork_open: true,
+       fork_at: nil
+     )}
+  end
+
+  def handle_event("configure_fork", _, socket), do: {:noreply, socket}
 
   def handle_event("refresh", _, socket) do
     case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id) do
@@ -113,7 +165,7 @@ defmodule DodoRouterWeb.ConversationLive do
 
     {:noreply,
      socket
-     |> assign(running: true, result: nil, form: to_form(params, as: :fork))
+     |> assign(running: true, result: nil, fork_open: true, form: to_form(params, as: :fork))
      |> start_async(:fork, fn ->
        Experiment.run(scope, id, params["log_ids"] || [], target, ids)
      end)}
@@ -123,7 +175,7 @@ defmodule DodoRouterWeb.ConversationLive do
 
   @impl true
   def handle_async(:fork, {:ok, {:ok, result}}, socket),
-    do: {:noreply, assign(socket, running: false, result: result)}
+    do: {:noreply, assign(socket, running: false, result: result, fork_open: false)}
 
   def handle_async(:fork, {:ok, {:error, message}}, socket),
     do: {:noreply, socket |> assign(running: false) |> put_flash(:error, message)}
@@ -138,18 +190,37 @@ defmodule DodoRouterWeb.ConversationLive do
          "Fork stopped. Check Logs for any completed requests before retrying."
        )}
 
-  defp seconds(nil), do: "Unknown"
+  defp timecode(ms) do
+    minutes = Integer.to_string(div(ms, 60_000)) |> String.pad_leading(2, "0")
+    seconds = Integer.to_string(rem(div(ms, 1000), 60)) |> String.pad_leading(2, "0")
+    fraction = Integer.to_string(rem(ms, 1000)) |> String.pad_leading(3, "0")
+    "#{minutes}:#{seconds}.#{fraction}"
+  end
+
+  defp seconds(nil), do: "—"
+  defp seconds(ms) when ms > 0 and ms < 1000, do: "#{ms} ms"
+  defp seconds(ms) when ms >= 60_000, do: "#{div(ms, 60_000)}m #{div(rem(ms, 60_000), 1000)}s"
   defp seconds(ms), do: "#{Float.round(ms / 1000, 2)}s"
   defp price(nil), do: "—"
   defp price(cost), do: format_usd(cost)
 
   @impl true
   def render(assigns) do
+    selected = List.wrap(assigns.form[:log_ids].value)
+    timings = for choice <- assigns.choices, choice.id in selected, do: choice.offset
+
+    too_wide =
+      assigns.form[:mode].value != "stateful" and timings != [] and
+        List.last(timings) - hd(timings) > 20_000
+
+    assigns = assign(assigns, selected: selected, too_wide: too_wide)
+
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="min-w-0 space-y-5">
         <.link
-          navigate={~p"/conversations"}
+          navigate={@directory}
+          id="conversation-back"
           class="inline-flex items-center gap-2 text-sm text-base-content/60 hover:text-primary"
         >
           <.icon name="hero-arrow-left" class="size-4" /> Conversations
@@ -157,11 +228,14 @@ defmodule DodoRouterWeb.ConversationLive do
         <header class="flex flex-wrap items-center justify-between gap-4">
           <div class="min-w-0">
             <h1 class="break-words text-2xl font-semibold tracking-tight">
-              {@trace.name || @session_id}
+              {@heading}
             </h1>
             <p class="mt-1 text-sm text-base-content/60">
               <.local_time id="trace-start" datetime={@trace.started_at} format="datetime" />
               · {Enum.join(@trace.routers, " · ")}
+              <span :if={@heading != @session_id} class="font-mono text-xs break-all">
+                 ·  {@session_id}
+              </span>
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -176,143 +250,248 @@ defmodule DodoRouterWeb.ConversationLive do
             >
               <.icon name="hero-arrow-down-tray" class="size-4" /> Export trace
             </.link>
-            <button
-              :if={@choices != []}
-              id="show-fork"
-              type="button"
-              phx-click={JS.toggle(to: "#fork-panel")}
-              class="btn btn-sm btn-primary"
-            >
-              <.icon name="hero-arrows-right-left" class="size-4" /> Fork conversation
-            </button>
+            <.link navigate={~p"/experiments"} class="btn btn-sm btn-primary">
+              <.icon name="hero-beaker" class="size-4" /> Experiments
+            </.link>
           </div>
         </header>
-        <div class="grid grid-cols-2 gap-4 rounded-xl border border-base-300 bg-base-100 px-5 py-4 lg:grid-cols-4">
-          <div :for={
-            {label, value} <- [
-              {"Requests", @trace.summary.requests},
-              {"First device playback", seconds(@trace.summary.first_playback_ms)},
-              {"Interruptions & cancellations", @trace.summary.interruptions},
-              {"Known cost", price(@trace.summary.cost_usd)}
-            ]
-          }>
-            <p class="text-xs font-medium text-base-content/60">{label}</p>
-            <p class="mt-1 text-xl font-semibold tabular-nums">{value}</p>
-            <p
-              :if={label == "Known cost" && @trace.summary.unpriced_requests > 0}
-              class="text-xs text-base-content/60"
-            >
-              {@trace.summary.unpriced_requests} unpriced
-            </p>
-          </div>
+        <div class="flex flex-wrap gap-x-7 gap-y-2 text-sm text-base-content/65">
+          <span>
+            <strong class="font-semibold tabular-nums text-base-content">
+              {seconds(@trace.duration_ms)}
+            </strong>
+            duration
+          </span>
+          <span>
+            <strong class="font-semibold tabular-nums text-base-content">
+              {@trace.summary.requests}
+            </strong>
+            {if @trace.summary.requests == 1, do: "request", else: "requests"}
+          </span>
+          <span :if={@trace.summary.first_playback_ms}>
+            <strong class="font-semibold tabular-nums text-base-content">
+              {seconds(@trace.summary.first_playback_ms)}
+            </strong>
+            to first device playback
+          </span>
+          <span :if={@trace.summary.cost_usd}>
+            <strong class="font-semibold tabular-nums text-base-content">
+              {price(@trace.summary.cost_usd)}
+            </strong>
+            known cost
+          </span>
+          <span :if={@trace.summary.unpriced_requests > 0}>
+            {@trace.summary.unpriced_requests} unpriced
+          </span>
+          <span :if={@trace.summary.interruptions > 0} class="text-base-content">
+            <span class="inline-block size-2 rounded-full bg-[#e74a42] mr-1"></span>
+            {@trace.summary.interruptions} {if @trace.summary.interruptions == 1,
+              do: "interruption or cancellation",
+              else: "interruptions and cancellations"}
+          </span>
         </div>
         <div :if={@trace.truncated} class="alert alert-warning">
           This is a partial trace. Totals reflect only the loaded events.
         </div>
-        <section
-          :if={@choices != []}
-          id="fork-panel"
-          style="display:none"
-          class="rounded-xl border border-primary/30 bg-base-100 p-5"
-        >
-          <h2 class="font-semibold">Fork the writing model</h2>
-          <p class="my-2 text-sm text-base-content/70">
-            Choose up to 10 requests. Independent runs preserve start times within a 20-second window. Stateful runs send consecutive text turns in order, using each new answer in the next turn. Voice, device and application events stay recorded. Each selected request can incur provider charges.
-          </p>
-          <.form for={@form} id="trace-fork" phx-submit="fork">
-            <div class="grid gap-3 sm:grid-cols-2">
-              <.input
-                field={@form[:name]}
-                label="Experiment name"
-                placeholder="Use model name"
-                maxlength="120"
-              />
-              <.input
-                field={@form[:mode]}
-                type="select"
-                label="History"
-                options={[
-                  {"Independent · recorded history", "independent"},
-                  {"Stateful · new answers", "stateful"}
-                ]}
-              />
-            </div>
-            <.input
-              field={@form[:log_ids]}
-              type="select"
-              multiple
-              required
-              size="5"
-              class="w-full rounded-lg border border-base-300 bg-base-100 p-2 text-sm"
-              label="Requests · hold ⌘ or Ctrl to select several"
-              options={@choices}
-            />
-            <div class="grid gap-3 sm:grid-cols-2">
-              <.input
-                field={@form[:key]}
-                type="select"
-                options={@keys}
-                prompt="Choose a provider key"
-                label="Provider"
-                required
-              />
-              <.input field={@form[:model]} label="Alternative model ID" required />
-            </div>
-            <.input
-              field={@form[:prompt]}
-              type="textarea"
-              label="Replacement system prompt (optional)"
-            />
-            <button
-              type="submit"
-              disabled={@running}
-              class="btn btn-primary btn-sm"
-              data-confirm="Send these requests to the selected model? Provider charges may apply."
-            >
-              {if @running, do: "Replaying…", else: "Run paid comparison"}
-            </button>
-          </.form>
-        </section>
-        <section :if={@result} id="fork-results" class="space-y-2">
-          <.link
-            navigate={~p"/experiments/#{@result.experiment_id}"}
-            class="link link-primary text-sm"
-          >
-            Open saved experiment →
-          </.link>
-          <h2 class="font-semibold">Recorded vs. recomputed</h2>
-          <div class="grid grid-cols-2 px-4 text-xs font-medium text-base-content/70">
-            <span>Original</span><span>Alternative</span>
-          </div>
-          <div
-            :for={c <- @result.comparisons}
-            class="grid grid-cols-2 gap-2 rounded-xl border border-base-300 bg-base-100 p-4 text-sm"
-          >
-            <.link navigate={~p"/logs/#{c.original_id}"} class="text-primary">
-              {c.original_model} · {c.original_status} · {seconds(c.original_latency_ms)} · {price(
-                c.original_cost_usd
-              )}
-            </.link>
-            <.link :if={c.replay_id} navigate={~p"/logs/#{c.replay_id}"} class="text-primary">
-              {c.replay_model} · {c.replay_status} · {seconds(c.replay_latency_ms)} · {price(
-                c.replay_cost_usd
-              )}
-            </.link>
-            <span :if={c.error}>{c.error}</span>
-          </div>
-        </section>
         <div
           id="conversation-player"
           phx-hook="ConversationTimeline"
           phx-update="ignore"
           data-fork={if @choices != [], do: "enabled"}
+          data-focus={@focus}
           data-trace={Jason.encode!(@trace)}
         >
         </div>
         <details
+          :if={@choices != []}
+          id="fork-panel"
+          open={@fork_open}
+          class="rounded-2xl border border-base-300 bg-base-100 p-5 open:border-primary/40"
+        >
+          <summary id="show-fork" class="cursor-pointer font-semibold">
+            Fork conversation
+            <span class="ml-2 text-sm font-normal text-base-content/65">
+              Try a different model or prompt
+            </span>
+          </summary>
+          <.form
+            for={@form}
+            id="trace-fork"
+            phx-submit="fork"
+            phx-change="configure_fork"
+            class="mt-5"
+          >
+            <fieldset disabled={@running} class="min-w-0">
+              <div class="grid gap-6 lg:grid-cols-2">
+                <div class="min-w-0">
+                  <div class="flex justify-between gap-2 mb-2 text-sm">
+                    <h3 class="font-semibold">Text requests</h3>
+                    <span class="text-primary tabular-nums">{length(@selected)} of 10 selected</span>
+                  </div>
+                  <p :if={@fork_at && @selected == []} class="text-sm text-base-content/70 mb-2">
+                    No text requests start here or later. Choose an earlier request below.
+                  </p>
+                  <p
+                    :if={@too_wide}
+                    class="text-sm text-warning-content bg-warning/70 p-2 rounded-lg mb-2"
+                  >
+                    The requests span more than 20 seconds. Choose a shorter interval for independent replay.
+                  </p>
+                  <div class="max-h-56 overflow-auto rounded-xl border border-base-300 divide-y divide-base-200">
+                    <label
+                      :for={choice <- @choices}
+                      class="flex items-center gap-3 py-2.5 px-3 cursor-pointer hover:bg-base-200/60 has-checked:bg-primary/5 has-disabled:opacity-50"
+                    >
+                      <input
+                        type="checkbox"
+                        name="fork[log_ids][]"
+                        id={"fork-#{choice.id}"}
+                        value={choice.id}
+                        checked={choice.id in @selected}
+                        disabled={length(@selected) >= 10 and choice.id not in @selected}
+                        class="checkbox checkbox-sm checkbox-primary"
+                      />
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate text-sm font-medium">{choice.model}</span>
+                        <span class="block truncate text-xs text-base-content/65">
+                          {choice.router}
+                        </span>
+                      </span>
+                      <span class="font-mono text-xs tabular-nums">{timecode(choice.offset)}</span>
+                    </label>
+                  </div>
+                  <div class="mt-3">
+                    <.input
+                      field={@form[:mode]}
+                      type="select"
+                      label="History"
+                      options={[
+                        {"Independent · recorded history", "independent"},
+                        {"Stateful · new answers", "stateful"}
+                      ]}
+                    />
+                    <p class="text-xs text-base-content/70">
+                      {if @form[:mode].value == "stateful",
+                        do:
+                          "Select consecutive plain text turns. Each new answer feeds into the next request.",
+                        else:
+                          "Select requests that start within 20 seconds of each other. Each keeps its original history and relative start time."}
+                    </p>
+                  </div>
+                </div>
+                <div class="min-w-0">
+                  <.input
+                    field={@form[:name]}
+                    label="Experiment name"
+                    placeholder="Use model name"
+                    maxlength="120"
+                  />
+                  <.link :if={@keys == []} class="text-primary text-sm" navigate={~p"/providers"}>
+                    Connect a provider to run a comparison →
+                  </.link>
+                  <.input
+                    field={@form[:key]}
+                    type="select"
+                    options={@keys}
+                    prompt="Choose a provider key"
+                    label="Provider"
+                    required
+                  />
+                  <.input field={@form[:model]} label="Alternative model ID" required />
+                  <.input
+                    field={@form[:prompt]}
+                    type="textarea"
+                    label="Replacement system prompt (optional)"
+                    placeholder="Keep the original instructions"
+                  />
+                </div>
+              </div>
+            </fieldset>
+            <div class="flex flex-wrap items-center justify-between mt-5 pt-4 border-t border-base-200 gap-3">
+              <p class="text-xs text-base-content/65" role="status">
+                {if @running,
+                  do: "Running the comparison. Keep this tab open.",
+                  else:
+                    "Your provider may charge for each selected request. Voice and application events stay recorded."}
+              </p>
+              <button
+                type="submit"
+                disabled={@running or @selected == [] or @too_wide or @keys == []}
+                class="btn btn-primary btn-sm"
+                data-confirm={"Send #{pluralize(length(@selected), "request")} to #{@form[:model].value || "the selected model"}? Provider charges may apply."}
+              >
+                <span :if={@running} class="loading loading-spinner loading-xs"></span>
+                {if @running, do: "Replaying…", else: "Run paid comparison"}
+              </button>
+            </div>
+          </.form>
+        </details>
+        <section
+          :if={@result}
+          id="fork-results"
+          class="rounded-2xl border border-base-300 bg-base-100 p-5"
+          aria-live="polite"
+        >
+          <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
+            <h2 class="font-semibold">Comparison saved</h2>
+            <.link
+              navigate={~p"/experiments/#{@result.experiment_id}"}
+              class="link link-primary text-sm"
+            >
+              Open experiment →
+            </.link>
+          </div>
+          <div class="grid grid-cols-2 gap-4 text-xs font-medium text-base-content/65">
+            <span>Recorded</span><span>Recomputed</span>
+          </div>
+          <div
+            :for={c <- @result.comparisons}
+            class="grid grid-cols-2 gap-4 border-b border-base-200 last:border-0 py-3 text-sm"
+          >
+            <.link navigate={~p"/logs/#{c.original_id}"} class="text-primary break-words">
+              {c.original_model}
+              <span class="block text-base-content/70">
+                {c.original_status} · {seconds(c.original_latency_ms)} · {price(c.original_cost_usd)}
+              </span>
+            </.link>
+            <div class="min-w-0">
+              <.link
+                :if={c.replay_id}
+                navigate={~p"/logs/#{c.replay_id}"}
+                class="text-primary break-words"
+              >
+                {c.replay_model}
+                <span class="block text-base-content/70">
+                  {c.replay_status} · {seconds(c.replay_latency_ms)} · {price(c.replay_cost_usd)}
+                </span>
+              </.link>
+              <span :if={c.error} class="text-error">{c.error}</span>
+              <span
+                :if={
+                  is_nil(c.error) and c.replay_status in ["success", "fallback"] and
+                    c.original_status in ["success", "fallback"] and is_integer(c.original_latency_ms) and
+                    is_integer(c.replay_latency_ms)
+                }
+                class="text-xs font-semibold tabular-nums"
+              >
+                {cond do
+                  c.original_latency_ms > c.replay_latency_ms ->
+                    "#{seconds(c.original_latency_ms - c.replay_latency_ms)} faster"
+
+                  c.original_latency_ms < c.replay_latency_ms ->
+                    "#{seconds(c.replay_latency_ms - c.original_latency_ms)} slower"
+
+                  true ->
+                    "Same latency"
+                end}
+              </span>
+            </div>
+          </div>
+        </section>
+        <details
           :if={@microphone && !@trace.truncated}
           id="voice-trial"
-          class="rounded-xl bg-base-100 border border-base-300 p-5"
+          class="rounded-2xl bg-base-100 border border-base-300 p-5 open:border-primary/40"
         >
           <summary class="font-semibold cursor-pointer">Replay microphone with Gemini Live</summary>
           <p class="my-3 text-sm">
@@ -353,7 +532,7 @@ defmodule DodoRouterWeb.ConversationLive do
           <div id="voice-pair" hidden><DodoRouterWeb.ExperimentCompare.viewer /></div>
         </details>
         <p class="text-xs text-base-content/65">
-          Times use the first recorded event as zero. Device events report playback. Source clips can include sound the listener never heard. Export includes text and event attributes, without audio files.
+          Times start at the first recorded event. Trace exports include text and event attributes. Audio files stay separate.
         </p>
       </div>
     </Layouts.app>
