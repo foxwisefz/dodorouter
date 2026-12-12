@@ -39,13 +39,38 @@ function endOf(events, start) {
   return events.reduce((end, event) => Math.max(end, event.offset_ms + (event.duration_ms ?? 0)), start)
 }
 
-function summary(events, start) {
-  const count = name => events.filter(e => e.name === name).length
+// Gaps between acknowledged playback segments, including the wait for the
+// first one. Never extrapolate trailing silence beyond the last observation.
+export function experienceMetrics(events, start = 0) {
+  const ordered = events.filter(e => e.offset_ms >= start).sort((a,b) => a.offset_ms - b.offset_ms)
+  const active = new Set()
+  const costs = [], discarded = []
+  let first = null, longest = null, quietSince = start
+  for (const e of ordered) {
+    const segment = e.attributes?.audio_id ?? e.request_id ?? e.id
+    if (e.name === "playback.started") {
+      first ??= e.offset_ms
+      if (!active.size) longest = Math.max(longest ?? 0, e.offset_ms - quietSince)
+      active.add(segment)
+    }
+    if (["playback.interrupted", "playback.completed"].includes(e.name)) {
+      if (active.delete(segment) && !active.size) quietSince = e.offset_ms
+    }
+    if (e.name === "playback.discarded") discarded.push(e.attributes?.discarded_words)
+    if (e.name === "request") costs.push(e.attributes?.cost_usd)
+  }
+  const count = name => ordered.filter(e => e.name === name).length
+  const total = values => values.every(n => Number.isFinite(n) && n >= 0) ?
+    values.reduce((a,b) => a+b, 0) : null
   return {
-    last_event_ms: endOf(events, start),
-    first_playback_ms: events.find(e => e.name === "playback.started")?.offset_ms ?? null,
+    last_event_ms: endOf(ordered, start),
+    first_playback_ms: first,
+    longest_silence_ms: longest,
     interruptions: count("playback.interrupted"),
-    discarded: count("playback.discarded")
+    discarded: discarded.length,
+    discarded_words: total(discarded),
+    repeated_requests: count("user.repeated"),
+    cost_usd: costs.length ? total(costs) : null
   }
 }
 
@@ -144,10 +169,20 @@ export async function replaySession(trace, {
     })
   }
 
+  // A simulated listener responds to the candidate. Deliver their reply to
+  // the same handler as recorded inputs, preserving cause and timer limits.
+  function simulateInput(delay, name, attributes = {}, fields = {}) {
+    const reply = structuredClone({attributes, fields})
+    return after(delay, async () => {
+      cause = emit(name, reply.attributes, reply.fields)
+      await onInput(structuredClone(events.at(-1)))
+    })
+  }
+
   if (inputs.length > maxSteps) throw new RangeError("Replay exceeded maxSteps")
   const onInput = await application({
     session_id: trace.session_id, history, overrides: structuredClone(overrides),
-    now: () => time, after, emit, invoke
+    now: () => time, after, emit, invoke, simulateInput
   })
   if (typeof onInput !== "function") throw new TypeError("application must return an input handler")
 
@@ -171,7 +206,7 @@ export async function replaySession(trace, {
   return {
     session_id: trace.session_id, fork_at_ms: forkAtMs, events,
     duration_ms: endOf(events, forkAtMs),
-    comparison: compare(summary(observed, forkAtMs), summary(events.slice(history.length), forkAtMs))
+    comparison: compare(experienceMetrics(observed, forkAtMs), experienceMetrics(events.slice(history.length), forkAtMs))
   }
 }
 
@@ -183,7 +218,7 @@ export async function replayBatch(traces, options) {
 
 // Play only captured microphone input into a caller-provided detector or live session.
 export async function replayMicrophone(trace, {
-  readWav, onFrame, now = () => performance.now(),
+  readWav, onFrame, ready, now = () => performance.now(),
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), frameMs = 20
 }) {
   if (trace.truncated || trace.next_offset != null || !Array.isArray(trace.events)) {
@@ -219,6 +254,7 @@ export async function replayMicrophone(trace, {
     }
   }
   frames.sort((a, b) => a.offset_ms - b.offset_ms)
+  if (ready) await ready()
   const start = now()
   for (const frame of frames) {
     const delay = start + frame.offset_ms - now()
@@ -226,4 +262,104 @@ export async function replayMicrophone(trace, {
     await onFrame(frame)
   }
   return {clips: clips.length, frames: frames.length}
+}
+
+// Compare only paired observations. A lost response has no numeric delta, so
+// surface it separately instead of letting it improve a latency average.
+export async function evaluatePolicies(traces, policies) {
+  if (!Array.isArray(traces) || !traces.length || !Array.isArray(policies) || !policies.length) {
+    throw new TypeError("Provide nonempty arrays of traces and policies")
+  }
+  const reports = []
+  for (const {name, ...options} of policies) {
+    const runs = []
+    for (const original of traces) {
+      runs.push({original, candidate: await replaySession(original, options)})
+    }
+    const summary = {}
+    for (const metric of Object.keys(runs[0].candidate.comparison)) {
+      const deltas = runs.map(r => r.candidate.comparison[metric].delta).filter(Number.isFinite)
+      summary[metric] = {
+        pairs: deltas.length,
+        mean_delta: deltas.length ? deltas.reduce((a,b) => a+b, 0) / deltas.length : null
+      }
+    }
+    const regressions = runs.flatMap(({candidate}) => {
+      const {alternative, observed, delta} = candidate.comparison.first_playback_ms
+      return observed !== null && (alternative === null || delta > 0) ?
+        [{session_id: candidate.session_id, lost_playback: alternative === null, delta_ms: delta}] : []
+    }).sort((a,b) => Number(b.lost_playback) - Number(a.lost_playback) || b.delta_ms - a.delta_ms)
+    reports.push({name, summary, regressions, runs})
+  }
+  return reports
+}
+
+export function pcmWav(pcm, rate) {
+  if (!(pcm instanceof Uint8Array) || !pcm.length || pcm.length % 2 ||
+      !Number.isInteger(rate) || rate < 8000 || rate > 48000) {
+    throw new TypeError("Expected mono PCM16 bytes and a sample rate of 8000 to 48000 Hz")
+  }
+  const wav = new Uint8Array(44 + pcm.length)
+  const header = new DataView(wav.buffer)
+  const tag = (offset, name) => wav.set(new TextEncoder().encode(name), offset)
+  tag(0,"RIFF")
+  header.setUint32(4, pcm.length+36, true)
+  tag(8,"WAVEfmt ")
+  header.setUint32(16, 16, true)
+  header.setUint16(20, 1, true)
+  header.setUint16(22, 1, true)
+  header.setUint32(24, rate, true)
+  header.setUint32(28, rate*2, true)
+  header.setUint16(32, 2, true)
+  header.setUint16(34, 16, true)
+  tag(36,"data")
+  header.setUint32(40, pcm.length, true)
+  wav.set(pcm, 44)
+  return wav
+}
+
+// Transport owns provider setup, draining the final turn, and any timeout.
+// Generated audio is evidence of output only. Never infer device playback.
+export async function replayLive(original, {
+  connect, writeWav, now = () => performance.now(), ...options
+}) {
+  if (!original.session_id || typeof connect !== "function" || typeof writeWav !== "function") {
+    throw new TypeError("Provide a session ID, connect and writeWav")
+  }
+  let transport, start, bytes = 0
+  const outputs = []
+  const events = original.events.filter(e => e.name === "audio.input" && e.track === "microphone")
+    .map(e => ({...structuredClone(e), evidence: "observed"}))
+  function audio(pcm, rate) {
+    if (start == null) throw new Error("Unexpected audio outside the live session")
+    bytes += pcm.length
+    if (bytes > 64 * 1024 * 1024 || outputs.length >= 10000) throw new RangeError("Live output too large")
+    const offset_ms = Math.round(now() - start)
+    const id = crypto.randomUUID()
+    const audio_file = id + ".wav"
+    outputs.push([audio_file, pcmWav(pcm, rate)])
+    events.push({id, name: "audio.output", track: "model", label: "Live response",
+      offset_ms, duration_ms: Math.round(pcm.length * 500 / rate), audio_file,
+      evidence: "recomputed", status: "saved", attributes: {side:"output"}})
+  }
+  try {
+    await replayMicrophone(original, {...options, now,
+      ready: async () => {
+        transport = await connect({audio})
+        start = now()
+      },
+      onFrame: frame => transport.send(frame)
+    })
+    await transport.finish()
+  } finally {
+    start = null
+    await transport?.close()
+  }
+  for (const [file, wav] of outputs) await writeWav(file, wav)
+  events.sort((a,b) => a.offset_ms - b.offset_ms)
+  const candidate = {
+    session_id: original.session_id, fork_at_ms: 0, events, duration_ms: endOf(events,0),
+    comparison: compare(experienceMetrics(original.events), experienceMetrics(events))
+  }
+  return {original, candidate}
 }
