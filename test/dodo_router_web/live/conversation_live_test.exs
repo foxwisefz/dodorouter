@@ -3,6 +3,9 @@ defmodule DodoRouterWeb.ConversationLiveTest do
   import Phoenix.LiveViewTest
   alias DodoRouter.{LogsFixtures, RoutersFixtures, ProvidersFixtures, Traces.Events}
 
+  # Replays persist results before LiveView can render their links.
+  @replay_timeout 5_000
+
   setup :register_and_log_in_user
 
   setup %{user: user} do
@@ -74,7 +77,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     |> form("#trace-fork", fork: %{log_ids: [ctx.log.id], key: key.id, model: "test-model"})
     |> render_submit()
 
-    render_async(v)
+    render_async(v, @replay_timeout)
     assert has_element?(v, "#fork-results a[href='/logs/#{ctx.log.id}']")
     assert has_element?(v, "#fork-results a", "success")
   end
@@ -116,7 +119,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     )
     |> render_submit()
 
-    render_async(v)
+    render_async(v, @replay_timeout)
     assert has_element?(v, "#batch-summary a", "kids")
     assert has_element?(v, "#batch-summary a", "next")
     assert has_element?(v, "#saved a", "Story")
