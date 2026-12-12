@@ -6,7 +6,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
   alias DodoRouter.Routers
 
   @impl true
-  def mount(%{"router_id" => router_id} = params, _socket_session, socket) do
+  def mount(%{"router_id" => router_id}, _socket_session, socket) do
     router = Routers.get_router!(socket.assigns.current_user, router_id)
 
     if connected?(socket) do
@@ -23,7 +23,9 @@ defmodule DodoRouterWeb.SessionLive.Index do
         |> Map.new(&{&1.request_id, &1.session_id})
       )
       |> assign(:page_title, "Sessions — #{router.slug}")
-      |> apply_action(params)
+      |> stream_configure(:sessions,
+        dom_id: fn row -> "conversation-" <> Base.url_encode64(row.session_id, padding: false) end
+      )
 
     {:ok, socket}
   end
@@ -47,16 +49,24 @@ defmodule DodoRouterWeb.SessionLive.Index do
 
   def handle_info({:log_pending, log}, socket) do
     if log.router_id == socket.assigns.router.id && voice_session?(log) do
-      {:noreply, update(socket, :pending, &Map.put(&1, log.request_id, log.session_id))}
+      socket = update(socket, :pending, &Map.put(&1, log.request_id, log.session_id))
+      {:noreply, refresh_pending(socket, log.session_id)}
     else
       {:noreply, socket}
     end
   end
 
-  def handle_info({:log_pending_removed, %{request_id: id}}, socket),
-    do: {:noreply, update(socket, :pending, &Map.delete(&1, id))}
+  def handle_info({:log_pending_removed, %{request_id: id}}, socket) do
+    {session_id, pending} = Map.pop(socket.assigns.pending, id)
+    {:noreply, refresh_pending(assign(socket, :pending, pending), session_id)}
+  end
 
   def handle_info(_msg, socket), do: {:noreply, socket}
+
+  # Stream rows do not re-render when only the pending count changes.
+  defp refresh_pending(socket, id) do
+    if id in socket.assigns.session_ids, do: refetch_sessions(socket), else: socket
+  end
 
   @impl true
   def render(assigns) do
@@ -64,10 +74,16 @@ defmodule DodoRouterWeb.SessionLive.Index do
 
     extra =
       if assigns.page == 1,
-        do: Map.keys(Map.drop(counts, Enum.map(assigns.sessions, & &1.session_id))),
+        do: Map.keys(Map.drop(counts, assigns.session_ids)),
         else: []
 
-    assigns = assign(assigns, active_counts: counts, active_sessions: Enum.sort(extra))
+    assigns =
+      assign(assigns,
+        grid:
+          "grid-cols-[1fr_auto_1fr] @3xl:grid-cols-[minmax(0,1fr)_7rem_8rem_9rem] gap-x-4 gap-y-2 items-center px-5",
+        active_counts: counts,
+        active_sessions: Enum.sort(extra)
+      )
 
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
@@ -86,67 +102,146 @@ defmodule DodoRouterWeb.SessionLive.Index do
               <p class="text-sm text-base-content/50">{@router.name}</p>
             </div>
           </div>
-          <span class="text-sm text-base-content/60">
-            <%= if @session_count > length(@sessions) do %>
-              showing {length(@sessions)} of {pluralize(@session_count, "session")}
-            <% else %>
-              {pluralize(@session_count, "session")}
-            <% end %>
-            <span :if={map_size(@pending) > 0}> recorded</span>
-          </span>
+          <div class="flex flex-wrap items-center justify-end gap-3">
+            <.link
+              id="session-previews"
+              patch={session_page(@router, @page, !@previews?)}
+              class="btn btn-sm btn-ghost text-base-content/70"
+            >
+              <.icon name={if @previews?, do: "hero-eye-slash", else: "hero-eye"} class="size-4" />
+              {if @previews?, do: "Hide previews", else: "Show previews"}
+            </.link>
+            <span class="text-sm text-base-content/60">
+              <%= if @session_count > length(@session_ids) do %>
+                showing {length(@session_ids)} of {pluralize(@session_count, "session")}
+              <% else %>
+                {pluralize(@session_count, "session")}
+              <% end %>
+              <span :if={map_size(@pending) > 0}> recorded</span>
+            </span>
+          </div>
         </div>
 
-        <div class="space-y-3">
+        <div
+          id="router-conversations"
+          class="@container overflow-hidden rounded-2xl border border-base-300 bg-base-100"
+        >
+          <div
+            :if={@session_ids != []}
+            class={[
+              @grid,
+              "hidden @3xl:grid bg-base-200/50 text-xs font-medium text-base-content/60 py-3"
+            ]}
+          >
+            <span>Conversation</span>
+            <span>Activity</span>
+            <span class="text-right">Cost</span>
+            <span class="text-right">Last active ↓</span>
+          </div>
           <.link
             :for={id <- @active_sessions}
             navigate={~p"/routers/#{@router.id}/sessions/#{id}"}
-            class="flex items-center justify-between gap-4 rounded-xl border border-base-300 bg-base-100 p-4"
+            class="flex items-center justify-between gap-4 border-t border-base-300 p-4 hover:bg-primary/5"
           >
             <span class="font-mono text-sm break-all">{id}</span>
             <span class="badge badge-info badge-soft">In flight · {@active_counts[id]}</span>
           </.link>
-          <%= for session <- @sessions do %>
-            <a
-              href={~p"/routers/#{@router.id}/sessions/#{session.session_id}"}
-              class="block bg-base-100 border border-base-300 rounded-xl p-4 hover:border-primary transition-colors"
+          <div id="session-rows" phx-update="stream">
+            <.link
+              :for={{id, session} <- @streams.sessions}
+              id={id}
+              navigate={~p"/routers/#{@router.id}/sessions/#{session.session_id}"}
+              class={[
+                @grid,
+                "group grid border-t border-base-300/70 py-3.5 transition-colors hover:bg-primary/5"
+              ]}
             >
-              <div class="flex items-center justify-between">
-                <div>
-                  <div class="font-mono text-sm text-primary">
-                    {session.session_id}
-                  </div>
-                  <%= if session.session_name do %>
-                    <div class="text-sm text-base-content/70 mt-1">
-                      {session.session_name}
+              <div class="col-span-full flex min-w-0 items-center gap-3 @3xl:col-span-1">
+                <span class={[
+                  "grid size-9 shrink-0 place-items-center rounded-xl",
+                  if(session.voice?,
+                    do: "bg-primary/10 text-primary",
+                    else: "bg-base-200 text-base-content/60"
+                  )
+                ]}>
+                  <.icon
+                    name={
+                      if session.voice?, do: "hero-microphone", else: "hero-chat-bubble-left-right"
+                    }
+                    class="size-5"
+                  />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <div
+                      data-session-title
+                      class="truncate text-sm font-semibold group-hover:text-primary"
+                      title={session.title}
+                    >
+                      {session.title}
                     </div>
-                  <% end %>
-                  <div
-                    :if={regressed?(@cache_verdicts, session)}
-                    class="flex items-center gap-1.5 mt-1.5 text-xs font-medium text-warning"
-                    title="The cached prefix stopped hitting partway through this session — open it to see where."
-                  >
-                    <.icon name="hero-exclamation-triangle" class="size-3.5" /> Cache stopped hitting
+                    <div class="flex max-w-[50%] shrink-0 flex-wrap items-center gap-2 text-xs font-medium empty:hidden">
+                      <span :if={@active_counts[session.session_id]} class="text-info">
+                        In flight · {@active_counts[session.session_id]}
+                      </span>
+                      <span
+                        :if={session.audio?}
+                        class="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-primary"
+                      >
+                        <.icon name="hero-speaker-wave" class="size-3.5" /> Audio
+                      </span>
+                      <span
+                        :if={session.errors > 0}
+                        class="rounded-md bg-error/10 px-1.5 py-0.5 text-error"
+                      >
+                        {pluralize(session.errors, "error")}
+                      </span>
+                      <span :if={session.regressed?} class="text-warning">Cache stopped hitting</span>
+                    </div>
                   </div>
-                </div>
-                <div class="text-right text-sm text-base-content/60">
-                  <span :if={@active_counts[session.session_id]} class="badge badge-info badge-soft">
-                    In flight · {@active_counts[session.session_id]}
-                  </span>
-                  <div>{pluralize(session.request_count, "request")}</div>
-                  <.session_cost session={session} />
-                  <div>
-                    <.local_time
-                      id={"activity-#{Base.url_encode64(session.session_id,padding: false)}"}
-                      datetime={session.last_activity}
-                      format="datetime"
-                    />
+                  <div class="mt-1 flex min-w-0 items-center gap-2 text-xs text-base-content/60">
+                    <span
+                      :if={session.caller && (session.session_name || session.preview)}
+                      class="max-w-[30%] truncate"
+                      title={session.caller}
+                    >
+                      {session.caller}
+                    </span>
+                    <span :if={session.caller && (session.session_name || session.preview)}>·</span>
+                    <span :if={session.model} class="max-w-[55%] truncate" title={session.model}>
+                      {session.model}
+                    </span>
+                    <span :if={session.model}>·</span>
+                    <code class="truncate" title={session.session_id}>{session.session_id}</code>
                   </div>
                 </div>
               </div>
-            </a>
-          <% end %>
-
-          <%= if Enum.empty?(@sessions) && @active_sessions == [] do %>
+              <div class="text-sm tabular-nums">
+                {pluralize(session.request_count, "request")}
+                <div class="mt-1 text-xs text-base-content/60">
+                  {format_compact(session.total_tokens)} tokens
+                </div>
+              </div>
+              <div class="text-right text-sm tabular-nums">
+                <.session_cost session={session} />
+              </div>
+              <div class="text-right text-sm tabular-nums">
+                <.local_time
+                  id={"activity-" <> id}
+                  datetime={session.last_activity}
+                  format="datetime"
+                />
+                <div
+                  :if={session.request_count > 1}
+                  class="mt-1 text-xs text-base-content/60"
+                  title="Time between the first and last logged requests"
+                >
+                  {elapsed(session.span)} span
+                </div>
+              </div>
+            </.link>
+          </div>
+          <%= if @session_ids == [] && @active_sessions == [] do %>
             <div class="text-center py-12 text-base-content/50">
               No sessions yet. Send requests with an
               <code class="bg-base-200 px-1 rounded">X-Session-Id</code>
@@ -155,22 +250,22 @@ defmodule DodoRouterWeb.SessionLive.Index do
           <% end %>
         </div>
 
-        <%= if @page > 1 or length(@sessions) == @per_page do %>
+        <%= if @page > 1 or @page * @per_page < @session_count do %>
           <div class="flex justify-center mt-6 gap-2">
             <%= if @page > 1 do %>
               <a
                 id="sessions-prev-page"
-                href={~p"/routers/#{@router.id}/sessions?page=#{@page - 1}"}
+                href={session_page(@router, @page - 1, @previews?)}
                 class="btn btn-sm btn-ghost"
               >
                 ← Prev
               </a>
             <% end %>
             <span class="btn btn-sm btn-disabled">Page {@page}</span>
-            <%= if length(@sessions) == @per_page do %>
+            <%= if @page * @per_page < @session_count do %>
               <a
                 id="sessions-next-page"
-                href={~p"/routers/#{@router.id}/sessions?page=#{@page + 1}"}
+                href={session_page(@router, @page + 1, @previews?)}
                 class="btn btn-sm btn-ghost"
               >
                 Next →
@@ -194,19 +289,19 @@ defmodule DodoRouterWeb.SessionLive.Index do
 
     assigns =
       assign(assigns,
-        actual: if(actual > 0, do: format_usd(actual)),
+        actual: if(assigns.session.total_cost_usd, do: format_usd(actual)),
         would_be: if(list > actual, do: format_usd(list))
       )
 
     ~H"""
-    <div :if={@actual || @would_be} class="font-mono text-base-content/80">
-      {@actual}
+    <div class="text-base-content/80">
+      {@actual || "—"}
       <span
         :if={@would_be}
-        class="text-base-content/40"
+        class="block text-xs text-base-content/60"
         title="Traffic served through subscription/coding-plan keys has no marginal per-token cost. This is what the same tokens would cost at pay-as-you-go API list prices."
       >
-        {if @actual, do: "· "}~{@would_be} at API rates
+        ~{@would_be} at API rates
       </span>
     </div>
     """
@@ -226,6 +321,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
     per_page = 20
 
     socket
+    |> assign(:previews?, params["previews"] != "off")
     |> assign(:page, page)
     |> assign(:per_page, per_page)
     |> refetch_sessions()
@@ -243,20 +339,55 @@ defmodule DodoRouterWeb.SessionLive.Index do
         offset: (page - 1) * per_page
       )
 
+    ids = Enum.map(sessions, & &1.session_id)
+
+    details =
+      Logs.SessionInsights.overviews(
+        socket.assigns.current_scope,
+        router,
+        ids,
+        socket.assigns.previews?
+      )
+
     socket
-    |> assign(:sessions, sessions)
+    |> assign(:session_ids, ids)
     |> assign(:session_count, Logs.count_sessions(router))
-    |> assign_cache_verdicts(sessions)
+    |> stream(:sessions, Enum.map(sessions, &row(&1, details[&1.session_id])), reset: true)
   end
 
-  defp assign_cache_verdicts(socket, sessions) do
-    verdicts =
-      Logs.cache_verdicts(socket.assigns.router, Enum.map(sessions, & &1.session_id))
+  defp row(session, detail) do
+    detail =
+      detail ||
+        %{
+          caller: nil,
+          model: nil,
+          type: nil,
+          preview: nil,
+          span: 0,
+          errors: 0,
+          audio?: false,
+          regressed?: false
+        }
 
-    assign(socket, :cache_verdicts, verdicts)
+    voice? = detail.type == "realtime"
+    fallback = if voice?, do: "Voice conversation", else: call_type_name(detail.type)
+
+    title =
+      session.session_name || detail.preview ||
+        (detail.caller && "#{fallback} · #{detail.caller}") || fallback
+
+    session |> Map.merge(detail) |> Map.merge(%{title: title, voice?: voice?})
   end
 
-  defp regressed?(verdicts, session) do
-    match?({:regressed, _}, Map.get(verdicts, session.session_id))
-  end
+  defp elapsed(seconds) when seconds >= 3600,
+    do: "#{div(seconds, 3600)}h #{div(rem(seconds, 3600), 60)}m"
+
+  defp elapsed(seconds) when seconds >= 60, do: "#{div(seconds, 60)}m #{rem(seconds, 60)}s"
+  defp elapsed(0), do: "<1s"
+  defp elapsed(seconds), do: "#{seconds}s"
+
+  defp session_page(router, page, true), do: ~p"/routers/#{router.id}/sessions?page=#{page}"
+
+  defp session_page(router, page, false),
+    do: ~p"/routers/#{router.id}/sessions?page=#{page}&previews=off"
 end

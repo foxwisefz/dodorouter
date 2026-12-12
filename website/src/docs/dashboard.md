@@ -77,7 +77,11 @@ For an unnamed session, the detail page uses a short excerpt of the first reques
 
 Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
 
-Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
+Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the latest model and caller ID when supplied. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+
+A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
+
+Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
 Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
 
