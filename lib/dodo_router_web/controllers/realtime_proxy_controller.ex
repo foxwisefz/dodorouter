@@ -201,6 +201,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
     %{
       router: Map.take(router, [:id, :name, :slug, :user_id]),
       router_id: router.id,
+      request_headers: DodoRouter.Traces.Headers.encode(conn.req_headers),
       session_id: List.first(get_req_header(conn, session_header)) || Ecto.UUID.generate(),
       session_name: List.first(get_req_header(conn, name_header)),
       end_user_id: conn.assigns.end_user_id

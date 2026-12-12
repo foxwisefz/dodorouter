@@ -4,7 +4,7 @@ defmodule DodoRouter.Proxy.GeminiAudio do
   @clip_limit 2 * 1024 * 1024
   @socket_limit 32 * 1024 * 1024
   @max_chunks 4096
-  @empty %{rate: nil, chunks: [], count: 0, size: 0, clipped: false}
+  @empty %{started_at_ms: nil, rate: nil, chunks: [], count: 0, size: 0, clipped: false}
 
   def new(mode) when mode in ["input", "output", "both"] do
     sides = if mode == "both", do: ["input", "output"], else: [mode]
@@ -77,7 +77,8 @@ defmodule DodoRouter.Proxy.GeminiAudio do
 
           updated = %{
             track
-            | chunks: [chunk | track.chunks],
+            | started_at_ms: track[:started_at_ms] || System.system_time(:millisecond),
+              chunks: [chunk | track.chunks],
               size: track.size + size,
               rate: rate,
               count: track.count + 1,
@@ -121,7 +122,17 @@ defmodule DodoRouter.Proxy.GeminiAudio do
 
       {side, track}, {info, clips} ->
         status = if track.clipped, do: "partial", else: "saved"
-        {Map.put(info, side, status), [%{side: side, wav: wav(track)} | clips]}
+
+        {Map.put(info, side, status),
+         [
+           %{
+             side: side,
+             wav: wav(track),
+             started_at_ms: track[:started_at_ms],
+             duration_ms: round(track.size * 500 / track.rate)
+           }
+           | clips
+         ]}
     end)
   end
 

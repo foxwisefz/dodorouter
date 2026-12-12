@@ -260,6 +260,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       :router_id,
       :final_provider,
       :final_model,
+      :request_headers,
       :session_id,
       :session_name,
       :end_user_id,
