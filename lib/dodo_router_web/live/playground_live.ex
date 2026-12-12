@@ -7,6 +7,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
   """
   use DodoRouterWeb, :live_view
 
+  alias DodoRouter.Logs
   alias DodoRouter.Models
   alias DodoRouter.Playground
   alias DodoRouter.Playground.Audio
@@ -22,7 +23,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
   @max_image_bytes 5_000_000
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     user = socket.assigns.current_user
     routers = Routers.list_routers(user)
     targets = Playground.list_targets(user)
@@ -30,6 +31,8 @@ defmodule DodoRouterWeb.PlaygroundLive do
     socket =
       socket
       |> assign(:page_title, "Playground")
+      |> assign(:source, nil)
+      |> assign(:testing_step, false)
       |> assign(:routers, routers)
       |> assign(:router, List.first(routers))
       |> assign(:targets, targets)
@@ -61,7 +64,64 @@ defmodule DodoRouterWeb.PlaygroundLive do
         max_file_size: @max_image_bytes
       )
 
-    {:ok, socket}
+    {:ok, prepare_draft(socket, params)}
+  end
+
+  defp prepare_draft(socket, %{"source" => id}) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %{} = log <- Logs.get_log(socket.assigns.current_user, uuid),
+         %{} = draft <- Logs.PlaygroundDraft.from_log(log),
+         router when not is_nil(router) <-
+           Enum.find(socket.assigns.routers, &(&1.id == log.router_id)) do
+      response = Logs.MessageNormalizer.parse_response_body(log.response_body)
+
+      source = %{
+        id: log.id,
+        model: log.final_model,
+        cost: log.estimated_cost_usd,
+        latency: log.latency_ms,
+        answer: response && response.content
+      }
+
+      socket =
+        socket
+        |> assign(:router, router)
+        |> assign(:source, source)
+        |> assign(:system_prompt, draft.system)
+        |> assign(:show_system?, draft.system != "")
+        |> assign(:composer_form, to_form(%{"text" => draft.text}, as: :composer))
+
+      case Enum.find(socket.assigns.targets, &(&1.provider == log.final_provider)) do
+        nil -> socket
+        target -> preset(socket, target.provider_key.id, log.final_model, nil)
+      end
+    else
+      _ -> put_flash(socket, :error, "This request has no available text draft.")
+    end
+  end
+
+  defp prepare_draft(socket, %{"router_id" => router_id, "step_id" => id}) do
+    with %{} = router <- Enum.find(socket.assigns.routers, &(&1.id == router_id)),
+         %{} = step <- Enum.find(Routers.list_routing_steps(router), &(&1.id == id)),
+         %{} <- selected_target(socket.assigns.targets, step.provider_key_id) do
+      socket
+      |> assign(:testing_step, true)
+      |> preset(step.provider_key_id, step.model, step.reasoning_effort)
+    else
+      _ -> put_flash(socket, :error, "Choose an available key and model to test this step.")
+    end
+  end
+
+  defp prepare_draft(socket, _params), do: socket
+
+  defp preset(socket, key_id, model, effort) do
+    target = %{
+      "provider_key_id" => key_id,
+      "model" => model || "",
+      "reasoning_effort" => effort || ""
+    }
+
+    socket |> assign(:target_form, to_form(target, as: :target)) |> assign_target_capabilities()
   end
 
   @impl true
@@ -657,6 +717,30 @@ defmodule DodoRouterWeb.PlaygroundLive do
         </div>
 
         <div :if={@routers != [] and @targets != []} class="space-y-4">
+          <section
+            :if={@source}
+            id="original-request"
+            class="bg-base-100 border border-base-300 rounded-xl p-4 text-sm"
+          >
+            <div class="flex flex-wrap gap-3 items-baseline">
+              <strong>Original · {@source.model}</strong>
+              <span :if={@source.cost}>{format_usd(@source.cost)}</span>
+              <span :if={@source.latency}>{format_ms(@source.latency)}</span>
+              <.link navigate={~p"/logs/#{@source.id}"} class="link ml-auto">View original</.link>
+              <.link navigate={~p"/logs/#{@source.id}/evals/new"} class="link">Create eval</.link>
+            </div>
+            <p class="mt-1 text-xs">
+              Draft includes the latest user text and available system instructions. Earlier messages, tools and attachments are omitted. Check your selected key before sending.
+            </p>
+            <details :if={@source.answer} class="mt-3">
+              <summary class="cursor-pointer font-medium">Original answer</summary>
+              <pre class="text-sm whitespace-pre-wrap break-words max-h-60 overflow-auto mt-2">{@source.answer}</pre>
+            </details>
+          </section>
+          <p class="text-sm text-base-content/70" id="playground-billing">
+            <span :if={@testing_step}>Loaded the step’s key, model and reasoning effort.</span>
+            Sending tests the selected provider directly and may incur charges. The routing chain and fallbacks are bypassed.
+          </p>
           <%!-- Target picker --%>
           <section class="rounded-2xl border border-base-300/60 bg-base-100 p-4 shadow-sm">
             <.form

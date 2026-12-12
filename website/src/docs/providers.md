@@ -8,7 +8,7 @@ order: 9
 
 # Supported providers
 
-In **Providers**, add a credential for the service you want to use. Then open the router's **Routing Chain**, select a provider and model, and assign the matching key. A pay-as-you-go API and a coding subscription can use different endpoints and credentials even when they serve the same model. [Set up a router](/docs/quickstart/).
+In **Provider connections**, add a credential for the service you want to use. Then open the router's **Routing Chain**, select a provider and model, and assign the matching key. [Review the draft](/docs/routing-changes/) and choose **Apply changes**. A pay-as-you-go API and a coding subscription can use different endpoints and credentials even when they serve the same model. [Set up a router](/docs/quickstart/).
 
 ## Provider credentials
 

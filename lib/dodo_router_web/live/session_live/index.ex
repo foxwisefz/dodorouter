@@ -134,7 +134,13 @@ defmodule DodoRouterWeb.SessionLive.Index do
                   </span>
                   <div>{pluralize(session.request_count, "request")}</div>
                   <.session_cost session={session} />
-                  <div>{Calendar.strftime(session.last_activity, "%b %d, %H:%M")}</div>
+                  <div>
+                    <.local_time
+                      id={"activity-#{Base.url_encode64(session.session_id,padding: false)}"}
+                      datetime={session.last_activity}
+                      format="datetime"
+                    />
+                  </div>
                 </div>
               </div>
             </a>

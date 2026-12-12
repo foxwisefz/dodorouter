@@ -11,7 +11,9 @@ Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a re
 
 ## Dashboard
 
-Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
+Timestamps use your browser’s local time. Hover for the full date and time zone. Before the page connects, times are marked UTC. Summary durations use milliseconds below one second and seconds for longer calls. Recording latency covers all measured non-realtime calls, including requests beyond the first 100.
+
+Use **All routers** to compare your fleet and review [router health and incidents](/docs/router-health/). Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
 
 **Request outcomes** shows how many client requests received a successful response, alongside the total for that window. **Served directly** means the first attempt succeeded. **Recovered by fallback** means a later attempt delivered the response. Both count toward the delivery rate. **Failed** means the request ended in an error. Select any outcome to see its requests. When the window has no requests, **View request history** opens the same router across all time.
 
@@ -21,7 +23,7 @@ The end-user spending table shows requests, tokens and spend for the selected ro
 
 ## Routers
 
-Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Providers when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Providers.
+Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
@@ -29,21 +31,23 @@ For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both sh
 
 Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.
 
-You can add, edit and reorder routing steps here, choose the key for each step, and configure context-overflow behavior. When you change a step's provider or plan, check the key shown for that selection. If you have no matching key, setup points you back to Providers.
+[Review routing changes](/docs/routing-changes/) before choosing **Apply changes**. You can add, edit and reorder routing steps here, choose the key for each step, and configure context-overflow behavior. When you change a step's provider or plan, check the key shown for that selection. If you have no matching key, setup points you back to Provider connections.
 
 ## Providers
 
-Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
+Open **Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
 
 ## API Keys
 
-Each router card shows its endpoint URL and active API keys, with names, masked prefixes, and creation dates. Use **Create key** to add a key for another client without interrupting existing clients. Copy the secret immediately: it is shown only once. **Revoke** disables just the selected key after confirmation. To rotate safely, create a replacement, update the client, then revoke the old key. Activity counts apply to the whole router, across all its keys.
+Open **Router keys** to manage the credentials your apps use to call DodoRouter. Each router card shows its endpoint URL and active API keys, with names, masked prefixes, and creation dates. Use **Create key** to add a key for another client without interrupting existing clients. Copy the secret immediately: it is shown only once. **Revoke** disables just the selected key after confirmation. To rotate safely, create a replacement, update the client, then revoke the old key. Activity counts apply to the whole router, across all its keys.
 
 ## Agent Activity
 
 What coding agents connected over [MCP](/docs/agent-access/) have been doing with your traffic. There is nothing to create here — agents connect over OAuth and you approve them in the browser — so the page is the record: which agents are connected, how many calls each made, which of them actually read prompt and response text, and every individual call filterable by allowed / denied / errored. Refused calls are recorded too, which is what makes the page worth reading.
 
 ## Logs
+
+Choose **Logs** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
 
 Request timestamps use your browser's local timezone in the router's recent
 logs, the Requests list, dashboard recent requests, session and recording logs,
@@ -65,6 +69,14 @@ For a Gemini Live turn, open **Conversation → System prompt** to read the inst
 
 ## Sessions & Recordings
 
+Use **Sessions** or **Recordings** to search across your routers by ID, name or router. The same session ID on two routers has separate histories.
+
+Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the whole session chronologically. With more than 100 exchanges the chart groups consecutive requests into 100 columns. Each bar links to the exchange with the highest value for that metric in the group. Rows have independent scales. Expand **Response preview** for up to 500 characters of retained text, including Messages, Responses, Gemini and chat formats.
+
+For an unnamed session, the detail page uses a short excerpt of the first request as its heading when available. This stays local to the page. Editing the session name overrides it. Input growth is flagged when a request adds at least 1,024 tokens and 50% compared with the preceding request. Cost flags compare individual requests with the median of at least five positive metered costs and appear at three times the median. Earlier flags update as new exchanges change the median. For recorded voice timelines, **Longest tool waits** pairs tool calls and results by ID on the current page. Times include transport and client work. Ordinary text requests do not record external tool execution time.
+
+Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
+
 Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
 Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
@@ -80,6 +92,8 @@ Use **Recordings** to capture traffic over a chosen interval. Start a recording,
 If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
 ## Evaluations
+
+Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
 
 Open a request's **Evaluations** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 

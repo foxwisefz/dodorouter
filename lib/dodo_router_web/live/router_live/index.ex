@@ -66,7 +66,7 @@ defmodule DodoRouterWeb.RouterLive.Index do
           <div>
             <h1 class="text-2xl font-bold">Routers</h1>
             <p class="text-base-content/50 text-sm">
-              Manage your API keys and routing configurations
+              Choose which models handle your requests and what happens if a provider fails.
             </p>
           </div>
           <.link patch={~p"/routers/new"} class="btn btn-primary gap-2">
@@ -213,7 +213,7 @@ defmodule DodoRouterWeb.RouterLive.Index do
 
             <div class="mb-4">
               <.link navigate={~p"/api-keys"} class="text-xs text-accent hover:underline">
-                Manage API keys
+                Manage router keys
               </.link>
             </div>
 
@@ -248,7 +248,7 @@ defmodule DodoRouterWeb.RouterLive.Index do
             </div>
             <h2 class="text-xl font-semibold mb-2">No routers yet</h2>
             <p class="text-base-content/50 mb-6">
-              Create your first router to get an API key and start routing requests.
+              Create a router to get your app’s key. Then connect a provider and test your first model.
             </p>
             <.link patch={~p"/routers/new"} class="btn btn-primary">Create Router</.link>
           </div>
@@ -279,7 +279,7 @@ defmodule DodoRouterWeb.RouterLive.Index do
         navigate={~p"/logs?router_id=#{@router_id}&failures=true"}
         class="text-error font-medium hover:underline"
       >
-        {error_rate_pct(@activity)}% errors
+        {error_rate_pct(@activity)} errors
       </.link>
     </div>
     <div
@@ -296,7 +296,11 @@ defmodule DodoRouterWeb.RouterLive.Index do
   defp error_rate_pct(%{request_count: 0}), do: 0
 
   defp error_rate_pct(%{request_count: total, error_count: errors}),
-    do: round(errors / total * 100)
+    do:
+      DodoRouterWeb.RequestComponents.delivery_rate(%{
+        total_requests: total,
+        successful_requests: errors
+      })
 
   # A tiny inline polyline — no chart library needed for 24 points.
   defp sparkline_svg(hourly) do

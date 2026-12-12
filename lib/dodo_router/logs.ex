@@ -126,11 +126,12 @@ defmodule DodoRouter.Logs do
 
     from(l in RequestLog,
       where: l.router_id == ^router.id and l.traffic_type == "proxy",
-      order_by: [desc: l.inserted_at],
+      order_by: [desc: l.inserted_at, desc: l.id],
       limit: ^limit,
       offset: ^offset,
       preload: [:router]
     )
+    |> maybe_filter_lookup(opts)
     |> maybe_filter_status(opts[:status])
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])
@@ -152,6 +153,7 @@ defmodule DodoRouter.Logs do
     from(l in RequestLog,
       where: l.router_id == ^router.id and l.traffic_type == "proxy"
     )
+    |> maybe_filter_lookup(opts)
     |> maybe_filter_status(opts[:status])
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])
@@ -175,6 +177,7 @@ defmodule DodoRouter.Logs do
       on: l.router_id == r.id,
       where: r.user_id == ^user.id and l.traffic_type == "proxy"
     )
+    |> maybe_filter_lookup(opts)
     |> maybe_filter_status(opts[:status])
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])
@@ -182,6 +185,7 @@ defmodule DodoRouter.Logs do
     |> maybe_filter_date_range(opts[:from], opts[:to])
     |> maybe_filter_favorite(opts[:favorites_only])
     |> maybe_filter_failures(opts[:failures_only])
+    |> maybe_filter_session(opts[:session_id])
     |> Repo.aggregate(:count)
   end
 
@@ -193,11 +197,12 @@ defmodule DodoRouter.Logs do
       join: r in Router,
       on: l.router_id == r.id,
       where: r.user_id == ^user.id and l.traffic_type == "proxy",
-      order_by: [desc: l.inserted_at],
+      order_by: [desc: l.inserted_at, desc: l.id],
       limit: ^limit,
       offset: ^offset,
       preload: [router: r]
     )
+    |> maybe_filter_lookup(opts)
     |> maybe_filter_status(opts[:status])
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])
@@ -205,6 +210,7 @@ defmodule DodoRouter.Logs do
     |> maybe_filter_date_range(opts[:from], opts[:to])
     |> maybe_filter_favorite(opts[:favorites_only])
     |> maybe_filter_failures(opts[:failures_only])
+    |> maybe_filter_session(opts[:session_id])
     |> Repo.all()
   end
 
@@ -891,6 +897,10 @@ defmodule DodoRouter.Logs do
         count: count(l.id)
       }
     )
+    |> maybe_filter_lookup(opts)
+    |> maybe_filter_provider(opts[:provider])
+    |> maybe_filter_model(opts[:model])
+    |> maybe_filter_session(opts[:session_id])
     |> maybe_filter_date_range(since, opts[:to])
     |> maybe_filter_favorite(opts[:favorites_only])
     |> Repo.all()
@@ -1069,6 +1079,25 @@ defmodule DodoRouter.Logs do
         total_tokens: sum(l.total_tokens),
         prompt_tokens: sum(l.prompt_tokens),
         completion_tokens: sum(l.completion_tokens),
+        p50:
+          fragment(
+            "percentile_cont(0.5) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
+        p95:
+          fragment(
+            "percentile_cont(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
+        paid_count: filter(count(l.id), l.estimated_cost_usd > 0),
+        median_cost:
+          fragment(
+            "percentile_cont(0.5) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? > 0)",
+            l.estimated_cost_usd,
+            l.estimated_cost_usd
+          ),
         avg_latency_ms: avg(l.latency_ms),
         total_cost_usd: sum(l.estimated_cost_usd),
         total_list_cost_usd: sum(l.list_cost_usd),
@@ -1083,6 +1112,28 @@ defmodule DodoRouter.Logs do
   end
 
   # Private helpers
+
+  defp maybe_filter_lookup(query, opts) do
+    query =
+      case opts[:request_id] do
+        nil ->
+          query
+
+        id ->
+          case Ecto.UUID.cast(id) do
+            {:ok, uuid} -> where(query, [l], l.request_id == ^uuid)
+            :error -> where(query, false)
+          end
+      end
+
+    case opts[:before] do
+      nil ->
+        query
+
+      {time, id} ->
+        where(query, [l], l.inserted_at < ^time or (l.inserted_at == ^time and l.id < ^id))
+    end
+  end
 
   defp maybe_filter_status(query, nil), do: query
   defp maybe_filter_status(query, status), do: where(query, [l], l.status == ^status)

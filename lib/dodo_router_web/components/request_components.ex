@@ -169,10 +169,10 @@ defmodule DodoRouterWeb.RequestComponents do
   def status_label("pending"), do: "In flight"
   def status_label(status), do: outcome(status).short
 
-  defp delivery_rate(%{successful_requests: 0}), do: "0%"
-  defp delivery_rate(%{total_requests: n, successful_requests: n}), do: "100%"
+  def delivery_rate(%{successful_requests: 0}), do: "0%"
+  def delivery_rate(%{total_requests: n, successful_requests: n}), do: "100%"
 
-  defp delivery_rate(%{total_requests: total, successful_requests: delivered}) do
+  def delivery_rate(%{total_requests: total, successful_requests: delivered}) do
     case round(delivered * 1000 / total) do
       0 -> "<0.1%"
       1000 -> ">99.9%"

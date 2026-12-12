@@ -94,10 +94,10 @@ defmodule DodoRouterWeb.RecordingLive.Show do
               </div>
             </div>
             <p class="text-sm text-base-content/50 mt-0.5">
-              {Calendar.strftime(@recording.started_at, "%b %d, %H:%M:%S")}
+              <.local_time id="capture-start" datetime={@recording.started_at} format="datetime" />
               <%= if @recording.stopped_at do %>
                 <span class="mx-1">→</span>
-                {Calendar.strftime(@recording.stopped_at, "%b %d, %H:%M:%S")}
+                <.local_time id="capture-end" datetime={@recording.stopped_at} format="datetime" />
                 <span class="ml-2 text-base-content/40">
                   ({format_duration(@recording.started_at, @recording.stopped_at)})
                 </span>
@@ -114,20 +114,23 @@ defmodule DodoRouterWeb.RecordingLive.Show do
           </div>
           <div class="stat bg-base-100 border border-base-300 rounded-lg p-3">
             <div class="stat-title text-xs">Total Tokens</div>
-            <div class="stat-value text-lg">{@stats.total_tokens || 0}</div>
+            <div class="stat-value text-lg">{format_compact(@stats.total_tokens)}</div>
           </div>
           <div class="stat bg-base-100 border border-base-300 rounded-lg p-3">
             <div class="stat-title text-xs">p95 Latency</div>
-            <div class="stat-value text-lg">{format_latency(@latency_percentiles.p95)}ms</div>
+            <div class="stat-value text-lg">{format_ms(@stats.p95)}</div>
             <div class="text-xs text-base-content/50 mt-0.5">
-              p50 {format_latency(@latency_percentiles.p50)}ms
+              p50 {format_ms(@stats.p50)}
             </div>
           </div>
           <div class="stat bg-base-100 border border-base-300 rounded-lg p-3">
             <div class="stat-title text-xs">Success Rate</div>
             <div class="stat-value text-lg">
               <%= if @stats.request_count > 0 do %>
-                {round((@stats.successful_requests || 0) / @stats.request_count * 100)}%
+                {DodoRouterWeb.RequestComponents.delivery_rate(%{
+                  total_requests: @stats.request_count,
+                  successful_requests: @stats.successful_requests || 0
+                })}
               <% else %>
                 —
               <% end %>
@@ -152,7 +155,12 @@ defmodule DodoRouterWeb.RecordingLive.Show do
                 </div>
                 <div class="text-xs text-base-content/50">
                   {evaluation.run_count} runs
-                  · {Calendar.strftime(evaluation.inserted_at, "%b %d, %H:%M")}
+                  ·
+                  <.local_time
+                    id={"capture-eval-#{evaluation.id}"}
+                    datetime={evaluation.inserted_at}
+                    format="datetime"
+                  />
                 </div>
               </div>
             </.link>
@@ -185,7 +193,7 @@ defmodule DodoRouterWeb.RecordingLive.Show do
                   <span class="text-sm font-medium">{log.final_model || "unknown"}</span>
                 </div>
                 <div class="text-xs text-base-content/50">
-                  {log.latency_ms}ms · {log.total_tokens || 0} tokens
+                  {format_ms(log.latency_ms)} · {format_compact(log.total_tokens)} tokens
                   · <.local_time id={"log-time-#{log.id}"} datetime={log.inserted_at} />
                 </div>
               </div>
@@ -216,33 +224,7 @@ defmodule DodoRouterWeb.RecordingLive.Show do
       :evaluations,
       Evaluations.list_for_recording(socket.assigns.current_user, recording.id)
     )
-    |> assign(:latency_percentiles, latency_percentiles(logs))
   end
-
-  # A recording is bounded like a session — the logs are already loaded for
-  # the timeline, so percentiles are computed from those in memory rather
-  # than a separate DB aggregate (nearest-rank method).
-  defp latency_percentiles(logs) do
-    latencies =
-      logs
-      |> Enum.map(&Map.get(&1, :latency_ms))
-      |> Enum.filter(&is_number/1)
-      |> Enum.sort()
-
-    %{p50: percentile(latencies, 0.50), p95: percentile(latencies, 0.95)}
-  end
-
-  defp percentile([], _p), do: nil
-
-  defp percentile(sorted, p) do
-    count = length(sorted)
-    index = max(0, ceil(p * count) - 1)
-    Enum.at(sorted, index)
-  end
-
-  defp format_latency(nil), do: "0"
-  defp format_latency(%Decimal{} = ms), do: ms |> Decimal.round(0) |> Decimal.to_integer()
-  defp format_latency(ms), do: round(ms)
 
   defp format_duration(started, stopped) do
     diff = DateTime.diff(stopped, started, :second)

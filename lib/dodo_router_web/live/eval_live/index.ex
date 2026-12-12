@@ -31,9 +31,24 @@ defmodule DodoRouterWeb.EvalLive.Index do
         <div id="evaluations" phx-update="stream" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <div
             id="evals-empty"
-            class="hidden only:block rounded-2xl border border-dashed border-base-300 p-12 text-center text-base-content/50"
+            class="hidden only:block col-span-full rounded-2xl border border-base-300 bg-base-100 p-8"
           >
-            Select a request log and choose “Create eval” to get started.
+            <h2 class="text-xl font-semibold">Which model fits your workload?</h2>
+            <p class="mt-2">
+              Start with a production request or a recording. Compare quality, cost and latency against the model you use today.
+            </p>
+            <div class="mt-5 flex gap-3">
+              <.link navigate={~p"/logs"} class="btn btn-primary">Choose a request</.link>
+              <.link navigate={~p"/recordings"} class="btn">Choose a recording</.link>
+            </div>
+            <p class="mt-3 text-sm">
+              Open Evaluations on a request to create a test. You choose the judge before running a paid benchmark.
+            </p>
+            <div class="mt-6 rounded-xl bg-base-200 p-4 text-sm tabular-nums">
+              <h3 class="font-medium">Example comparison · illustrative list prices per request</h3>
+              <p class="mt-2">Current model · 94/100 · $0.042 · 2.1s</p>
+              <p>Candidate · 93/100 · $0.011 · 1.4s</p>
+            </div>
           </div>
           <.link
             :for={{id, evaluation} <- @streams.evaluations}
@@ -67,12 +82,7 @@ defmodule DodoRouterWeb.EvalLive.Index do
             — so it can compare quality against price without you in the loop.
           </p>
 
-          <code
-            phx-no-curly-interpolation
-            class="mt-4 block overflow-x-auto rounded-lg bg-base-200/70 px-3 py-2 font-mono text-xs"
-          >
-            claude mcp add --transport http dodorouter {@agent_base}/mcp
-          </code>
+          <DodoRouterWeb.AgentConnect.command base={@agent_base} />
 
           <p class="mt-3 text-xs text-base-content/45">
             No key to paste — it registers itself and you decide what it may read.

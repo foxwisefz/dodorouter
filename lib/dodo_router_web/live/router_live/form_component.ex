@@ -11,6 +11,9 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
         {@title}
       </.header>
 
+      <p :if={@action == :new} class="mt-2 mb-5 text-sm text-base-content/70">
+        Name the app or workload you want to route. Next, save your router key, choose a provider and send a test request.
+      </p>
       <.simple_form
         for={@form}
         id="router-form"
@@ -70,7 +73,7 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
   end
 
   def handle_event("save", %{"router" => router_params}, socket) do
-    save_router(socket, socket.assigns.action, router_params)
+    save_router(socket, socket.assigns.action, Map.take(router_params, ~w(name session_header)))
   end
 
   defp save_router(socket, :edit, router_params) do

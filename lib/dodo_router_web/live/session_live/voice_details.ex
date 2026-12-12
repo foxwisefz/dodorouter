@@ -85,9 +85,9 @@ defmodule DodoRouterWeb.SessionLive.VoiceDetails do
         </div>
         <div :if={@measured_latency?} id="session-latency">
           <dt>Request latency · p95</dt>
-          <dd>{number_or_unknown(@latency_percentiles.p95)} ms</dd>
+          <dd>{number_or_unknown(round(@latency_percentiles.p95))} ms</dd>
           <dd class="voice-detail-note">
-            p50 {number_or_unknown(@latency_percentiles.p50)} ms<span :if={@stats.request_count > 100}> · first 100 requests</span>
+            p50 {number_or_unknown(round(@latency_percentiles.p50))} ms
           </dd>
         </div>
       </dl>

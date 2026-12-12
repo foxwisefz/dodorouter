@@ -190,10 +190,53 @@ defmodule DodoRouterWeb.SessionLiveTest do
       LogsFixtures.log_with_session(router, "chat")
       latest = LogsFixtures.log_with_session(router, "chat")
       {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions/chat")
-      assert has_element?(view, "#session-timeline > a#turn-#{latest.id}:first-child")
+      assert has_element?(view, "#session-timeline > article#turn-#{latest.id}:first-child")
 
       incoming = LogsFixtures.log_with_session(router, "chat")
-      assert has_element?(view, "#session-timeline > a#turn-#{incoming.id}:first-child")
+      assert has_element?(view, "#session-timeline > article#turn-#{incoming.id}:first-child")
+    end
+
+    test "the activity chart links to exchanges and both reading orders keep response previews",
+         %{conn: conn, router: router} do
+      first =
+        LogsFixtures.log_with_session(router, "reading", %{
+          response_body:
+            Jason.encode!(%{choices: [%{message: %{role: "assistant", content: "Hello there"}}]})
+        })
+
+      last = LogsFixtures.log_with_session(router, "reading")
+      {:ok, v, _} = live(conn, ~p"/routers/#{router.id}/sessions/reading")
+      assert has_element?(v, "#session-activity a[href='#turn-#{first.id}']")
+      assert has_element?(v, "#turn-#{first.id} details", "Hello there")
+      v |> element("#order-oldest") |> render_click()
+      assert has_element?(v, "#session-timeline > #turn-#{first.id}:first-child")
+      assert has_element?(v, "#turn-#{last.id} a[href*='oldest']")
+      v |> element("#order-newest") |> render_click()
+      assert has_element?(v, "#session-timeline > #turn-#{last.id}:first-child")
+    end
+
+    test "while reading, a new exchange waits for explicit reveal", %{conn: conn, router: router} do
+      LogsFixtures.log_with_session(router, "active")
+      {:ok, v, _} = live(conn, ~p"/routers/#{router.id}/sessions/active")
+      render_hook(v, "reading", %{"paused" => true})
+      incoming = LogsFixtures.log_with_session(router, "active")
+      assert has_element?(v, "#show-latest", "1 new exchange")
+      refute has_element?(v, "#turn-#{incoming.id}")
+      v |> element("#show-latest") |> render_click()
+      assert has_element?(v, "#session-timeline > #turn-#{incoming.id}:first-child")
+      refute has_element?(v, "#show-latest")
+    end
+
+    test "oldest first notifies when the next exchange goes to a new page", %{
+      conn: conn,
+      router: router
+    } do
+      for _ <- 1..100, do: LogsFixtures.log_with_session(router, "full")
+      {:ok, v, _} = live(conn, ~p"/routers/#{router.id}/sessions/full?order=oldest")
+      incoming = LogsFixtures.log_with_session(router, "full")
+      assert has_element?(v, "#show-latest", "1 new exchange")
+      v |> element("#show-latest") |> render_click()
+      assert has_element?(v, "#session-timeline > #turn-#{incoming.id}:first-child")
     end
 
     test "shows session name from logs", %{conn: conn, router: router} do
@@ -241,6 +284,19 @@ defmodule DodoRouterWeb.SessionLiveTest do
       assert has_element?(live, "#session-cost", "$0")
       assert html =~ "~$12.00"
       assert html =~ "at API rates"
+    end
+
+    test "session percentiles use the full population and interpolate like the dashboard", %{
+      conn: conn,
+      router: router
+    } do
+      for i <- 1..102 do
+        LogsFixtures.log_with_session(router, "long", %{latency_ms: i * 4})
+      end
+
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions/long")
+      assert has_element?(view, "#session-latency", "388ms")
+      assert has_element?(view, "#session-latency", "p50 206ms")
     end
 
     test "latency stat shows p95 with p50 subtext, not a bare mean", %{conn: conn, router: router} do

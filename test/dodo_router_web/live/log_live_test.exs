@@ -791,9 +791,7 @@ defmodule DodoRouterWeb.LogLiveTest do
     end
 
     test "a clean request says so instead of rendering nothing", %{conn: conn, user: user} do
-      # "We changed nothing" is the claim the whole fidelity stack exists to
-      # make. Silence is the wrong way to say it — an empty panel reads as a
-      # missing feature, not as a guarantee kept.
+      # An empty policy ledger cannot establish wire equivalence.
       {router, _api_key} = RoutersFixtures.router_fixture(user)
 
       log =
@@ -804,7 +802,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       {:ok, _live, html} = live(conn, ~p"/logs/#{log.request_id}")
 
-      assert html =~ "Passed through unchanged"
+      assert html =~ "No policy edits recorded"
       assert html =~ "anthropic"
       refute html =~ "What the proxy changed"
     end
@@ -835,7 +833,7 @@ defmodule DodoRouterWeb.LogLiveTest do
       {:ok, live, html} = live(conn, ~p"/logs/#{log.request_id}")
 
       assert html =~ "What the proxy changed"
-      refute html =~ "Passed through unchanged"
+      refute html =~ "No policy edits recorded"
       assert has_element?(live, "#fidelity-summary")
 
       html = live |> element("#fidelity-summary") |> render_click()
@@ -1057,7 +1055,7 @@ defmodule DodoRouterWeb.LogLiveTest do
       view |> element("[role=tab][phx-value-tab=trace]") |> render_click()
       assert has_element?(view, "#trace-error-body-0", "Internal proxy exception")
       refute has_element?(view, "#trace-error-body-0", "provider's own bytes")
-      refute has_element?(view, "#trace-edge-attempt-0", "Passed through unchanged")
+      refute has_element?(view, "#trace-edge-attempt-0", "No policy edits recorded")
       refute has_element?(view, "#fidelity-clean")
       assert has_element?(view, "#trace-internal-error-0", "Failed inside DodoRouter")
     end
@@ -1389,8 +1387,8 @@ defmodule DodoRouterWeb.LogLiveTest do
       {:ok, live, _html} = live(conn, ~p"/logs/#{log.request_id}")
       html = live |> element("[role=tab][phx-value-tab=trace]") |> render_click()
 
-      assert html =~ "Passed through unchanged"
-      assert html =~ "every header and field you sent reached anthropic"
+      assert html =~ "No policy edits recorded"
+      assert html =~ "for anthropic. Routing and format conversion can still change the payload."
     end
 
     test "the trace offers copy buttons for each end of the hop", %{conn: conn, user: user} do

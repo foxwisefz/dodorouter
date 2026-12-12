@@ -154,6 +154,7 @@ defmodule DodoRouterWeb.Router do
         {DodoRouterWeb.NavHooks, :load_routers},
         {DodoRouterWeb.NavHooks, :load_providers}
       ] do
+      live "/setup", RouterLive.Setup, :new
       live "/routers", RouterLive.Index, :index
       live "/routers/new", RouterLive.Index, :new
       live "/routers/:id", RouterLive.Show, :show
@@ -179,6 +180,9 @@ defmodule DodoRouterWeb.Router do
       live "/routers/:router_id/recordings", RecordingLive.Index, :index
       live "/routers/:router_id/recordings/:id", RecordingLive.Show, :show
       live "/routers/:router_id/recordings/:recording_id/evals/new", EvalLive.New, :from_recording
+
+      live "/sessions", WorkspaceActivityLive, :sessions
+      live "/recordings", WorkspaceActivityLive, :recordings
 
       live "/dashboard", DashboardLive, :index
     end

@@ -5,6 +5,7 @@ defmodule DodoRouterWeb.LogLive.Index do
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Logs.PendingLog
   alias DodoRouter.Usage
+  alias DodoRouterWeb.LogLive.Search
   alias DodoRouterWeb.{RequestComponents, RequestStream}
 
   @limit 100
@@ -32,11 +33,18 @@ defmodule DodoRouterWeb.LogLive.Index do
         true -> ""
       end
 
+    search = Search.parse(params)
+    search = if Search.before(search), do: search, else: Map.delete(search, "before")
+
     range =
-      case params["range"] do
-        nil when status == "issues" -> "24h"
-        range when is_map_key(@ranges, range) -> range
-        _ -> ""
+      if search["from"] || search["to"] do
+        ""
+      else
+        case params["range"] do
+          nil when status == "issues" -> "24h"
+          range when is_map_key(@ranges, range) -> range
+          _ -> ""
+        end
       end
 
     router_id = params["router_id"]
@@ -48,14 +56,16 @@ defmodule DodoRouterWeb.LogLive.Index do
     router_ids = if router, do: [router.id], else: Enum.map(socket.assigns.routers, & &1.id)
     router_ids = MapSet.new(router_ids)
 
+    live_ids = if search["before"], do: MapSet.new(), else: router_ids
+
     if connected?(socket) do
       Enum.each(
-        MapSet.difference(socket.assigns.router_ids, router_ids),
+        MapSet.difference(socket.assigns.router_ids, live_ids),
         &Logs.unsubscribe_from_logs/1
       )
 
       Enum.each(
-        MapSet.difference(router_ids, socket.assigns.router_ids),
+        MapSet.difference(live_ids, socket.assigns.router_ids),
         &Logs.subscribe_to_logs/1
       )
     end
@@ -64,20 +74,21 @@ defmodule DodoRouterWeb.LogLive.Index do
 
     {:noreply,
      socket
-     |> assign(:router_ids, router_ids)
+     |> assign(:router_ids, live_ids)
      |> assign(:selected_router, router)
      |> assign(:selected_router_id, router && router.id)
      |> assign(:range, range)
      |> assign(:status, status)
      |> assign(:favorites_only, favorites)
      |> assign(:failures_only, status == "issues")
-     |> assign(:logs_path, logs_path(router && router.id, range, status, favorites))
+     |> assign(:search, search)
+     |> assign(:logs_path, logs_path(router && router.id, range, status, favorites, search))
      |> assign(:latency_percentiles, router && Logs.latency_percentiles(router))
      |> schedule_window_refresh()
      |> reload_logs()}
   end
 
-  defp logs_path(router_id, range, status, favorites) do
+  defp logs_path(router_id, range, status, favorites, search) do
     # Legacy failures URLs imply the last 24 hours, so the explicit all-time
     # selection needs its own representation on the return trip.
     range =
@@ -87,13 +98,14 @@ defmodule DodoRouterWeb.LogLive.Index do
         _ -> range
       end
 
-    params = [
-      router_id: router_id,
-      range: range,
-      status: status in @statuses && status,
-      failures: status == "issues",
-      favorites: favorites
-    ]
+    params =
+      [
+        router_id: router_id,
+        range: range,
+        status: status in @statuses && status,
+        failures: status == "issues",
+        favorites: favorites
+      ] ++ Map.to_list(search)
 
     ~p"/logs?#{Enum.reject(params, fn {_key, value} -> value in [nil, "", false] end)}"
   end
@@ -108,14 +120,21 @@ defmodule DodoRouterWeb.LogLive.Index do
       favorites_only: assigns.favorites_only,
       failures_only: assigns.failures_only,
       status: if(assigns.status in @statuses, do: assigns.status),
-      from: window_start(assigns.range)
-    ]
+      from: Search.parse_time(assigns.search["from"]) || window_start(assigns.range)
+    ] ++ Search.options(assigns.search)
   end
 
   defp reload_logs(socket) do
     assigns = socket.assigns
     counted_through = DateTime.utc_now()
-    opts = Keyword.put(query_opts(assigns), :to, counted_through)
+    # Incident links are half-open. The context's upper bound is inclusive.
+    until =
+      case Search.parse_time(assigns.search["to"]) do
+        nil -> counted_through
+        ending -> DateTime.add(ending, -1, :microsecond)
+      end
+
+    opts = Keyword.put(query_opts(assigns), :to, until)
 
     {logs, count} =
       if router = assigns.selected_router do
@@ -164,7 +183,7 @@ defmodule DodoRouterWeb.LogLive.Index do
       Map.get(log, :traffic_type, "proxy") == "proxy" and
       (!assigns.favorites_only or Map.get(log, :favorite) == true) and
       (is_nil(since) or DateTime.compare(log.inserted_at, since) != :lt) and
-      matches_status?(log.status, assigns.status)
+      Search.matches?(log, assigns.search) and matches_status?(log.status, assigns.status)
   end
 
   defp matches_status?(_status, ""), do: true
@@ -283,7 +302,11 @@ defmodule DodoRouterWeb.LogLive.Index do
   @impl true
   def handle_event("select_router", %{"router_id" => id}, socket) do
     a = socket.assigns
-    {:noreply, push_patch(socket, to: logs_path(id, a.range, a.status, a.favorites_only))}
+
+    {:noreply,
+     push_patch(socket,
+       to: logs_path(id, a.range, a.status, a.favorites_only, Map.delete(a.search, "before"))
+     )}
   end
 
   def handle_event("filter_logs", %{"filters" => params}, socket) do
@@ -292,7 +315,9 @@ defmodule DodoRouterWeb.LogLive.Index do
     status = Map.get(params, "status", a.status)
     router = Map.get(params, "router_id", a.selected_router_id)
     favorites = Map.get(params, "favorites", to_string(a.favorites_only)) == "true"
-    {:noreply, push_patch(socket, to: logs_path(router, range, status, favorites))}
+    search = a.search |> Map.merge(params) |> Map.delete("before") |> Search.parse()
+    search = if range == a.range, do: search, else: Map.drop(search, ~w(from to))
+    {:noreply, push_patch(socket, to: logs_path(router, range, status, favorites, search))}
   end
 
   def handle_event("toggle_favorite", %{"id" => id}, socket) do
@@ -302,23 +327,47 @@ defmodule DodoRouterWeb.LogLive.Index do
     end
   end
 
+  defp page_path(a, cursor) do
+    logs_path(
+      a.selected_router_id,
+      a.range,
+      a.status,
+      a.favorites_only,
+      Map.put(a.search, "before", cursor)
+    )
+  end
+
   @impl true
   def render(assigns) do
     in_flight = map_size(assigns.pending_by_request)
 
+    last =
+      Enum.find(Enum.reverse(assigns.visible_rows), fn {id, _} ->
+        !Map.has_key?(assigns.pending_by_request, id)
+      end)
+
+    older =
+      cond do
+        assigns.log_count <= assigns.log_shown_count -> nil
+        last -> page_path(assigns, Search.cursor(last))
+        true -> page_path(assigns, Search.cursor(List.last(assigns.visible_rows)))
+      end
+
     assigns =
       assigns
       |> assign(:in_flight, in_flight)
+      |> assign(:older, older)
+      |> assign(:newest, page_path(assigns, nil))
       |> assign(:count_label, if(in_flight > 0, do: "completed request", else: "request"))
       |> assign(
         :filters_form,
         to_form(
-          %{
+          Map.merge(assigns.search, %{
             "router_id" => assigns.selected_router_id || "",
             "range" => assigns.range,
             "status" => assigns.status,
             "favorites" => assigns.favorites_only
-          },
+          }),
           as: :filters
         )
       )
@@ -336,12 +385,22 @@ defmodule DodoRouterWeb.LogLive.Index do
             <% end %>
             <span :if={@in_flight > 0} id="logs-in-flight">· {@in_flight} in flight</span>
           </span>
+          <details class="ml-auto text-xs text-base-content/70" id="investigation-help">
+            <summary class="cursor-pointer">Shortcuts <kbd class="kbd kbd-xs">?</kbd></summary>
+            <p class="mt-1">J / K move · Enter open · T trace · C copy ID · F find · Esc back</p>
+          </details>
+          <span id="request-copy-result" class="text-xs"></span>
         </header>
+        <div :if={@search["from"] || @search["to"]} class="mb-3 text-sm">
+          Incident window · {@search["from"] || "Start"} – {@search["to"] || "Now"}
+          <.link patch={~p"/logs"} class="link ml-2">Clear filters</.link>
+        </div>
 
         <.form
           for={@filters_form}
           id="logs-filters"
           phx-change="filter_logs"
+          phx-submit="filter_logs"
           class="logs-filters mb-5"
         >
           <.input
@@ -356,7 +415,7 @@ defmodule DodoRouterWeb.LogLive.Index do
             type="select"
             label="Time range"
             options={[
-              {"All time", ""},
+              {if(@search["from"] || @search["to"], do: "Incident window", else: "All time"), ""},
               {"Last hour", "1h"},
               {"Last 24 hours", "24h"},
               {"Last 7 days", "7d"},
@@ -382,6 +441,22 @@ defmodule DodoRouterWeb.LogLive.Index do
             type="checkbox"
             label="Favorites only"
             class="checkbox checkbox-sm"
+          />
+          <.input
+            :for={
+              {key, label} <- [
+                request_id: "Request ID",
+                session_id: "Session ID",
+                provider: "Provider",
+                model: "Model"
+              ]
+            }
+            type="search"
+            field={@filters_form[key]}
+            label={label}
+            placeholder="Exact match"
+            class="input input-sm w-full"
+            phx-debounce="400"
           />
         </.form>
 
@@ -449,6 +524,12 @@ defmodule DodoRouterWeb.LogLive.Index do
             <% end %>
           </div>
         </div>
+        <nav class="flex justify-center gap-3 mt-5">
+          <.link :if={@search["before"]} id="logs-newest" patch={@newest} class="btn btn-sm">
+            Newest requests
+          </.link>
+          <.link :if={@older} id="logs-older" patch={@older} class="btn btn-sm">Older requests</.link>
+        </nav>
       </section>
     </Layouts.app>
     """
@@ -465,6 +546,7 @@ defmodule DodoRouterWeb.LogLive.Index do
           preview || if(pending, do: "Request in progress", else: call_type_name(log.call_type)),
         call_type: preview && log.call_type && call_type_name(log.call_type),
         pending: pending,
+        cause: Search.failure(log),
         router: if(assigns.show_router, do: Map.get(log, :router)),
         steps: Map.get(log, :attempted_steps) || [],
         latency: Map.get(log, :latency_ms),
@@ -477,6 +559,7 @@ defmodule DodoRouterWeb.LogLive.Index do
       id={@id}
       role="row"
       data-status={@log.status}
+      data-request-id={@log.request_id}
       class="request-row transition-colors hover:bg-base-200/50 focus-within:bg-base-200/50"
     >
       <td class="request-identity min-w-0 py-3 pl-4 pr-2">
@@ -491,6 +574,7 @@ defmodule DodoRouterWeb.LogLive.Index do
           <.icon name="hero-chevron-right" class="size-3 shrink-0 text-base-content/55" />
         </.link>
         <span :if={@pending} class="block truncate font-medium">{@title}</span>
+        <p :if={@cause != ""} class="text-xs font-medium mt-1">{@cause}</p>
         <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-base-content/65">
           <code title={@log.request_id}>{String.slice(@log.request_id, 0, 8)}</code>
           <.link

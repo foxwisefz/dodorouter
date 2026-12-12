@@ -121,6 +121,18 @@ defmodule DodoRouter.Recordings do
         prompt_tokens: sum(l.prompt_tokens),
         completion_tokens: sum(l.completion_tokens),
         avg_latency_ms: avg(l.latency_ms),
+        p50:
+          fragment(
+            "percentile_cont(0.5) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
+        p95:
+          fragment(
+            "percentile_cont(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS DISTINCT FROM 'realtime')",
+            l.latency_ms,
+            l.call_type
+          ),
         successful_requests:
           count(fragment("CASE WHEN ? IN ('success', 'fallback') THEN 1 END", l.status)),
         error_requests: count(fragment("CASE WHEN ? = 'error' THEN 1 END", l.status)),

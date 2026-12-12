@@ -1,0 +1,22 @@
+.evidence-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.evidence-json {
+  background: var(--color-base-200);
+  border-radius: .5rem;
+  font-size: .75rem;
+  line-height: 1.6;
+  max-height: 20rem;
+  overflow: auto;
+  padding: .75rem;
+  tab-size: 2;
+}
+.evidence-attempt {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 6rem;
+  gap: .75rem;
+  padding: .5rem;
+}

@@ -163,9 +163,9 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       send(view.pid, {:log_pending, pending})
       LogsFixtures.log_fixture(router, %{request_id: id, call_type: "realtime"})
-      assert has_element?(view, "#recent_logs-#{id}", "success")
+      assert has_element?(view, "#recent_logs-#{id}", "Direct")
       send(view.pid, {:log_pending_removed, %{request_id: id, router_id: router.id}})
-      assert has_element?(view, "#recent_logs-#{id}", "success")
+      assert has_element?(view, "#recent_logs-#{id}", "Direct")
     end
 
     test "shows router details", %{conn: conn, router: router} do
@@ -263,6 +263,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       |> form("#routing-modal form", %{"step" => %{"model" => "glm-5"}})
       |> render_submit()
 
+      live |> element("#apply-routing") |> render_click()
+
       [step] = DodoRouter.Routers.list_routing_steps(router)
       assert step.provider == "zai"
       assert step.plan_type == "standard"
@@ -284,6 +286,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       |> form("#routing-modal form", step: %{key_slug: "zai_standard", model: "glm-5"})
       |> render_submit()
 
+      view |> element("#apply-routing") |> render_click()
+
       [step] = DodoRouter.Routers.list_routing_steps(router)
       assert step.plan_type == "standard"
       assert is_nil(step.provider_key_id)
@@ -293,6 +297,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       edit
       |> form("#routing-modal form", step: %{key_slug: "zai_coding", model: "glm-5"})
       |> render_submit()
+
+      edit |> element("#apply-routing") |> render_click()
 
       [step] = DodoRouter.Routers.list_routing_steps(router)
       assert step.plan_type == "coding"
@@ -448,6 +454,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         |> render_change(%{"fail_on_context_overflow" => "true"})
 
       assert html =~ "Skip fallback on context overflow"
+      live |> element("#apply-routing") |> render_click()
 
       updated_router = DodoRouter.Routers.get_router!(user, router.id)
       assert updated_router.fail_on_context_overflow == true
@@ -495,6 +502,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         }
       })
       |> render_submit()
+
+      live |> element("#apply-routing") |> render_click()
 
       steps = DodoRouter.Routers.list_routing_steps(router)
       assert length(steps) == 1
@@ -544,7 +553,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       {:ok, live, html} = live(conn, ~p"/routers/#{router.id}/routing/#{step.id}/edit")
 
       assert html =~ "Edit Routing Step"
-      assert html =~ "Save Changes"
+      assert html =~ "Save to draft"
 
       live
       |> form("#routing-modal form", %{
@@ -555,6 +564,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         }
       })
       |> render_submit()
+
+      live |> element("#apply-routing") |> render_click()
 
       updated = DodoRouter.Routers.get_routing_step!(router, step.id)
       assert updated.reasoning_effort == "medium"
@@ -583,6 +594,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         }
       })
       |> render_submit()
+
+      live |> element("#apply-routing") |> render_click()
 
       updated = DodoRouter.Routers.get_routing_step!(router, step.id)
       assert updated.reasoning_effort == nil
@@ -618,6 +631,8 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         }
       })
       |> render_submit()
+
+      live |> element("#apply-routing") |> render_click()
 
       step =
         DodoRouter.Routers.list_routing_steps(router)

@@ -1186,7 +1186,7 @@ defmodule DodoRouterWeb.LogLive.Replay do
   end
 
   defp format_metric(_key, nil), do: "—"
-  defp format_metric(key, value) when key in [:latency_ms, :ttfb_ms], do: "#{value}ms"
+  defp format_metric(key, value) when key in [:latency_ms, :ttfb_ms], do: format_ms(value)
 
   defp format_metric(:estimated_cost_usd, %Decimal{} = value),
     do: "$#{Decimal.round(value, 5) |> Decimal.to_string(:normal)}"

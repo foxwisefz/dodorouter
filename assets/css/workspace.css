@@ -1,0 +1,137 @@
+/* The desktop workspace shares one type scale and a quiet, two-level surface
+   hierarchy. Keep product colors separate from the chart series palette. */
+@media (min-width: 64rem) {
+  html[data-theme] body:has(#desktop-sidebar) {
+    --space-unit: .25rem;
+    --panel-inset: calc(5 * var(--space-unit));
+    --radius-box: 1rem;
+    --radius-field: .625rem;
+    --radius-selector: .5rem;
+    --type-label: .75rem;
+    --type-body: .875rem;
+    --type-section: 1.0625rem;
+    --type-title: clamp(1.625rem, 2.05vw, 2rem);
+    --type-display: clamp(2rem, 3vw, 2.625rem);
+    --brand: #f4b929;
+    --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --surface-edge: color-mix(in srgb, var(--color-base-content) 10%, transparent);
+    --surface-rest: 0 1px 2px #14203a08;
+    --surface-raised: 0 16px 42px #10192b1a, 0 2px 5px #10192b08;
+    --tint: color-mix(in srgb, var(--color-primary) 8%, var(--color-base-100));
+    --color-accent: var(--color-primary);
+    --color-info: var(--color-primary);
+    font-family: var(--font-body);
+    font-feature-settings: "kern", "calt";
+    letter-spacing: -.008em;
+  }
+  html[data-theme="light"] body:has(#desktop-sidebar) {
+    --color-base-100: #fff;
+    --color-base-200: #f5f6f8;
+    --color-base-300: #e5e7ed;
+    --color-secondary: #eceef3;
+    --color-base-content: #1b2332;
+    --color-primary: #5145cd;
+    --color-neutral: #242d40;
+    --color-success: #13825c;
+    --color-warning: #b5680a;
+    --color-error: #cd384f;
+  }
+  html[data-theme="dark"] body:has(#desktop-sidebar) {
+    --color-base-100: #1a1d26;
+    --color-base-200: #11141c;
+    --color-base-300: #2e3340;
+    --color-secondary: #242935;
+    --color-base-content: #f0f3fb;
+    --color-primary: #9996ff;
+    --color-primary-content: #15132d;
+    --color-accent-content: var(--color-primary-content);
+    --color-info-content: var(--color-primary-content);
+    --color-success: #44c99a;
+    --color-warning: #edb750;
+    --color-error: #ff7989;
+    --surface-rest: 0 1px 3px #0002;
+    --surface-raised: 0 16px 40px #0004;
+  }
+  #main-content {
+    background: var(--color-base-200);
+    padding-inline: clamp(1.5rem, 2.6vw, 3rem);
+    padding-top: 5.6rem;
+    padding-bottom: 3rem;
+    min-width: 0;
+  }
+  #main-content h1 {
+    font-size: var(--type-title);
+    line-height: 1.18;
+    font-weight: 650;
+    letter-spacing: -.04em;
+    text-wrap: balance;
+  }
+  #main-content :where(h2, h3) { line-height: 1.32; letter-spacing: -.023em; }
+  #main-content h2:is(.text-lg,.text-xl,.text-base) { font-size: var(--type-section); font-weight: 630; }
+  #main-content :is(table, time, .badge, .stat-value, .tabular-nums) { font-variant-numeric: tabular-nums; }
+  #main-content :is(pre, code, .font-mono) { letter-spacing: normal; }
+  #main-content :is(.card-bordered, .rounded-2xl.bg-base-100, .rounded-xl.bg-base-100, .stats) {
+    border-radius: var(--radius-box);
+    box-shadow: var(--surface-rest);
+  }
+  #main-content :is(.card-bordered, .rounded-2xl.bg-base-100.border-base-300, .rounded-xl.bg-base-100.border-base-300) {
+    border-color: var(--surface-edge);
+  }
+  #main-content :is(.card-bordered, .rounded-2xl.bg-base-100.p-6) { padding: var(--panel-inset); }
+  #main-content :is(.card-bordered,.rounded-2xl) :is(.card-bordered,.bg-base-100.border-base-300.rounded-xl) {
+    box-shadow: none;
+    background: var(--color-base-200);
+    border-color: transparent;
+    border-radius: var(--radius-field);
+  }
+  #main-content :is(.stat-title, th, .label, .badge) { font-size: var(--type-label); font-weight: 550; }
+  #main-content :is(.table, .input, .select) { font-size: var(--type-body); }
+  #main-content :is(.input,.select,.textarea) { background-color: var(--color-base-100); }
+  #main-content :is(.input,.select,.textarea):hover { border-color: color-mix(in srgb, var(--color-base-content) 23%, transparent); }
+  #main-content tr:has(.request-open):hover, #workspace-entries a:hover { background: var(--tint); }
+  #main-content .btn, #desktop-sidebar .sidebar-item {
+    letter-spacing: -.009em;
+    transition: background-color 150ms, border-color 150ms, box-shadow 150ms, transform 130ms, opacity 150ms;
+  }
+  #main-content .btn:not(.join .btn) { border-radius: var(--radius-field); font-weight: 560; }
+  #delivery-rate { font-size: var(--type-display); letter-spacing: -.045em; }
+  #main-content .btn-primary { box-shadow: inset 0 1px 0 #ffffff26, 0 2px 4px #15184415; }
+  #main-content .btn-primary:hover { transform: translateY(-1px); }
+  #main-content .btn:active { transform: scale(.98); }
+  #main-content :is(.modal-box, .dropdown-content), #go-to-modal > div:not(#go-to-backdrop) { box-shadow: var(--surface-raised); }
+  #main-content :is(.phx-submit-loading,.phx-click-loading) .btn[type=submit],
+  #main-content .btn.phx-click-loading { opacity: .65; cursor: progress; }
+  #main-content :is(.alert-error, .alert-success, .alert-warning, .alert-info) {
+    border-radius: var(--radius-field);
+    background: color-mix(in srgb,var(--alert-color) 9%,var(--color-base-100));
+    color: var(--color-base-content);
+    border-color: color-mix(in srgb,var(--alert-color) 25%,transparent);
+  }
+  #main-content :is(#no-router-keys,#evals-empty,#no-entries,.text-center.py-12) {
+    padding-block: calc(10 * var(--space-unit));
+    background: var(--color-base-100);
+    border-radius: var(--radius-box);
+    font-size: var(--type-body);
+  }
+  #desktop-sidebar .sidebar-label.tracking-wide {
+    font-size: .6875rem;
+    text-transform: uppercase;
+    letter-spacing: .085em;
+    padding-top: 1.15rem;
+    padding-bottom: .4rem;
+  }
+  #desktop-sidebar .sidebar-item {
+    min-height: 2.2rem;
+    border-radius: var(--radius-field);
+    font-size: var(--type-body);
+    gap: .55rem;
+  }
+  #desktop-sidebar .sidebar-item.text-accent {
+    background: var(--tint);
+    font-weight: 600;
+    box-shadow: inset 3px 0 var(--brand);
+  }
+  #desktop-sidebar .sidebar-item:hover { background-color: var(--tint); }
+  #go-to-trigger { border-radius: var(--radius-field); background: var(--color-base-200); }
+  #main-content .stat-value { font-weight: 630; letter-spacing: -.03em; }
+}

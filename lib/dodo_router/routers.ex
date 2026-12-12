@@ -61,7 +61,14 @@ defmodule DodoRouter.Routers do
     )
   end
 
-  def create_router(%User{} = user, attrs) do
+  def create_router(%User{} = user, attrs), do: insert_router(user, attrs, nil)
+
+  @doc "Create a router, client key and first model together, checking ownership at commit."
+  def create_configured_router(%Scope{user: user}, name, key_id, model) do
+    insert_router(user, %{name: name}, {key_id, model})
+  end
+
+  defp insert_router(user, attrs, initial) do
     {api_key, hash, prefix} = generate_api_key()
 
     changeset =
@@ -78,6 +85,9 @@ defmodule DodoRouter.Routers do
         %ApiKey{router_id: router.id, api_key_hash: hash, api_key_prefix: prefix}
         |> ApiKey.changeset(%{name: "Default"})
       end)
+      |> Ecto.Multi.run(:initial, fn _, %{router: router} ->
+        install_initial(user, router, initial)
+      end)
       |> Repo.transaction()
 
     case result do
@@ -87,6 +97,32 @@ defmodule DodoRouter.Routers do
 
       {:error, _operation, changeset, _changes} ->
         {:error, changeset}
+    end
+  end
+
+  defp install_initial(_user, _router, nil), do: {:ok, nil}
+
+  defp install_initial(user, router, {key_id, model}) do
+    with {:ok, id} <- Ecto.UUID.cast(key_id),
+         %{} = key <-
+           Repo.one(
+             from k in DodoRouter.Providers.ProviderKey,
+               where: k.id == ^id and k.user_id == ^user.id,
+               lock: "FOR SHARE"
+           ) do
+      attrs = %{
+        provider: DodoRouter.Proxy.Adapter.Registry.adapter_provider(key.provider_slug),
+        plan_type: DodoRouter.Routers.RoutingVersion.plan_type_for_slug(key.provider_slug),
+        provider_key_id: key.id,
+        model: model
+      }
+
+      %RoutingStep{}
+      |> RoutingStep.create_changeset(attrs, router.id, 0)
+      |> Ecto.Changeset.validate_length(:model, max: 255)
+      |> Repo.insert()
+    else
+      _ -> {:error, :missing_key}
     end
   end
 

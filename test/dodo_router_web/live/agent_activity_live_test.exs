@@ -49,7 +49,12 @@ defmodule DodoRouterWeb.AgentActivityLiveTest do
   test "the connect command is the MCP one, since there is no key to mint", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/agent-activity")
 
-    assert render(view) =~ "claude mcp add"
+    assert has_element?(
+             view,
+             "#connect-agent",
+             "claude mcp add --transport http dodorouter #{DodoRouterWeb.Endpoint.url()}/mcp"
+           )
+
     assert render(view) =~ "/mcp"
   end
 

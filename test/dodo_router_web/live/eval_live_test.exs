@@ -679,6 +679,9 @@ defmodule DodoRouterWeb.EvalLiveTest do
 
     # Actual spend $0.01, would-cost $0.03 — the hint shows both.
     assert has_element?(live, "#eval-summary", "at API rates")
+    # Plan-covered generation costs zero, independently of the judge.
+    assert has_element?(live, "#model-rankings th", "Avg billed")
+    assert has_element?(live, "#model-rankings td", ~r/^\$0(?:\.0+)?$/)
     # Rankings price the candidate at list rates.
     assert has_element?(live, "#model-rankings", "$0.0200")
   end
@@ -1717,7 +1720,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
     # no router because MCP is router-unscoped — the agent asks which routers it
     # reaches once connected, so there is no slug to get wrong here.
     assert has_element?(live, "#agent-access", "claude mcp add")
-    assert has_element?(live, "#agent-access", "/mcp")
+    assert has_element?(live, "#agent-access", "#{DodoRouterWeb.Endpoint.url()}/mcp")
   end
 
   test "benchmarks a recording in one motion", %{conn: conn, user: user} do

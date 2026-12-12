@@ -22,7 +22,7 @@ not refresh an OAuth connection.
 
 ### 401 Invalid API key
 
-Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **API Keys** if you no longer have the secret. The key entered on **Providers** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
+Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **Router keys** if you no longer have the secret. The key entered on **Provider connections** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
 
 ### 404 at `/v1/v1/messages`
 
@@ -38,7 +38,7 @@ The router has zero routing steps. Add at least one on the router's page under R
 
 ### "Choose a key for this provider and plan"
 
-Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Providers**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
+Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Provider connections**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
 
 ### "Failed to store API key securely" when adding a provider key
 

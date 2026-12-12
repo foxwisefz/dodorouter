@@ -102,7 +102,13 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
       )
 
     ~H"""
-    <article id={@id} class="voice-turn" tabindex="-1" aria-labelledby={"#{@id}-title"}>
+    <article
+      id={@id}
+      data-request-id={@log.request_id}
+      class="voice-turn"
+      tabindex="-1"
+      aria-labelledby={"#{@id}-title"}
+    >
       <.system_prompt :if={@show_prompt?} id={"#{@id}-system-prompt"} log={@log} />
       <header class="voice-turn-header">
         <h3 id={"#{@id}-title"}>{@label}</h3>

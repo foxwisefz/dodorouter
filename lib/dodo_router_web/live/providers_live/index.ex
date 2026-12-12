@@ -14,7 +14,7 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
 
     socket =
       socket
-      |> assign(:page_title, "Providers")
+      |> assign(:page_title, "Provider connections")
       |> assign(:provider_keys, provider_keys)
       |> assign(:key_usage, key_usage_for(provider_keys))
       |> assign(:provider_info, Registry.provider_info())
@@ -551,8 +551,10 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
       <div class="max-w-2xl">
         <!-- Header -->
         <div class="mb-8">
-          <h1 class="text-2xl font-bold">Providers</h1>
-          <p class="text-base-content/50 text-sm">Connect your LLM provider API keys</p>
+          <h1 class="text-2xl font-bold">Provider connections</h1>
+          <p class="text-base-content/50 text-sm">
+            DodoRouter uses these keys to call your LLM providers. Your app only needs a router key.
+          </p>
         </div>
 
         <div

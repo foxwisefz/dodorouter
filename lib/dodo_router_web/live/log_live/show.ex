@@ -9,6 +9,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouter.Proxy.Fidelity
   alias DodoRouter.Usage
   alias DodoRouterWeb.Components.Charts
+  alias DodoRouterWeb.LogLive.RequestEvidence
   alias DodoRouterWeb.MarkdownRenderer
   alias DodoRouterWeb.SessionLive.GeminiTurn
 
@@ -61,6 +62,8 @@ defmodule DodoRouterWeb.LogLive.Show do
       socket
       |> assign(:page_title, "Request #{String.slice(log.request_id, 0, 8)}...")
       |> assign(:log, log)
+      |> assign(:comparison_index, 0)
+      |> assign(:editable?, not is_nil(Logs.PlaygroundDraft.from_log(log)))
       |> assign(:req_messages, req_messages)
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
@@ -86,6 +89,15 @@ defmodule DodoRouterWeb.LogLive.Show do
   @impl true
   def handle_event("set_tab", %{"tab" => tab}, socket) do
     {:noreply, assign(socket, :active_tab, tab)}
+  end
+
+  def handle_event("compare_attempt", %{"index" => index}, socket) when is_binary(index) do
+    with {i, ""} when i >= 0 <- Integer.parse(index),
+         true <- i < length(socket.assigns.log.attempted_steps || []) do
+      {:noreply, assign(socket, :comparison_index, i)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("show_tool", %{"name" => name}, socket) do
@@ -126,7 +138,7 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    tab = if params["tab"] == "trace", do: "trace", else: "conversation"
+    tab = if params["tab"] in ~w(trace changes), do: params["tab"], else: "conversation"
     {:noreply, assign(socket, return_to: params["return_to"], active_tab: tab)}
   end
 
@@ -134,7 +146,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div id="request-detail" class="min-w-0">
+      <div id="request-detail" data-request-id={@log.request_id} class="min-w-0">
         <header class="mb-6 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3">
           <.link
             id="log-back-link"
@@ -151,6 +163,15 @@ defmodule DodoRouterWeb.LogLive.Show do
             </code>
           </div>
           <div id="log-detail-actions" class="flex w-full flex-wrap items-center gap-1 sm:w-auto">
+            <span id="request-copy-result" class="text-xs"></span>
+            <.link
+              :if={@editable?}
+              id="open-playground"
+              navigate={~p"/playground?source=#{@log.id}"}
+              class="btn btn-sm btn-ghost"
+            >
+              <.icon name="hero-pencil-square" class="size-4" /> Edit in Playground
+            </.link>
             <details id="log-evaluations" class="group relative">
               <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
                 <.icon name="hero-beaker" class="size-4" /> Evaluations
@@ -693,6 +714,21 @@ defmodule DodoRouterWeb.LogLive.Show do
                   ]}
                 >
                   Trace
+                </button>
+                <button
+                  id="log-changes-tab"
+                  type="button"
+                  role="tab"
+                  phx-click="set_tab"
+                  phx-value-tab="changes"
+                  aria-selected={to_string(@active_tab == "changes")}
+                  class={[
+                    "px-3 py-1.5 rounded-t-lg text-xs font-medium flex items-center gap-1",
+                    @active_tab == "changes" &&
+                      "bg-base-100 border-t border-x border-base-300/30 -mb-px"
+                  ]}
+                >
+                  Changes
                   <span :if={@fidelity_changes != []} class="badge badge-xs badge-ghost">
                     {length(@fidelity_changes)}
                   </span>
@@ -752,21 +788,24 @@ defmodule DodoRouterWeb.LogLive.Show do
                       Full trace with headers and bodies →
                     </button>
                   </div>
-                  <%!-- "We changed nothing" is the product's central claim, so silence is the
-     wrong way to say it. A clean request states it outright instead of
-     rendering blank space where the panel would be. --%>
-                  <%= if @fidelity_changes == [] and not internal_crash?(@log) do %>
+                  <%!-- The fidelity ledger records policy actions. A quiet ledger
+                       does not imply byte equality after routing or conversion. --%>
+                  <%= if @fidelity_changes == [] and @log.status != "error" and not internal_crash?(@log) do %>
                     <div
                       id="fidelity-clean"
-                      class="mb-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/5 px-4 py-2.5"
+                      class="mb-4 flex items-center gap-2 rounded-lg border border-base-300 px-4 py-2.5 text-sm"
                     >
-                      <.icon name="hero-check-circle" class="w-4 h-4 text-success shrink-0" />
-                      <span class="text-sm">
-                        <span class="font-semibold">Passed through unchanged</span>
-                        <span class="text-base-content/60">
-                          — {passthrough_summary(@log)}
-                        </span>
-                      </span>
+                      <span class="font-semibold">No policy edits recorded</span>
+                      <span class="text-base-content/60">{passthrough_summary(@log)}</span>
+                      <button
+                        :if={@log.call_type != "realtime"}
+                        type="button"
+                        phx-click="set_tab"
+                        phx-value-tab="changes"
+                        class="ml-auto text-xs text-primary"
+                      >
+                        Compare captures →
+                      </button>
                     </div>
                   <% end %>
                   <%!-- The edits themselves live on the Trace, hung off the hop that
@@ -887,9 +926,57 @@ defmodule DodoRouterWeb.LogLive.Show do
                  The tabs this replaced modelled the hops as unordered peers, so
                  a fallback chain had nowhere to render and the fidelity panel's
                  "Step" column pointed at a tab three clicks away. --%>
+              <section :if={@active_tab == "changes"} id="changes-summary" class="p-4 space-y-3">
+                <h2 class="font-semibold">What the proxy changed</h2>
+                <RequestEvidence.comparison
+                  :if={@log.call_type != "realtime"}
+                  log={@log}
+                  index={@comparison_index}
+                />
+                <h3 class="text-sm font-semibold">Recorded policy decisions</h3>
+                <p :if={@fidelity_changes == []} class="text-sm">
+                  No policy changes recorded. Delivery status is shown separately in Trace.
+                </p>
+                <div
+                  :for={change <- @fidelity_changes}
+                  class="rounded-xl border border-base-300 p-4 space-y-2 text-sm"
+                >
+                  <div class="flex items-baseline gap-2 flex-wrap">
+                    <span class="text-xs text-base-content/65">
+                      {fidelity_channel_label(change["channel"])}
+                    </span>
+                    <code class="font-semibold break-all">{change["name"]}</code>
+                    <span class="badge badge-sm">{change["action"]}</span>
+                    <span class="ml-auto">
+                      <span :if={is_integer(change["step"])}>Step {change["step"] + 1} ·</span>
+                      {change["provider"] || "DodoRouter"}
+                    </span>
+                  </div>
+                  <p>{Fidelity.explain(change["reason"])}</p>
+                  <p :if={change["channel"] == "request_body"} class="text-xs">
+                    {Logs.RequestComparison.impact([change["name"]])}
+                  </p>
+                  <span :if={is_nil(change["value"])} class="text-xs text-base-content/60">
+                    Original value unavailable
+                  </span>
+                  <p :if={change["detail"]} class="text-xs">{change["detail"]}</p>
+                  <details :if={change["value"]} class="bg-base-200 p-3 rounded-lg">
+                    <summary class="cursor-pointer text-xs">Compare recorded values</summary>
+                    <div class="evidence-pair mt-2">
+                      <pre class="text-xs overflow-auto max-h-48"><code>− {Logs.RequestComparison.value(change["name"], change["value"])}</code></pre>
+                      <pre class="text-xs overflow-auto max-h-48"><code>+ {replacement(change, @log)}</code></pre>
+                    </div>
+                  </details>
+                </div>
+                <button class="btn btn-sm" phx-click="set_tab" phx-value-tab="trace">
+                  Inspect full trace →
+                </button>
+              </section>
+
               <%= if @active_tab == "trace" do %>
                 <div class="p-4">
                   <div class="text-sm text-base-content/60 mb-4">{trace_summary(@log)}</div>
+                  <RequestEvidence.waterfall :if={@log.attempted_steps not in [nil, []]} log={@log} />
                   <div>
                     <%= for hop <- @trace do %>
                       <.trace_edge :if={hop.edge} hop={hop} />
@@ -1123,19 +1210,30 @@ defmodule DodoRouterWeb.LogLive.Show do
     end
   end
 
-  # Names the provider that answered, because "unchanged" is a claim about a
-  # specific hop: the same request can pass through untouched on an Anthropic
-  # step and lose fields on an OpenAI-family fallback.
   defp passthrough_summary(log) do
-    case log.final_provider do
-      nil -> "every header and field you sent reached the provider"
-      provider -> "every header and field you sent reached #{provider}"
+    "for #{log.final_provider || "the selected provider"}. Routing and format conversion can still change the payload."
+  end
+
+  defp replacement(%{"action" => "dropped"}, _log), do: "Removed"
+
+  defp replacement(%{"channel" => "request_body", "step" => step, "name" => key}, log)
+       when is_integer(step) do
+    with %{"outbound_body" => body} when is_binary(body) <-
+           Enum.find(log.attempted_steps || [], &(&1["position"] == step)),
+         {:ok, fields} when is_map(fields) <- Jason.decode(body),
+         {:ok, value} <- Map.fetch(fields, key) do
+      Logs.RequestComparison.value(key, Jason.encode!(value))
+    else
+      _ -> "Replacement unavailable"
     end
   end
+
+  defp replacement(_, _), do: "Replacement unavailable"
 
   defp fidelity_channel_label("request_header"), do: "Request header"
   defp fidelity_channel_label("request_body"), do: "Request field"
   defp fidelity_channel_label("response_body"), do: "Response field"
+  defp fidelity_channel_label("query_params"), do: "Query parameter"
   defp fidelity_channel_label(other), do: other
 
   # A proxied request is a sequence — client, us, each provider we tried, back
@@ -1180,11 +1278,11 @@ defmodule DodoRouterWeb.LogLive.Show do
             label: if(index == 0, do: nil, else: "fell back"),
             changes: edge_changes,
             normalized_request: if(index == 0, do: normalized),
-            # Stated once, on the first hop, because "unchanged" is a claim
-            # about the whole journey — not about one edge that happens to be
-            # quiet while another lost a field.
+            # Summarize the policy ledger once across the whole journey.
             clean_summary:
-              if(index == 0 and changes == [] and not internal_crash?(log),
+              if(
+                index == 0 and changes == [] and log.status != "error" and
+                  not internal_crash?(log),
                 do: passthrough_summary(log)
               )
           }
@@ -1203,7 +1301,10 @@ defmodule DodoRouterWeb.LogLive.Show do
         label: nil,
         changes: orphaned ++ response_changes,
         normalized_request: if(attempts == [], do: normalized),
-        clean_summary: if(attempts == [] and changes == [], do: passthrough_summary(log))
+        clean_summary:
+          if(attempts == [] and changes == [] and log.status != "error",
+            do: passthrough_summary(log)
+          )
       }
     }
 
@@ -1297,11 +1398,10 @@ defmodule DodoRouterWeb.LogLive.Show do
         <.icon name="hero-arrow-uturn-down" class="size-3.5 shrink-0" />
         {@hop.edge.label}
       </div>
-      <div :if={@hop.edge.clean_summary} class="flex items-start gap-2 text-xs text-success">
-        <.icon name="hero-check-circle" class="size-4 shrink-0 mt-px" />
+      <div :if={@hop.edge.clean_summary} class="flex items-start gap-2 text-xs">
         <span class="flex flex-wrap items-baseline gap-x-1">
-          <span class="font-semibold">Passed through unchanged</span>
-          <span class="text-base-content/60">— {@hop.edge.clean_summary}</span>
+          <span class="font-semibold">No policy edits recorded</span>
+          <span class="text-base-content/60">{@hop.edge.clean_summary}</span>
         </span>
       </div>
       <div
@@ -1366,7 +1466,7 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   defp trace_client_request(assigns) do
     ~H"""
-    <div id="trace-node-client-request" class="relative pl-7">
+    <div id="trace-node-client-request" class="relative scroll-mt-24 pl-7">
       <span class="absolute left-0 top-1 size-[18px] rounded-full border-2 border-primary bg-base-100">
       </span>
       <div class="flex flex-wrap items-center gap-2">
@@ -1432,7 +1532,7 @@ defmodule DodoRouterWeb.LogLive.Show do
     assigns = assign(assigns, :attempt, assigns.hop.attempt)
 
     ~H"""
-    <div id={"trace-node-attempt-#{@hop.index}"} class="relative pl-7">
+    <div id={"trace-node-attempt-#{@hop.index}"} class="relative scroll-mt-24 pl-7">
       <span class={[
         "absolute left-0 top-1 size-[18px] rounded-full border-2 bg-base-100",
         @attempt["status"] == "success" && "border-success",
@@ -1687,7 +1787,7 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   defp trace_client_response(assigns) do
     ~H"""
-    <div id="trace-node-client-response" class="relative pl-7">
+    <div id="trace-node-client-response" class="relative scroll-mt-24 pl-7">
       <span class="absolute left-0 top-1 size-[18px] rounded-full border-2 border-primary bg-base-100">
       </span>
       <div class="flex flex-wrap items-center gap-2">
@@ -1906,19 +2006,19 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   defp attempt_effort(_), do: nil
 
-  defp provider_time(%{attempted_steps: steps}) when is_list(steps) do
-    steps
-    |> Enum.map(fn step -> step["latency_ms"] || 0 end)
-    |> Enum.sum()
+  defp provider_time(%{attempted_steps: [_ | _] = steps}) do
+    durations = Enum.map(steps, & &1["latency_ms"])
+    if Enum.all?(durations, &(is_integer(&1) and &1 >= 0)), do: Enum.sum(durations)
   end
 
-  defp provider_time(_), do: 0
+  defp provider_time(_), do: nil
 
   defp overhead_time(%{latency_ms: total} = log) when is_integer(total) do
-    total - provider_time(log)
+    provider = provider_time(log)
+    if is_integer(provider) and provider <= total, do: total - provider
   end
 
-  defp overhead_time(_), do: 0
+  defp overhead_time(_), do: nil
 
   # "11526ms" reads worse than "11.5s"; nil renders as an em dash, not "-ms"
   defp fmt_ms(ms) when is_integer(ms) and ms >= 1000, do: "#{Float.round(ms / 1000, 1)}s"
@@ -1927,7 +2027,7 @@ defmodule DodoRouterWeb.LogLive.Show do
 
   defp wait_time(%{ttfb_ms: ttfb, upload_ms: upload})
        when is_integer(ttfb) and is_integer(upload) do
-    ttfb - upload
+    if ttfb >= upload, do: ttfb - upload
   end
 
   defp wait_time(_), do: "-"
@@ -2002,27 +2102,26 @@ defmodule DodoRouterWeb.LogLive.Show do
   # summing all five segments would then overshoot Total. Clamping
   # sequentially guarantees the five segments always sum to exactly
   # `latency_ms`, so the bar's proportions are never a lie — a row missing
-  # the finer fields just renders honestly with more of the time folded into
-  # "Unattributed" (or, if attempted_steps is missing too, into "Overhead").
+  # missing attempt timings leaves their remainder unattributed.
   defp timing_segments(log) do
     total = log.latency_ms || 0
-    overhead = max(overhead_time(log), 0)
+    overhead = overhead_time(log) || 0
     available = max(total - overhead, 0)
 
-    upload = min(log.upload_ms || 0, available)
+    upload = min(max(log.upload_ms || 0, 0), available)
     remaining = available - upload
 
     wait =
       case log do
-        %{ttfb_ms: ttfb} when is_integer(ttfb) ->
-          min(max(ttfb - (log.upload_ms || 0), 0), remaining)
+        %{ttfb_ms: ttfb, upload_ms: sent} when is_integer(ttfb) and is_integer(sent) ->
+          min(max(ttfb - sent, 0), remaining)
 
         _ ->
           0
       end
 
     remaining = remaining - wait
-    proc = min(log.provider_processing_ms || 0, remaining)
+    proc = min(max(log.provider_processing_ms || 0, 0), remaining)
     unattributed = remaining - proc
 
     [
@@ -2035,7 +2134,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       },
       %{
         key: "wait",
-        name: "Wait",
+        name: if(upload == 0, do: "TTFB", else: "Wait"),
         value: wait,
         display: fmt_ms(wait),
         color: Charts.series_color(1)
