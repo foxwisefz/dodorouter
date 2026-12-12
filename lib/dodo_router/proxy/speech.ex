@@ -1,39 +1,31 @@
 defmodule DodoRouter.Proxy.Speech do
-  @moduledoc "A dedicated ElevenLabs PCM stream. No chat adapter, chat fallback or provider header forwarding."
+  @moduledoc "A dedicated ElevenLabs audio stream. No chat adapter or chat fallback."
   alias DodoRouter.{Logs, Providers}
 
-  @rate 24_000
+  alias DodoRouter.Proxy.SpeechRequest
   @preview_limit 2 * 1024 * 1024
   @timeout 30_000
 
-  def prepare(router, %{"input" => text, "voice" => voice, "model" => model} = params)
-      when is_binary(text) and byte_size(text) in 1..160_000 and is_binary(voice) and
-             is_binary(model) do
-    with [] <- Map.keys(params) -- ~w(input voice model response_format),
-         "pcm" <- Map.get(params, "response_format", "pcm"),
-         true <-
-           valid?(voice) and valid?(model) and String.trim(text) != "" and
-             not String.contains?(text, <<0>>),
-         id when is_binary(id) <- router.speech_provider_key_id,
+  def prepare(router, body, query \\ %{}) do
+    with {:ok, request} <- SpeechRequest.parse(body, query), do: connect(router, request)
+  end
+
+  defp connect(router, request) do
+    with id when is_binary(id) <- router.speech_provider_key_id,
          %{provider_slug: "elevenlabs"} = key <- Providers.get_provider_key(router.user, id),
          secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(key) do
-      {:ok, %{key: key, secret: secret, params: params}}
+      {:ok, Map.merge(request, %{key: key, secret: secret})}
     else
-      nil -> {:error, "Assign an ElevenLabs connection in Edit Router."}
-      _ -> {:error, "Check voice, model, input and response_format (pcm)."}
+      _ -> {:error, "Assign an ElevenLabs connection in Edit Router."}
     end
   end
 
-  def prepare(_, _), do: {:error, "Provide input text, an ElevenLabs voice ID and model."}
-
-  defp valid?(id), do: Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, id)
-
-  def stream(%{params: params, secret: secret}, sink, initial, capture?) do
+  def stream(%{params: params, secret: secret} = speech, sink, initial, capture?, topic \\ nil) do
     opts = [
       url: "https://api.elevenlabs.io/v1/text-to-speech/#{params["voice"]}/stream",
-      params: [output_format: "pcm_24000"],
+      params: speech.query,
       headers: [{"xi-api-key", secret}],
-      json: %{text: params["input"], model_id: params["model"]},
+      json: speech.json,
       retry: false,
       redirect: false,
       decode_body: false,
@@ -47,21 +39,107 @@ defmodule DodoRouter.Proxy.Speech do
       at: nil,
       chunks: 0,
       bytes: 0,
-      saved: if(capture?, do: []),
+      format: speech.format,
+      characters: String.length(params["input"]),
+      provider_request_id: nil,
+      saved: if(capture? and speech.format == "pcm_24000", do: []),
       target: initial,
       character_cost: nil
     }
 
+    if topic do
+      cancellable(topic, opts, state, sink)
+    else
+      request(opts, state, sink, nil)
+    end
+  end
+
+  # Req.post waits for response headers even with into: :self. A linked task
+  # owns that wait and the upstream socket. Only the Plug owner writes audio.
+  defp cancellable(topic, opts, state, sink) do
+    :ok = Phoenix.PubSub.subscribe(DodoRouter.PubSub, topic)
+    owner = self()
+    upstream = %{state | target: nil}
+
+    task =
+      Task.async(fn ->
+        request(
+          opts,
+          upstream,
+          fn _, data, info ->
+            send(
+              owner,
+              {self(), :chunk, data,
+               Map.take(info, [:format, :characters, :character_cost, :provider_request_id])}
+            )
+
+            receive do
+              :written -> {:ok, nil}
+              :cancel_synthesis -> {:error, nil}
+            end
+          end,
+          owner
+        )
+      end)
+
+    try do
+      relay(task, topic, sink, state, :opening)
+    after
+      Phoenix.PubSub.unsubscribe(DodoRouter.PubSub, topic)
+    end
+  end
+
+  defp relay(%Task{pid: pid, ref: ref} = task, topic, sink, state, phase) do
+    receive do
+      {:cancel_speech, ^topic} when phase == :opening ->
+        Task.shutdown(task, :brutal_kill)
+        finish(state, "cancelled", 499)
+
+      {:cancel_speech, ^topic} ->
+        send(pid, :cancel_synthesis)
+        relay(task, topic, sink, state, :stopping)
+
+      {^pid, :ready} ->
+        relay(task, topic, sink, state, :streaming)
+
+      {^pid, :chunk, _, _} when phase == :stopping ->
+        relay(task, topic, sink, state, phase)
+
+      {^pid, :chunk, data, info} ->
+        {status, target} = sink.(state.target, data, info)
+        send(pid, if(status == :ok, do: :written, else: :cancel_synthesis))
+        relay(task, topic, sink, %{state | target: target}, phase)
+
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        %{result | target: state.target}
+    after
+      @timeout + 1000 ->
+        Task.shutdown(task, :brutal_kill)
+        finish(state, "failed", 504)
+    end
+  end
+
+  defp request(opts, state, sink, owner) do
     case Req.post(Keyword.merge(opts, Application.get_env(:dodo_router, :speech_req_options, []))) do
       {:ok, %Req.Response{status: 200} = resp} ->
+        if owner, do: send(owner, {self(), :ready})
         cost = Req.Response.get_header(resp, "character-cost") |> List.first() |> cost_units()
+
+        request_id =
+          case Req.Response.get_header(resp, "request-id") do
+            [id] -> if Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, id), do: id
+            _ -> nil
+          end
+
+        state = %{state | character_cost: cost, provider_request_id: request_id}
 
         case Req.Response.get_header(resp, "content-type") do
           ["audio/" <> _] ->
-            consume(resp, sink, %{state | character_cost: cost})
+            consume(resp, sink, state)
 
           ["application/octet-stream" <> _] ->
-            consume(resp, sink, %{state | character_cost: cost})
+            consume(resp, sink, state)
 
           _ ->
             stop(resp, state, "failed", 502)
@@ -81,9 +159,10 @@ defmodule DodoRouter.Proxy.Speech do
   end
 
   defp cost_units(n) when is_binary(n) and byte_size(n) <= 10 do
-    case Integer.parse(n) do
-      {cost, ""} when cost >= 0 -> cost
-      _ -> nil
+    cond do
+      Regex.match?(~r/\A[0-9]+\z/, n) -> String.to_integer(n)
+      Regex.match?(~r/\A[0-9]+\.[0-9]+\z/, n) -> String.to_float(n)
+      true -> nil
     end
   end
 
@@ -93,6 +172,9 @@ defmodule DodoRouter.Proxy.Speech do
   # client write, including when there is already queued audio in the mailbox.
   defp consume(%{body: %{ref: ref}} = response, sink, state) do
     receive do
+      :cancel_synthesis ->
+        stop(response, state, "cancelled", 499)
+
       {^ref, _} = msg ->
         case Req.parse_message(response, msg) do
           {:ok, [data: ""]} ->
@@ -101,7 +183,7 @@ defmodule DodoRouter.Proxy.Speech do
           {:ok, [data: data]} ->
             state = observe(state, data)
 
-            case sink.(state.target, data) do
+            case sink.(state.target, data, state) do
               {:ok, next} -> consume(response, sink, %{state | target: next})
               {:error, closed} -> stop(response, %{state | target: closed}, "cancelled", 499)
             end
@@ -109,8 +191,10 @@ defmodule DodoRouter.Proxy.Speech do
           {:ok, [trailers: _]} ->
             consume(response, sink, state)
 
-          {:ok, [:done]} when state.bytes > 0 and rem(state.bytes, 2) == 0 ->
-            finish(state, "completed", 200)
+          {:ok, [:done]} when state.bytes > 0 ->
+            if String.starts_with?(state.format, "pcm_") and rem(state.bytes, 2) != 0,
+              do: finish(state, "failed", 502),
+              else: finish(state, "completed", 200)
 
           _ ->
             stop(response, state, "failed", 502)
@@ -150,18 +234,19 @@ defmodule DodoRouter.Proxy.Speech do
     do: Map.merge(state, %{status: status, http: code, latency: elapsed(state)})
 
   def log(speech, result, attrs) do
-    %{"input" => text, "voice" => voice, "model" => model} = speech.params
+    %{"voice" => voice, "model" => model} = speech.params
     status = if result.status == "completed", do: "success", else: "error"
-    length = String.length(text)
-    price = if status == "success", do: list_price(model, length)
+    price = if status == "success", do: list_price(model, result.characters)
 
     summary = %{
       status: result.status,
       voice: voice,
       bytes: result.bytes,
       chunks: result.chunks,
-      duration_ms: round(result.bytes * 500 / @rate),
-      characters: length,
+      duration_ms: SpeechRequest.duration(result.format, result.bytes),
+      output_format: result.format,
+      provider_request_id: result.provider_request_id,
+      characters: result.characters,
       character_cost: result.character_cost,
       first_audio_ms: result.first
     }
@@ -211,6 +296,7 @@ defmodule DodoRouter.Proxy.Speech do
     end
   end
 
+  @rate 24_000
   defp clips(%{saved: nil}), do: {%{}, []}
   defp clips(%{bytes: bytes}) when bytes < 2, do: {%{"output" => "unavailable"}, []}
 

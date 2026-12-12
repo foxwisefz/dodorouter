@@ -260,6 +260,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "One request in full. Prompt and response text requires the logs:read_bodies scope; " <>
           "without it those fields come back marked as withheld rather than missing. " <>
+          "For ElevenLabs speech, inspect request_body.voice_settings and response_body.status, output_format, characters (input), character_cost (provider units when reported) and provider_request_id. " <>
           "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>

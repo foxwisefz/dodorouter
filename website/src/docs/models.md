@@ -26,7 +26,7 @@ The dashboard offers a cost-basis switch when list pricing is recorded. A missin
 
 ## Speech pricing
 
-[ElevenLabs synthesis](/docs/api/speech/) uses a separate character-based list estimate on completed calls. The [ElevenLabs API rates](https://elevenlabs.io/pricing/api) used here are $0.04 per 1,000 input characters for Flash and Turbo v2 and v2.5, and $0.08 for Multilingual v2, Eleven v3 and Eleven v4. Other model IDs have no estimate. DodoRouter counts input graphemes, so provider normalization, account credits and negotiated rates may change the amount billed.
+[ElevenLabs synthesis](/docs/api/speech/) uses a separate character-based list estimate on completed calls. The [ElevenLabs API rates](https://elevenlabs.io/pricing/api) used here are $0.04 per 1,000 input characters for Flash and Turbo v2 and v2.5, and $0.08 for Multilingual v2, Eleven v3 and Eleven v4. Other model IDs have no estimate. See [synthesis usage](/docs/api/speech/#inspect-a-synthesis) for provider-reported character costs, including interrupted calls. DodoRouter counts input graphemes, so provider normalization, account credits and negotiated rates may change the amount billed.
 
 ## Read token usage
 

@@ -59,6 +59,12 @@ defmodule DodoRouterWeb.Plugs.ApiAuth do
     Routers.get_router_by_api_key(api_key)
   end
 
+  # Bind request controls to the same credential selected by this plug.
+  def credential_fingerprint(conn) do
+    {:ok, key} = extract_bearer_token(conn)
+    :crypto.hash(:sha256, key)
+  end
+
   defp extract_bearer_token(conn) do
     case get_req_header(conn, "authorization") do
       ["Bearer " <> token] ->

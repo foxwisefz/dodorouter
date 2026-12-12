@@ -239,6 +239,8 @@ Dashboard Playground calls are excluded from `list_logs` and production spend. U
 
 ## Give an agent access to Gemini Live recordings
 
+For [ElevenLabs synthesis](/docs/api/speech/), use `get_session_timeline` to compare input characters, reported character cost, format and cancellation status against playback events. Use `get_log` with body access for voice settings and the provider request ID. Speech previews require `pcm_24000`.
+
 1. [Enable audio capture on the Gemini Live connection](/docs/api/gemini-live/#save-audio-for-playback) with participants’ permission. For example, send `X-Dodo-Capture-Audio: output` to save only the model’s replies. MCP cannot turn on recording.
 2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings and synthesized speech** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
 3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini or an [ElevenLabs speech preview](/docs/api/speech/#inspect-a-synthesis). Include the router slug if the grant covers multiple routers.
