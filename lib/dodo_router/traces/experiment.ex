@@ -77,6 +77,14 @@ defmodule DodoRouter.Traces.Experiment do
     |> Repo.all()
   end
 
+  def recent_results(scope, allowed) do
+    from(e in visible(scope, allowed),
+      limit: 25,
+      select: map(e, [:id, :session_id, :mode, :name, :model, :inserted_at, :result])
+    )
+    |> Repo.all()
+  end
+
   def get(scope, allowed, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          %__MODULE__{} = e <- Repo.get(visible(scope, allowed), uuid) do
@@ -84,6 +92,25 @@ defmodule DodoRouter.Traces.Experiment do
     else
       _ -> {:error, "Experiment unavailable."}
     end
+  end
+
+  # Keep completions out of the experiment index, MCP summaries and initial page.
+  def replies(%Scope{user: user}, %{"comparisons" => pairs}) do
+    ids = for row <- pairs, field <- ["original_id", "replay_id"], id = row[field], do: id
+
+    Repo.all(
+      from l in RequestLog,
+        join: r in Router,
+        on: r.id == l.router_id,
+        where:
+          r.user_id == ^user.id and l.id in ^ids and
+            fragment("octet_length(?) <= 262144", l.response_body),
+        select: %{id: l.id, response_body: l.response_body}
+    )
+    |> Map.new(fn log ->
+      text = DodoRouter.Logs.SessionInsights.response(log)
+      {log.id, text && String.slice(text, 0, 500)}
+    end)
   end
 
   def recent(%Scope{user: user}, query) do
