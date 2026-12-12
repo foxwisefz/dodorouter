@@ -78,6 +78,8 @@ defmodule DodoRouterWeb.Router do
     pipe_through :proxy_api
 
     get "/models", ProxyController, :models
+    post "/events", TraceEventsController, :create
+    post "/traces", TraceEventsController, :traces
     post "/chat/completions", ProxyController, :create
     post "/messages", AnthropicProxyController, :create
     post "/messages/count_tokens", AnthropicProxyController, :count_tokens
