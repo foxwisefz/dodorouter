@@ -32,6 +32,18 @@ defmodule DodoRouterWeb.OAuthTransportTest do
     :ok
   end
 
+  test "MCP clients discover the optional audio scope", %{conn: conn} do
+    for path <- [
+          "/.well-known/oauth-protected-resource/mcp",
+          "/.well-known/oauth-authorization-server"
+        ] do
+      metadata =
+        conn |> put_req_header("x-forwarded-proto", "https") |> get(path) |> json_response(200)
+
+      assert "logs:read_audio" in metadata["scopes_supported"]
+    end
+  end
+
   test "registration succeeds from a trusted loopback proxy forwarding https", %{conn: conn} do
     conn =
       conn

@@ -94,7 +94,8 @@ Serve the dashboard over HTTPS. Production session and remember-me cookies carry
 | `INFISICAL_ENVIRONMENT` | No | Defaults to `prod` |
 | `RESEND_API_KEY` | No | Transactional email (magic links). Without it in prod, mail simply won't send |
 | `EMAIL_FROM` | No | Defaults to `noreply@dodorouter.com` |
-| `STRIPE_SECRET_KEY` | No | Only set this if you want the $19/mo billing paywall enabled. Unset = billing disabled, everyone has full access |
+| `STRIPE_SECRET_KEY` | No | Only set this if you want the $99 USD per developer per month billing paywall enabled. Unset = billing disabled, everyone has full access |
+| `BILLING_PRICE_LOOKUP_KEY` | No | Defaults to `dodo_router_monthly_99`. Use a licensed monthly USD price of 9,900 cents. Remove any previous lookup key override before enabling checkout. |
 | `STRIPE_WEBHOOK_SECRET` | No | Required only alongside `STRIPE_SECRET_KEY` |
 | `ECTO_IPV6` | No | Set to `true` to enable IPv6 for the DB socket |
 | `POOL_SIZE` | No | Ecto pool size, defaults to 10 |
@@ -108,6 +109,10 @@ For deploy specifics (hot code upgrades, systemd, Castle release management), se
 If you use the repository's GitHub Actions deployment workflows, follow
 [GitHub Actions and Tailscale](/docs/deployment/#github-actions-and-tailscale)
 for the supported action version, OAuth setup, and release deployment steps.
+
+## Gemini Live audio storage
+
+Run database migrations before enabling [optional audio capture](/docs/api/gemini-live/#save-audio-for-playback). The `gemini_voice_clips` table stores WAV files in PostgreSQL. Allow up to 32 MiB of PCM per opted-in connection plus headers and database overhead. Deleting a request log also deletes its clips. Include audio in your database access, backup and retention policies.
 
 ## License
 

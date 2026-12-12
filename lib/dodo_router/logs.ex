@@ -15,13 +15,36 @@ defmodule DodoRouter.Logs do
   # Logging
 
   def create_log(attrs) do
-    attrs = add_cache_diagnosis(attrs)
+    attrs |> add_cache_diagnosis() |> insert_log() |> publish()
+  end
 
-    result =
-      %RequestLog{}
-      |> RequestLog.changeset(Map.put(attrs, :inserted_at, DateTime.utc_now()))
-      |> Repo.insert()
+  def create_voice_log(attrs, info, []) when map_size(info) == 0, do: create_log(attrs)
 
+  def create_voice_log(attrs, info, clips) do
+    body =
+      attrs.response_body |> Jason.decode!() |> Map.put("audio_capture", info) |> Jason.encode!()
+
+    Repo.transact(fn ->
+      with {:ok, log} <- insert_log(%{attrs | response_body: body}) do
+        rows = Enum.map(clips, &Map.put(&1, :log_id, log.id))
+        Repo.insert_all(DodoRouter.Logs.VoiceClip, rows, log: false)
+        {:ok, log}
+      end
+    end)
+    |> publish()
+  rescue
+    # A storage outage must not erase the turn's usage or transcripts.
+    _ in [Postgrex.Error, DBConnection.ConnectionError] ->
+      create_log(Map.update!(attrs, :truncation_flags, &["gemini_audio_unavailable" | &1]))
+  end
+
+  defp insert_log(attrs) do
+    %RequestLog{}
+    |> RequestLog.changeset(Map.put(attrs, :inserted_at, DateTime.utc_now()))
+    |> Repo.insert()
+  end
+
+  defp publish(result) do
     case result do
       {:ok, log} ->
         broadcast_log_created(log)

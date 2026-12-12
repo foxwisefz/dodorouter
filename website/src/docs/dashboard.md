@@ -107,7 +107,9 @@ Attach up to four images to a turn to try a model's image support. The picker sh
 
 Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
 
-The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Both protocols stream the audio without storing it.
+The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Audio is not saved by default.
+
+For **Gemini Live**, choose **Save audio for this conversation** before starting. Select **Microphone only**, **Gemini only** or **Both** with participants’ permission. The setting returns to **Off** when the conversation ends. Listen from the turn log or the session’s **Conversation** view. The router owner can also [grant agents access to saved clips](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Deleting the log deletes its audio. [Capture limits and formats](/docs/api/gemini-live/#save-audio-for-playback).
 
 ### Send an audio clip
 
@@ -117,6 +119,8 @@ Playground turns use the selected provider key and can incur provider charges. *
 
 ## Billing
 
-Hosted service only. **Billing** (under your account menu, or `/billing`) shows your subscription status and carries two buttons: **Subscribe** opens Stripe Checkout for the $19/month plan, and **Manage subscription** opens the Stripe Billing Portal, where you change the card, download invoices, or cancel. Stripe is the source of truth — status changes (payment failure, cancellation) reach DodoRouter over webhooks within seconds.
+Hosted DodoRouter costs **$99 USD per developer per month**. Each developer subscribes through their own account. Model providers bill usage separately.
+
+Open **Billing** from your account menu or visit `/billing`. Choose **Subscribe** to open Stripe Checkout. If you already subscribe, choose **Manage subscription** to see your current rate, update your card, download invoices, or cancel. Stripe sends subscription changes to DodoRouter by webhook.
 
 While the account has no active subscription, the dashboard redirects to the billing page, proxy requests answer [`402`](/docs/api/#error-responses), and [agent-access](/docs/agent-access/) tools refuse to run; settings and log-out stay reachable. Self-hosted instances have billing disabled unless you set `STRIPE_SECRET_KEY` — see [Self-hosting](/docs/self-hosting/#environment-variables).

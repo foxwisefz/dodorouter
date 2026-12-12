@@ -47,6 +47,7 @@ config :dodo_router, AttestoPhoenix.Config,
     "offline_access",
     "logs:read",
     "logs:read_bodies",
+    "logs:read_audio",
     "evals:read",
     "evals:write"
   ],
@@ -134,7 +135,7 @@ config :dodo_router,
 config :dodo_router, :billing,
   enabled: false,
   webhook_secret: nil,
-  price_lookup_key: "dodo_router_monthly_19",
+  price_lookup_key: "dodo_router_monthly_99",
   trial_days: 0
 
 config :dodo_router, :stripe_client, DodoRouter.Billing.StripeClient.Live

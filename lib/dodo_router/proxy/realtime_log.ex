@@ -53,7 +53,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       submit.(fn -> Activity.realtime_started(pending, length(context.attempted_steps) > 1) end)
     end
 
-    finish = fn request_id, usage, status, transcript, timeline ->
+    finish = fn request_id, usage, status, transcript, timeline, audio ->
       tracked_submit = fn write ->
         submit.(fn ->
           try do
@@ -65,7 +65,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       end
 
       record_gemini_turn(
-        Map.put(context, :request_id, request_id),
+        Map.merge(context, %{request_id: request_id, audio: audio}),
         usage,
         status,
         transcript,
@@ -277,8 +277,9 @@ defmodule DodoRouter.Proxy.RealtimeLog do
   defp recording_id(%{traffic_type: "playground"}, _at), do: nil
   defp recording_id(context, at), do: Recordings.recording_id_at(context.router_id, at)
 
-  defp create_log(attrs, %{traffic_type: "playground", playground_id: id}) when is_binary(id) do
-    with {:ok, log} <- Logs.create_log(attrs) do
+  defp create_log(attrs, %{traffic_type: "playground", playground_id: id} = context)
+       when is_binary(id) do
+    with {:ok, log} <- persist(attrs, context) do
       summary = %{
         router_id: log.router_id,
         id: log.id,
@@ -296,5 +297,12 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     end
   end
 
-  defp create_log(attrs, _context), do: Logs.create_log(attrs)
+  defp create_log(attrs, context), do: persist(attrs, context)
+
+  defp persist(attrs, %{audio: audio}) when not is_nil(audio) do
+    {info, clips} = DodoRouter.Proxy.GeminiAudio.finish(audio)
+    Logs.create_voice_log(attrs, info, clips)
+  end
+
+  defp persist(attrs, _context), do: Logs.create_log(attrs)
 end

@@ -317,6 +317,15 @@ defmodule DodoRouterWeb.MCPController do
 
   ## Responses
 
+  # Send the clip once, outside text and structured metadata.
+  defp tool_result({:audio, wav, metadata}) do
+    %{
+      content: [%{type: "audio", mimeType: "audio/wav", data: Base.encode64(wav)}],
+      structuredContent: metadata,
+      isError: false
+    }
+  end
+
   defp tool_result(payload) do
     %{
       # Text content is what every client can render; the same object rides

@@ -45,6 +45,30 @@ defmodule DodoRouterWeb.GeminiLiveControllerTest do
     end
   end
 
+  test "capture requires a single explicit choice and consumes the local option", ctx do
+    key = ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "google"})
+    add_step(ctx.router, key, "gemini-3.1-flash-live-preview")
+
+    for {query, header, mode} <- [
+          {"?dodo_capture_audio=input", nil, "input"},
+          {"?dodo_capture_audio=output&dodo_capture_audio=both", nil, nil},
+          {"?dodo_capture_audio=both", "input", nil},
+          {"?dodo_capture_audio=true", nil, nil},
+          {"", nil, nil}
+        ] do
+      conn = handshake(ctx.conn) |> put_req_header("x-goog-api-key", ctx.key)
+      conn = if header, do: put_req_header(conn, "x-dodo-capture-audio", header), else: conn
+      conn = get(conn, ctx.path <> query)
+
+      assert [{:websocket, {DodoRouterWeb.GeminiLiveSocket, state, _}}] =
+               Plug.Test.sent_upgrades(conn)
+
+      assert state.audio == DodoRouter.Proxy.GeminiAudio.new(mode)
+      assert conn.query_string == ""
+      assert get_req_header(conn, "x-dodo-capture-audio") == []
+    end
+  end
+
   test "SDK credentials are scoped to the router and the Gemini Live route", ctx do
     {_other, other_key} = RoutersFixtures.router_fixture()
     assert json_response(get(ctx.conn, ctx.path <> "?key=" <> other_key), 401)

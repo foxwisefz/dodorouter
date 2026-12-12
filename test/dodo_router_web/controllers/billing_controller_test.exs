@@ -13,7 +13,8 @@ defmodule DodoRouterWeb.BillingControllerTest do
 
       conn = get(conn, ~p"/billing")
       response = html_response(conn, 200)
-      assert response =~ "$19"
+      assert response =~ "$99"
+      assert response =~ "per developer per month"
       assert response =~ "billing-subscribe-form"
     end
 
@@ -24,6 +25,7 @@ defmodule DodoRouterWeb.BillingControllerTest do
 
       response = conn |> get(~p"/billing") |> html_response(200)
       assert response =~ "billing-portal-form"
+      refute response =~ "$99"
     end
 
     test "requires authentication" do

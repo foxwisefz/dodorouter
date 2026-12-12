@@ -75,6 +75,9 @@ class VoiceSession {
     try {
       const {url, protocol} = this.settings
       const endpoint = socketUrl(url)
+      if (protocol === "gemini" && ["input", "output", "both"].includes(this.settings.capture)) {
+        endpoint.searchParams.set("capture_audio", this.settings.capture)
+      }
       const rate = INPUT_RATE[protocol]
       if (!rate) throw new Error("Select an OpenAI Realtime or Gemini Live target.")
       if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) {
@@ -286,16 +289,22 @@ class VoiceSession {
 
 export const PlaygroundVoice = {
   mounted() {
-    this.ui = Object.fromEntries(["start", "stop", "status", "transcript"].map(name =>
+    this.ui = Object.fromEntries(["start", "stop", "status", "transcript", "capture"].map(name =>
       [name, this.el.querySelector(`[data-voice-${name}]`)]))
+    if (this.ui.capture) this.ui.capture.value = "off"
     this.onStart = () => {
       if (this.session) return
       const settings = this.settings()
+      if (this.ui.capture) this.ui.capture.disabled = true
       this.ui.start.disabled = true
       this.ui.stop.disabled = false
       if (this.ui.transcript) this.ui.transcript.textContent = ""
       this.session = new VoiceSession(this.ui, settings, message => {
         this.session = null
+        if (this.ui.capture) {
+          this.ui.capture.value = "off"
+          this.ui.capture.disabled = false
+        }
         this.ui.start.disabled = false
         this.ui.stop.disabled = true
         this.ui.status.textContent = message
@@ -311,7 +320,7 @@ export const PlaygroundVoice = {
 
   settings() {
     const {url, protocol, instructions} = this.el.dataset
-    return {url, protocol, instructions}
+    return {url, protocol, instructions, capture: this.ui.capture?.value}
   },
 
   updated() {

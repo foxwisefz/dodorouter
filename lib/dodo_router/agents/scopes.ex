@@ -2,11 +2,8 @@ defmodule DodoRouter.Agents.Scopes do
   @moduledoc """
   What an agent credential is allowed to do.
 
-  The split that matters is `logs:read` versus `logs:read_bodies`. Everything
-  else on this surface is metadata — models, token counts, cost, latency —
-  and an agent comparing price against quality needs all of it. The prompt
-  and response text is a different kind of data: it is the product's actual
-  traffic, and a credential that can rank models does not need to read it.
+  Request metadata, stored bodies and Gemini Live audio are separate
+  permissions. Reading a transcript does not authorize downloading a voice.
 
   Redaction was considered for that job and rejected: in an LLM proxy the
   sensitive content *is* the prompt, which no pattern identifies, and
@@ -26,7 +23,14 @@ defmodule DodoRouter.Agents.Scopes do
       name: "logs:read_bodies",
       label: "Read prompts and responses",
       description:
-        "The stored request and response text itself. Everything the product sent and received.",
+        "Stored request and response text, including transcripts. Excludes Gemini Live audio.",
+      sensitive?: true
+    },
+    %{
+      name: "logs:read_audio",
+      label: "Listen to Gemini Live recordings",
+      description:
+        "Download saved microphone and Gemini audio, including past recordings on the routers you approve. Requires request metadata access.",
       sensitive?: true
     },
     %{
@@ -82,14 +86,8 @@ defmodule DodoRouter.Agents.Scopes do
   @doc "Just the names, for validation."
   def names, do: @names
 
-  @doc """
-  The default a new token gets: everything except reading transcript text.
-
-  Reading bodies is the one an operator should have to reach for deliberately,
-  so it is never on by default — including when an agent asks for a token and
-  a human clicks through the form quickly.
-  """
-  def defaults, do: @names -- ["logs:read_bodies"]
+  @doc "Default permissions exclude both text and voice content."
+  def defaults, do: @names -- ["logs:read_bodies", "logs:read_audio"]
 
   def valid?(name), do: name in @names
 

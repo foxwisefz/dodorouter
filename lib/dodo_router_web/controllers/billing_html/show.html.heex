@@ -40,8 +40,10 @@
       <div class="rounded-xl border border-base-300/50 bg-base-100 p-6 space-y-4">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-sm font-semibold text-base-content">DodoRouter Monthly</h2>
-            <p class="text-xs text-base-content/50 mt-0.5">$19 / month</p>
+            <h2 class="text-sm font-semibold text-base-content">DodoRouter Developer</h2>
+            <p class="text-xs text-base-content/50 mt-0.5">
+              See your Stripe invoices for your current rate.
+            </p>
           </div>
           <span class={[
             "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
@@ -82,10 +84,10 @@
     <% else %>
       <div class="rounded-xl border border-base-300/50 bg-base-100 p-6 space-y-5">
         <div>
-          <h2 class="text-base font-semibold text-base-content">DodoRouter Monthly</h2>
+          <h2 class="text-base font-semibold text-base-content">DodoRouter Developer</h2>
           <p class="mt-2">
-            <span class="text-3xl font-bold text-base-content">$19</span>
-            <span class="text-sm text-base-content/50">/ month</span>
+            <span class="text-3xl font-bold text-base-content">$99</span>
+            <span class="text-sm text-base-content/50">USD per developer per month</span>
           </p>
         </div>
 
@@ -108,7 +110,7 @@
         </ul>
 
         <.form for={%{}} action={~p"/billing/checkout"} id="billing-subscribe-form">
-          <.button variant="primary" class="w-full">Subscribe — $19/month</.button>
+          <.button variant="primary" class="w-full">Subscribe for $99/month</.button>
         </.form>
 
         <.form
@@ -123,7 +125,7 @@
         </.form>
 
         <p class="text-xs text-base-content/40">
-          Payments are processed by Stripe. Cancel anytime from this page.
+          One developer per account. Your model providers bill usage separately. Manage or cancel your subscription through Stripe.
         </p>
       </div>
     <% end %>

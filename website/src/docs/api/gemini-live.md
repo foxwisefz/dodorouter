@@ -63,13 +63,35 @@ Open `wss://api.dodorouter.com/r/{router_slug}/ws/google.ai.generativelanguage.v
 
 Send `setup` as the first JSON message. DodoRouter selects the model from the routing step and preserves the session options, including voice, transcription and tools. Wait for `setupComplete` before sending `realtimeInput`. Audio chunks travel as base64 inside JSON. Use `serverContent.interrupted` to clear pending playback when the user interrupts. [Gemini Live protocol reference](https://ai.google.dev/api/live).
 
+## Save audio for playback
+
+Audio capture is **off by default**. With participants’ permission, choose what to save when opening the WebSocket. To hear just the model’s replies, send this handshake header.
+
+```http
+X-Dodo-Capture-Audio: output
+```
+
+| Value | Saved with each turn |
+| --- | --- |
+| `input` | Microphone audio forwarded to Gemini |
+| `output` | Reply audio received from Gemini |
+| `both` | Separate microphone and reply clips |
+
+If your client cannot set headers, add `dodo_capture_audio=output` to the WebSocket query instead. Use exactly one option. Missing, duplicate or unsupported values leave capture off. DodoRouter consumes the option locally. Choose again on each connection, including when resuming a session. Transcription settings are independent.
+
+The router owner can listen in **Sessions → Conversation** or the individual turn log. WAV clips are stored separately and deleted with the log. To let an agent download saved clips, [grant separate MCP audio access](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Recording alone grants no agent access. Realtime turns remain ineligible for evaluation replay.
+
+DodoRouter groups audio between Gemini’s `turnComplete` events. Input includes silence and background sound sent in `realtimeInput.audio` or `mediaChunks`. Output includes audio received even if the client interrupted playback. Clips may not line up exactly with speech. Disconnecting before the turn completes discards its pending audio.
+
+Capture supports mono 16-bit little-endian PCM with a declared sample rate of 8–48 kHz (for example, `audio/pcm;rate=16000`). Limits are 2 MiB or 4,096 chunks per side per turn and 32 MiB across both sides per connection. If a limit is reached, the rate changes or a chunk cannot be decoded, the stream continues. The dashboard marks affected recordings as partial or unavailable.
+
 ## Routing and logs
 
 During setup, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
 
 During an active turn the dashboard shows an in-flight row, including when you open Logs mid-turn. A session ID also lets you follow that turn from the router’s Sessions page. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
 
-Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. Audio stays on the live connection.
+Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. By default, only the transcript and turn metadata are saved from the audio stream.
 
 When the client enables input or output transcription, Google bills the generated transcript tokens at the model’s **text output** rate in addition to audio usage. The Playground requests output transcription when showing a Gemini transcript. The estimate prices the text output Gemini reports once. If Gemini omits transcript tokens from its usage breakdown, their charge can be missing from the estimate. [Google Live API billing](https://ai.google.dev/gemini-api/docs/live-api/best-practices#audio-tokens-and-transcriptions).
 
@@ -95,7 +117,7 @@ Open the router’s **Sessions** page and select the session. **Conversation** s
 | --- | --- |
 | `text_forwarded` | The router forwarded a `clientContent.turns[].parts[].text` part or a `realtimeInput.text` message. The event carries its `text`, the `source` (`clientContent` or `realtimeInput`) and, for `clientContent`, the boolean `turn_complete` when supplied. |
 | `input_transcript`, `output_transcript` | Gemini sent `text` transcribing the user or its reply. Consecutive fragments from the same speaker share an entry timed at the first fragment. |
-| `first_reply_audio` | The router received the first audio chunk of the reply. Only the marker is retained. |
+| `first_reply_audio` | The router received the first audio chunk of the reply. The timeline stores only the marker. |
 | `tool_call` | Gemini requested a function. Inspect its name, arguments and call ID when supplied. |
 | `tool_response` | The client sent a function result. Match it to the call by ID when available. |
 | `tool_call_cancellation` | Gemini cancelled the call with this ID. |

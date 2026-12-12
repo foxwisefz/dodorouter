@@ -190,6 +190,8 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert {:ok, %{total: 2, logs: logs}, _} =
              Tools.call(ctx.principal, "list_logs", %{"session_id" => session})
 
+    assert Repo.aggregate(DodoRouter.Logs.VoiceClip, :count) == 0
+
     assert %{total_tokens: 9, tools_invoked: ["lookup"]} =
              Repo.get_by!(RequestLog, request_id: request_id)
 
@@ -302,6 +304,54 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
         refute stored =~ secret
       end
     end
+  end
+
+  test "explicit capture saves both PCM streams only on the matching turn, outside MCP and the upstream handshake",
+       ctx do
+    add_step(ctx, @primary, "provider-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    headers = [
+      {"x-goog-api-key", ctx.router_key},
+      {"x-trace-id", "abc"},
+      {"x-dodo-capture-audio", "both"}
+    ]
+
+    {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, ~s({"setup":{}})})
+    provider = assert_provider_setup(%{}, @primary, "provider-secret", ctx.router_key)
+    send(provider, {:reply, {:text, @setup_complete}})
+    {client, _} = receive_frames(client, :setup)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:binary, @input})
+    assert_receive {:upstream_frame, ^provider, :binary, @input}, 2_000
+    finish = ~s({"server_content":{"turn_complete":true,"interrupted":true}})
+    next = ~s({"serverContent":{"turnComplete":true}})
+    frames = [{:binary, @output}, {:text, @output}, {:binary, finish}, {:text, next}]
+    send(provider, {:finish, frames})
+    {client, received} = receive_frames(client, :close)
+    assert received == frames ++ [{:close, 1000, "finished"}]
+    RealtimeConnection.close(client)
+    assert_receive {:log_created, first}, 1000
+    assert_receive {:log_created, second}, 1000
+
+    assert {:ok, detail, %{returned_bodies: true}} =
+             Tools.call(ctx.principal, "get_log", %{"id" => first.id})
+
+    assert detail.response_body["audio_capture"] == %{"input" => "saved", "output" => "saved"}
+    refute second.response_body =~ "audio_capture"
+    refute Jason.encode!(detail) =~ "AAEC/w=="
+    refute Jason.encode!(detail) =~ "AwQFBg=="
+    clips = Repo.all(DodoRouter.Logs.VoiceClip)
+    assert length(clips) == 2
+    assert Enum.all?(clips, &(&1.log_id == first.id))
+
+    assert %{
+             "input" => <<"RIFF", _::binary-size(40), 0, 1, 2, 255>>,
+             "output" => <<"RIFF", _::binary-size(40), 3, 4, 5, 6, 3, 4, 5, 6>>
+           } = Map.new(clips, &{&1.side, &1.wav})
+
+    Repo.delete!(first)
+    assert Repo.aggregate(DodoRouter.Logs.VoiceClip, :count) == 0
   end
 
   test "server-initiated and abandoned turns have independent pending lifetimes", ctx do
@@ -441,6 +491,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert {"x-goog-api-key", key} in headers
     assert {"x-trace-id", "abc"} in headers
     refute List.keymember?(headers, "authorization", 0)
+    refute List.keymember?(headers, "x-dodo-capture-audio", 0)
     refute inspect(headers) =~ router_key
     assert_receive {:upstream_frame, pid, opcode, data}, 2_000
     assert opcode in [:text, :binary]

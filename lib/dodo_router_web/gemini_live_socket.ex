@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.{GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
+  alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
   alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
   require Logger
 
@@ -61,7 +61,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @impl true
   def handle_in(_frame, nil), do: {:ok, nil}
 
-  def handle_in({data, opcode: opcode}, %{connect: connect, router_id: router_id}) do
+  def handle_in({data, opcode: opcode}, %{connect: connect, router_id: router_id} = initial) do
     with {:ok, %{"setup" => setup} = msg} when is_map(setup) and map_size(msg) == 1 <-
            Jason.decode(data),
          {:ok, setup, resume_target} <- GeminiLiveResumption.unwrap(setup, router_id),
@@ -71,6 +71,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         router_id: router_id,
         target: target,
         on_turn: on_turn,
+        audio: initial[:audio],
         usage: nil,
         interrupted: false
       }
@@ -97,7 +98,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         with {:ok, state} <- RealtimeRelay.forward({opcode, data}, state) do
           state = if client_turn_frame?(msg), do: start_turn(state), else: state
           timeline = GeminiLiveTimeline.forwarded(timeline(state), msg)
-          {:ok, Map.put(state, :timeline, timeline)}
+          audio = GeminiAudio.forwarded(state[:audio], msg)
+          {:ok, Map.merge(state, %{timeline: timeline, audio: audio})}
         end
 
       _ ->
@@ -149,7 +151,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   ]
   defp on_data({opcode, data} = frame, state) do
     observe_audio? =
-      !timeline(state).audio? and String.contains?(data, ["inlineData", "inline_data"])
+      (!timeline(state).audio? or GeminiAudio.observing_output?(state[:audio])) and
+        String.contains?(data, ["inlineData", "inline_data"])
 
     observe_start? =
       is_nil(Map.get(state, :request_id)) and
@@ -210,12 +213,15 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       |> GeminiLiveTimeline.received_tools(message, at)
       |> GeminiLiveTimeline.received(content, input, output, at)
 
+    state = Map.put(state, :audio, GeminiAudio.received(state[:audio], content))
+
     if complete? do
       status = if interrupted, do: "interrupted", else: "completed"
       report_turn(state, normalize_keys(usage), status, transcript, timeline, at)
 
       Map.merge(state, %{
         request_id: nil,
+        audio: GeminiAudio.reset(state.audio),
         usage: nil,
         interrupted: false,
         transcript: %{},
@@ -237,13 +243,15 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       is_tuple(on_turn) ->
         {_start, finish} = on_turn
 
-        finish.(
-          Map.get(state, :request_id) || Ecto.UUID.generate(),
-          usage,
-          status,
-          VoiceTranscript.finish(transcript),
-          GeminiLiveTimeline.finish(timeline, at)
-        )
+        id = Map.get(state, :request_id) || Ecto.UUID.generate()
+        text = VoiceTranscript.finish(transcript)
+        events = GeminiLiveTimeline.finish(timeline, at)
+
+        if is_function(finish, 6) do
+          finish.(id, usage, status, text, events, state[:audio])
+        else
+          finish.(id, usage, status, text, events)
+        end
 
       is_function(on_turn, 2) ->
         on_turn.(usage, status)

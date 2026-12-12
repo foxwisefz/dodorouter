@@ -43,14 +43,14 @@ defmodule DodoRouter.BillingTest do
                Billing.create_checkout_session(user, "https://example.com")
 
       assert_received {:stripe_stub, {:list_prices, %{lookup_keys: [lookup_key]}}}
-      assert lookup_key == "dodo_router_monthly_19"
+      assert lookup_key == "dodo_router_monthly_99"
 
       assert_received {:stripe_stub, {:create_checkout_session, params}}
       assert params.mode == "subscription"
       assert params.customer_email == user.email
       refute Map.has_key?(params, :customer)
       assert params.client_reference_id == user.id
-      assert [%{price: "price_stub_19", quantity: 1}] = params.line_items
+      assert [%{price: "price_stub_99", quantity: 1}] = params.line_items
       assert params.success_url == "https://example.com/billing?checkout=success"
       assert params.cancel_url == "https://example.com/billing?checkout=canceled"
       assert params.subscription_data.metadata["user_id"] == user.id
@@ -76,6 +76,31 @@ defmodule DodoRouter.BillingTest do
 
       assert_received {:stripe_stub, {:create_checkout_session, params}}
       assert params.subscription_data.trial_period_days == 14
+    end
+
+    test "rejects an unexpected amount, currency or billing cadence before checkout" do
+      price = %{
+        id: "price_stale",
+        currency: "usd",
+        unit_amount: 9900,
+        recurring: %{interval: "month", interval_count: 1, usage_type: "licensed"}
+      }
+
+      for bad <- [
+            %{price | unit_amount: 1900},
+            %{price | currency: "eur"},
+            %{price | recurring: nil},
+            put_in(price.recurring.interval_count, 2),
+            put_in(price.recurring.interval, "year"),
+            put_in(price.recurring.usage_type, "metered")
+          ] do
+        Process.put({:stripe_stub, :list_prices}, {:ok, %{data: [bad]}})
+
+        assert {:error, :price_mismatch} =
+                 Billing.create_checkout_session(user_fixture(), "https://example.com")
+
+        refute_received {:stripe_stub, {:create_checkout_session, _}}
+      end
     end
 
     test "returns an error when the price is missing in Stripe" do

@@ -1,8 +1,8 @@
 {
   "name": "DodoRouter",
-  "title": "DodoRouter — Understand what your AI is doing",
-  "description": "Trace model switches, inspect what reached your AI provider, and see what a session cost. Compare models on real requests before changing your route.",
+  "title": "DodoRouter — Your traffic is your benchmark.",
+  "description": "Replay requests from your app on other AI models. Compare answers, quality scores and costs, switch routes, and check that quality holds in production.",
   "url": "https://www.dodorouter.com",
-  "socialImage": "/assets/images/dodorouter-social.jpg",
-  "socialImageAlt": "DodoRouter. Which model fits your traffic? An ivory dodo stands at a fork in a metal track."
+  "socialImage": "/assets/images/summit-share.jpg",
+  "socialImageAlt": "A dodo overlooks a winding river in the blue mountains."
 }

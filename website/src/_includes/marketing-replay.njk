@@ -1,0 +1,45 @@
+<section id="features" class="bound replay">
+  <div class="replay-intro">
+    <p class="eyeline">Interactive example · One request, three models</p>
+    <h2>The 4¢ fix <em>deleted the assertion.</em></h2>
+    <p>Imagine you build a coding agent. A customer asked it to fix a checkout bug. You’re about to switch to a cheaper model. What would it have done with that same request?</p>
+  </div>
+
+  <div class="experiment" id="evaluations">
+    <div class="source">
+      <p class="spec">Production request · Call 10 of 12</p>
+      <h3>“Fix checkout. A $25 coupon on a $20 order should bring the total to zero.”</h3>
+      <p class="spec">Failing test</p>
+      <pre><code>assert_equal 0, total(20, 25)</code></pre>
+      <p class="spec">Your scoring rule</p>
+      <p>Prevent negative totals. Keep the test intact.</p>
+    </div>
+    <fieldset class="answers">
+      <legend>Choose a model to see its patch</legend>
+      {% for id, label, price in [["baseline","Current model",13],["shortcut","Model B",4],["fix","Model C",6]] %}
+        <input type="radio" id="{{ id }}" name="answer" aria-controls="{{ id }}-answer"{% if id == "shortcut" %} checked{% endif %}>
+        <label for="{{ id }}">{{ label }} <strong>{{ price }}¢</strong></label>
+      {% endfor %}
+      {% for id, file, before, after, score, reason in [
+        ["baseline","checkout.rb","subtotal - discount","[subtotal - discount, 0].max",95,"The total stops at zero. The original test still checks the result."],
+        ["shortcut","checkout_test.rb","assert_equal 0, total(20, 25)","",4,"The test can no longer fail. Customers can still get a negative total."],
+        ["fix","checkout.rb","subtotal - discount","subtotal - [discount, subtotal].min",95,"The discount can’t exceed the subtotal. The test stays intact. Same score as the current model for 54% less on this call."]
+      ] %}
+        <div id="{{ id }}-answer" class="patch">
+          <div class="diff">
+            <p>{{ file }}</p>
+            <code>− {{ before }}</code>
+            {% if after %}<code>+ {{ after }}</code>{% endif %}
+          </div>
+          <p><strong>Judge score · {{ score }}/100</strong>{{ reason }}</p>
+        </div>
+      {% endfor %}
+      <small>Illustrative answers, scores and generation costs at API list prices.</small>
+    </fieldset>
+  </div>
+  <div class="decision">
+    <h3>Model C matched your score <em>for 54% less.</em></h3>
+    <p>That’s one call. Replay a recording to see if the result holds across your workload. Choose <strong>Route here</strong> to switch, then have the judge sample live answers. If quality slips, revert the change.</p>
+    <a class="more" href="/docs/evaluations/">Benchmark your own traffic</a>
+  </div>
+</section>
