@@ -137,3 +137,21 @@ test("ambiguous, discarded, missing and invalid playback evidence stays silent",
     [source,report("started",0,3000),end], [source,report("started",0,7000),report("completed",2000,9000)]
   ]) assert.deepEqual(deviceClips(events),[])
 })
+
+test("Fork here visibly labels the control and sends the playhead position", async () => {
+  const {ConversationTimeline} = await import("../conversation_timeline.js")
+  const old = globalThis.document
+  globalThis.document = {createElement:()=>({
+    classList:{add(){}}, children:[], append(...nodes){ this.children.push(...nodes) },
+    setAttribute(key,value){ this[key]=value }, addEventListener(key,fn){ this[key]=fn }
+  })}
+  try {
+    let bar, action
+    ConversationTimeline.transport.call({duration:2500,position:111.5,pause(){},
+      el:{dataset:{fork:"enabled"},append(el){bar=el}},pushEvent(...args){action=args}})
+    const fork = bar.children.find(e=>e.title==="Fork here")
+    assert.equal(fork.textContent,"Fork here")
+    fork.click()
+    assert.deepEqual(action.slice(0,2),["fork_here",{ms:111}])
+  } finally { globalThis.document = old }
+})

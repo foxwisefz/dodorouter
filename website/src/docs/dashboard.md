@@ -89,7 +89,9 @@ Open a conversation and press Play. Scrub, zoom or mute individual tracks. Selec
 
 Use **Device reconstruction** to listen to [reported playback segments](/docs/api/events/#listen-to-a-device-reconstruction). Source clips follow first-chunk arrival times with continuous audio inside a clip. Older clip positions are approximate. First device playback measures from the earliest visible event. Device clocks must be synchronized with the server for reliable comparisons.
 
-The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
+The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
+
+**Conversations → Experiments** lists saved text runs, offers paid batch comparisons and opens [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
 
 ### Inspect a single router
 

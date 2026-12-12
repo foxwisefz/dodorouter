@@ -74,4 +74,62 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     {:ok, v, _} = live(ctx.conn, ~p"/sessions/new-session/timeline")
     refute has_element?(v, "#trace-fork")
   end
+
+  test "fork here selects the next text turn and supports stateful mode", ctx do
+    {:ok, v, _} = live(ctx.conn, ~p"/sessions/kids/timeline")
+    render_hook(v, "fork_here", %{"ms" => 0})
+    assert has_element?(v, "#trace-fork option[value='stateful'][selected]")
+    assert has_element?(v, "#trace-fork option[value='#{ctx.log.id}'][selected]")
+  end
+
+  test "a batch stores separate experiments with durable result links", ctx do
+    key = ProvidersFixtures.provider_key_fixture(ctx.user)
+
+    second =
+      LogsFixtures.log_with_session(ctx.writer, "next", %{request_body: ctx.log.request_body})
+
+    {:ok, v, _} = live(ctx.conn, ~p"/experiments")
+    assert has_element?(v, "#experiment-compare")
+
+    v
+    |> form("#batch-form",
+      batch: %{name: "Story", logs: [ctx.log.id, second.id], key: key.id, model: "test-model"}
+    )
+    |> render_submit()
+
+    render_async(v)
+    assert has_element?(v, "#batch-summary a", "kids")
+    assert has_element?(v, "#batch-summary a", "next")
+    assert has_element?(v, "#saved a", "Story")
+
+    {:ok, detail, _} =
+      v |> element("#batch-summary a", "kids") |> render_click() |> follow_redirect(ctx.conn)
+
+    assert has_element?(detail, "#saved-results a[href='/logs/#{ctx.log.id}']")
+  end
+
+  test "voice replay uses the microphone router and owner's Google connections", ctx do
+    key = ProvidersFixtures.provider_key_fixture(ctx.user, %{"provider_slug" => "google"})
+
+    log =
+      LogsFixtures.log_with_session(ctx.voice, "mic", %{
+        call_type: "realtime",
+        response_body: "{}"
+      })
+
+    DodoRouter.Repo.insert_all(DodoRouter.Logs.VoiceClip, [
+      %{
+        log_id: log.id,
+        side: "input",
+        wav: "test",
+        duration_ms: 150,
+        started_at_ms: DateTime.to_unix(log.inserted_at, :millisecond)
+      }
+    ])
+
+    {:ok, v, _} = live(ctx.conn, ~p"/sessions/mic/timeline")
+    assert has_element?(v, "#voice-replay[data-router='#{ctx.voice.id}']")
+    assert has_element?(v, "#live-trial-form option[value='#{key.id}']")
+    assert has_element?(v, "#voice-pair #experiment-compare")
+  end
 end

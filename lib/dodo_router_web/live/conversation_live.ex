@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Providers, Routers}
-  alias DodoRouter.Traces.{Fork, Timeline}
+  alias DodoRouter.Traces.{Experiment, Timeline}
 
   @impl true
   def mount(%{"session_id" => id}, _, socket) do
@@ -19,8 +19,10 @@ defmodule DodoRouterWeb.ConversationLive do
           end
         end
 
+        connections = Providers.list_model_keys(scope.user)
+
         keys =
-          Providers.list_model_keys(scope.user)
+          connections
           |> Enum.map(&{"#{&1.label} · #{&1.provider_slug}", &1.id})
 
         socket =
@@ -28,7 +30,10 @@ defmodule DodoRouterWeb.ConversationLive do
             page_title: "Conversation timeline",
             session_id: id,
             router_ids: Enum.map(routers, & &1.id),
+            router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
             keys: keys,
+            voice_keys: for(k <- connections, k.provider_slug == "google", do: {k.label, k.id}),
+            voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
             changed: false,
             running: false,
             result: nil,
@@ -48,7 +53,15 @@ defmodule DodoRouterWeb.ConversationLive do
         {"+#{e.offset_ms} ms · #{e.router} · #{e.label}", e.log_id}
       end
 
-    assign(socket, trace: t, choices: choices, changed: false)
+    mic = Enum.find(t.events, &(&1.name == "audio.input" and &1[:audio_url]))
+
+    assign(socket,
+      trace: t,
+      choices: choices,
+      changed: false,
+      microphone: mic,
+      voice_router: mic && socket.assigns.router_by_slug[mic.router]
+    )
   end
 
   @impl true
@@ -63,6 +76,22 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   @impl true
+  def handle_event("fork_here", %{"ms" => ms}, socket) when is_integer(ms) and ms >= 0 do
+    ids = for {_, id} <- socket.assigns.choices, do: id
+
+    selected =
+      socket.assigns.trace.events
+      |> Enum.filter(
+        &(&1.name == "request" and &1.offset_ms >= ms and &1.log_id in ids and
+            not Map.has_key?(&1, :event_id))
+      )
+      |> Enum.take(10)
+      |> Enum.map(& &1.log_id)
+
+    form = to_form(%{"log_ids" => selected, "mode" => "stateful"}, as: :fork)
+    {:noreply, assign(socket, form: form)}
+  end
+
   def handle_event("refresh", _, socket) do
     case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id) do
       {:ok, t} -> {:noreply, present(socket, t)}
@@ -75,6 +104,8 @@ defmodule DodoRouterWeb.ConversationLive do
     %{current_scope: scope, session_id: id, router_ids: ids} = socket.assigns
 
     target = %{
+      mode: params["mode"],
+      name: params["name"],
       provider_key_id: params["key"],
       model: params["model"],
       system_prompt: if(params["prompt"] != "", do: params["prompt"])
@@ -83,7 +114,9 @@ defmodule DodoRouterWeb.ConversationLive do
     {:noreply,
      socket
      |> assign(running: true, result: nil, form: to_form(params, as: :fork))
-     |> start_async(:fork, fn -> Fork.run(scope, id, params["log_ids"] || [], target, ids) end)}
+     |> start_async(:fork, fn ->
+       Experiment.run(scope, id, params["log_ids"] || [], target, ids)
+     end)}
   end
 
   def handle_event("fork", _, socket), do: {:noreply, socket}
@@ -184,9 +217,26 @@ defmodule DodoRouterWeb.ConversationLive do
         >
           <h2 class="font-semibold">Fork the writing model</h2>
           <p class="my-2 text-sm text-base-content/70">
-            Re-run up to 10 text requests from a 20-second window at their original relative times. Voice, device and application events stay recorded. Each selected request can incur provider charges.
+            Choose up to 10 requests. Independent runs preserve start times within a 20-second window. Stateful runs send consecutive text turns in order, using each new answer in the next turn. Voice, device and application events stay recorded. Each selected request can incur provider charges.
           </p>
           <.form for={@form} id="trace-fork" phx-submit="fork">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <.input
+                field={@form[:name]}
+                label="Experiment name"
+                placeholder="Use model name"
+                maxlength="120"
+              />
+              <.input
+                field={@form[:mode]}
+                type="select"
+                label="History"
+                options={[
+                  {"Independent · recorded history", "independent"},
+                  {"Stateful · new answers", "stateful"}
+                ]}
+              />
+            </div>
             <.input
               field={@form[:log_ids]}
               type="select"
@@ -224,6 +274,12 @@ defmodule DodoRouterWeb.ConversationLive do
           </.form>
         </section>
         <section :if={@result} id="fork-results" class="space-y-2">
+          <.link
+            navigate={~p"/experiments/#{@result.experiment_id}"}
+            class="link link-primary text-sm"
+          >
+            Open saved experiment →
+          </.link>
           <h2 class="font-semibold">Recorded vs. recomputed</h2>
           <div class="grid grid-cols-2 px-4 text-xs font-medium text-base-content/70">
             <span>Original</span><span>Alternative</span>
@@ -249,9 +305,53 @@ defmodule DodoRouterWeb.ConversationLive do
           id="conversation-player"
           phx-hook="ConversationTimeline"
           phx-update="ignore"
+          data-fork={if @choices != [], do: "enabled"}
           data-trace={Jason.encode!(@trace)}
         >
         </div>
+        <details
+          :if={@microphone && !@trace.truncated}
+          id="voice-trial"
+          class="rounded-xl bg-base-100 border border-base-300 p-5"
+        >
+          <summary class="font-semibold cursor-pointer">Replay microphone with Gemini Live</summary>
+          <p class="my-3 text-sm">
+            Send saved microphone clips on their recorded schedule to one new Playground session. Only audio is sent. The comparison stays in this tab. Provider charges apply.
+          </p>
+          <p :if={@voice_keys == []}>Connect a Google model key to run a voice comparison.</p>
+          <div
+            :if={@voice_keys != []}
+            id="voice-replay"
+            phx-hook="VoiceReplay"
+            phx-update="ignore"
+            data-router={@voice_router}
+          >
+            <.form for={@voice_form} id="live-trial-form" class="grid gap-3 sm:grid-cols-2">
+              <.input
+                field={@voice_form[:key]}
+                type="select"
+                options={@voice_keys}
+                label="Google connection"
+                required
+              />
+              <.input field={@voice_form[:model]} label="Gemini Live model ID" required />
+              <.input field={@voice_form[:prompt]} label="System instructions (optional)" />
+              <.input
+                field={@voice_form[:silence]}
+                type="number"
+                min="100"
+                max="2000"
+                label="End-of-speech silence in ms (optional)"
+              />
+              <div class="flex gap-3">
+                <button class="btn btn-primary btn-sm" type="submit">Run paid voice replay</button>
+                <button type="button" class="btn btn-sm" data-stop disabled>Stop</button>
+              </div>
+              <p role="status" class="text-sm" data-status></p>
+            </.form>
+          </div>
+          <div id="voice-pair" hidden><DodoRouterWeb.ExperimentCompare.viewer /></div>
+        </details>
         <p class="text-xs text-base-content/65">
           Times use the first recorded event as zero. Device events report playback. Source clips can include sound the listener never heard. Export includes text and event attributes, without audio files.
         </p>

@@ -460,6 +460,20 @@ export const ConversationTimeline = {
     this.zoomIn = button("Zoom in", () => this.setZoom(this.zoom*2),"hero-plus")
     controls.append(this.toggle,restart,this.clock,this.scrubber,
       node("span","ct-duration",timecode(this.duration)),this.zoomOut,this.zoomIn)
+    if (this.el.dataset.fork === "enabled") {
+      const fork = button("Fork here", () => {
+        this.pause()
+        this.pushEvent("fork_here", {ms: Math.floor(this.position)}, () => {
+          const panel = document.getElementById("fork-panel")
+          if (!panel) return
+          panel.style.display = "block"
+          panel.scrollIntoView({block: "center", behavior: "smooth"})
+        })
+      })
+      fork.textContent = "Fork here"
+      fork.className = "btn btn-sm btn-outline"
+      controls.append(fork)
+    }
     this.el.append(controls)
   },
 

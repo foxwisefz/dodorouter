@@ -126,6 +126,13 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
           else:
             "Open a capture to inspect requests or compare models. Start a recording from a router."}
       </p>
+      <.link
+        :if={@live_action == :conversations}
+        navigate={~p"/experiments"}
+        class="btn btn-sm btn-outline mb-3"
+      >
+        Experiments →
+      </.link>
       <DodoRouterWeb.ReplayLab.lab :if={@live_action == :conversations} />
       <details id="investigation-help" class="mt-2 text-xs text-base-content/70">
         <summary class="cursor-pointer">Keyboard shortcuts (?)</summary>
@@ -170,7 +177,7 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
             {if @live_action != :recordings,
               do: ngettext("%{count} request", "%{count} requests", row.count),
               else: row.status}
-            <span :if={@live_action == :conversations}> ·   {pluralize(row.events, "event")}</span>
+            <span :if={@live_action == :conversations}> ·    {pluralize(row.events, "event")}</span>
           </span>
           <.local_time
             id={"time-"<>id}

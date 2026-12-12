@@ -186,6 +186,8 @@ defmodule DodoRouterWeb.Router do
       live "/routers/:router_id/recordings/:id", RecordingLive.Show, :show
       live "/routers/:router_id/recordings/:recording_id/evals/new", EvalLive.New, :from_recording
 
+      live "/experiments", ExperimentLive, :index
+      live "/experiments/:id", ExperimentLive, :show
       live "/conversations", WorkspaceActivityLive, :conversations
       live "/sessions/:session_id/timeline", ConversationLive, :show
       live "/sessions", WorkspaceActivityLive, :sessions

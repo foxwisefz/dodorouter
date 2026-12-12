@@ -21,15 +21,29 @@ Device playback requires [acknowledgments from your application](/docs/api/event
 ## Compare writing models
 
 1. Open **Conversations**, choose a session and select **Fork conversation**.
-2. Select up to ten original text requests in a 20-second window. You can include multiple routers. Choose a provider key, model ID and, optionally, a replacement system prompt.
-3. Select **Run paid comparison**. Each request sends its recorded messages to that provider and can incur charges.
+2. Select up to ten original text requests. Or scrub to a moment and use **Fork here** to select the next ten text requests starting at or after the playhead. Review the selection before running. You can include multiple routers. Choose a provider key, model ID and, optionally, a replacement system prompt.
+3. Choose the history mode and an optional experiment name. Select **Run paid comparison**. Each request sends its recorded messages to that provider and can incur charges.
 4. Compare the results. Open the original and replay logs to inspect the actual responses. An unavailable cost stays unknown.
 
-The first selected request starts at zero. DodoRouter estimates each start from the log timestamp minus its latency and schedules the calls concurrently at those relative offsets. A slow call can overlap another. Each call uses its own original history. One candidate answer never changes the input to the next request. The replay uses a single target and a non-streaming response. Compare total latency with care when the original streamed.
+**Independent** is the default. Select a 20-second start window. The first selected request starts at zero. DodoRouter estimates each start from the log timestamp minus its latency and schedules the calls concurrently at those relative offsets. A slow call can overlap another. Each call uses its own original history. One candidate answer never changes the input to the next request. The replay uses a single target and a non-streaming response. Compare total latency with care when the original streamed.
+
+**Stateful** starts with the first selected history and sends each new answer into subsequent turns. Only consecutive plain text chats are supported. Each next history must exactly extend its predecessor with its recorded assistant answer and a new user message. Tool calls and media are unsupported. Later user messages stay fixed. Calls run sequentially without waiting for the original pauses. The 20-second window does not apply. If a reply fails, remaining turns are skipped.
 
 The entire selection must pass validation before dispatch. Exclude replays, voice streams, speech synthesis and incomplete requests. Run a request with missing timing by itself. A 45-second timeout includes scheduled delay. A provider may still charge for an outstanding request after timeout. Check the original log’s linked replays before trying again.
 
-The [MCP](/docs/agent-access/) tool `fork_session` accepts `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt`. It requires `logs:read` and `evals:write`. Compare `offset_ms` (planned start) with `dispatched_ms` (actual dispatch relative to the experiment start). The tool returns log IDs and measurements. Reading response text separately requires body access.
+The [MCP](/docs/agent-access/) tool `fork_session` accepts `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt`, `mode` (`independent` or `stateful`) and `name`. Reopen the returned `experiment_id` with `get_experiment` or find it with `list_experiments`. It requires `logs:read` and `evals:write`. Compare `offset_ms` (planned start) with `dispatched_ms` (actual dispatch relative to the experiment start). The tool returns log IDs and measurements. Reading response text separately requires body access.
+
+## Revisit a run or test several conversations
+
+Open **Conversations → Experiments**. The most recent 25 text experiments include measurements and links to logs. Each has its own account-only URL. Names default to the model. Reopening a result never sends another request.
+
+Expand **Run a batch of text requests** and search by router, session ID or session name. Select up to ten requests total from the latest 100 matches. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
+
+## Replay a voice conversation
+
+Open a complete timeline with saved microphone input. Expand **Replay microphone with Gemini Live**. Choose a Google connection, live model, optional system instructions and end-of-speech silence in milliseconds. **Run paid voice replay** sends recorded inputs over a new Playground session on the first microphone router. The browser loads up to 64 MiB of saved audio. Approximate or partial input clips are rejected.
+
+Use A and B to listen on the same clock. B contains the new model's generated audio. The browser does not run your tools or reproduce device playback. Stop closes the connection and completed calls may still be billed. The comparison is temporary. Use the [application SDK](/docs/application-replay/) to test your own decision logic, simulate a listener, save files and [compare them later](/docs/comparison/).
 
 ## Run the Walkbot experiment
 
