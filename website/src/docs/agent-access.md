@@ -96,7 +96,10 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
-| `list_experiments` | Page through saved text forks, newest first. | `logs:read` |
+| `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
+| `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
+| `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
@@ -139,6 +142,18 @@ For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `
 Use `offset` and `limit` for event lists. The default is 50 and the maximum is 100. Continue from `next_offset` until null. A `truncated` trace is incomplete. The timeline shows event names, IDs and times. To inspect transcripts, tool arguments or application attributes, also grant `logs:read_bodies`. Use an event’s router slug and log ID with `get_log` or `get_audio`.
 
 To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
+
+### Investigate an application policy
+
+Use `get_application_events` and `get_playback_history` to identify a failure. Check playback positions and explicit `user.repeated` markers before attributing a repeat to silence. Fetch all pages of `replay_session` with the same `source_digest`. Restart on a digest change. Reject truncated data. Coverage follows the client's router grants.
+
+Run the application's trusted adapter locally. MCP never executes an adapter. In deterministic mode, hold external input times and provider fixtures fixed. Reproduce the baseline before changing one decision. In counterfactual mode, document the simulated listener assumptions and vary them.
+
+Submit `session_id`, `source_digest`, a descriptive `name`, `adapter` revision and `candidate` to `save_application_experiment`. The candidate needs the same session ID, `mode` of `deterministic` or `counterfactual`, and 1–10,000 events with unique IDs, names and whole millisecond offsets within 24 hours. Submit the full session starting at zero. Remove private payloads before submission. Dodo computes aggregate metrics from the supplied events and the recorded source. It cannot verify how the candidate was produced.
+
+Use `get_experiment` with the saved `id` for recorded versus simulated measurements. Use `compare_experiments` with `id` and `other_id` for the same source and mode. Delta is the second simulation minus the first. Report lost playback separately from timed pairs. Rank improvements alongside regressions and present simulated listener behavior as a hypothesis for real-world testing.
+
+[Run the external Elixir example](/docs/elixir-replay/).
 
 ## Seeing what an agent did
 

@@ -122,7 +122,35 @@ defmodule DodoRouterWeb.ExperimentLive do
               View original timeline
             </.link>
           </div>
-          <section id="saved-results" class="rounded-xl border border-base-300 bg-base-100">
+          <section :if={@run.result["comparison"]} id="application-results" class="space-y-3">
+            <p class="text-sm text-base-content/70">
+              External simulation · Values come from the submitted event timeline. A dash indicates an unknown measurement.
+            </p>
+            <p :if={@run.result["lost_playback"]} class="alert alert-warning">
+              The candidate reported no playback start.
+            </p>
+            <table class="table bg-base-100 tabular-nums">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>Recorded</th>
+                  <th>Simulation</th>
+                  <th>Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={{key, row} <- @run.result["comparison"]}>
+                  <th>{String.replace(key, "_", " ")}</th>
+                  <td :for={field <- ~w(observed alternative delta)}>{row[field] || "—"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+          <section
+            :if={@run.result["comparisons"]}
+            id="saved-results"
+            class="rounded-xl border border-base-300 bg-base-100"
+          >
             <div class="grid grid-cols-2 p-4 text-xs font-semibold tracking-wide text-base-content/65">
               <span>RECORDED</span><span>RECOMPUTED</span>
             </div>

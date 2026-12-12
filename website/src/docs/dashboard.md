@@ -91,7 +91,7 @@ Use **Device reconstruction** to listen to [reported playback segments](/docs/ap
 
 The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
 
-**Conversations → Experiments** lists saved text runs, offers paid batch comparisons and opens [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+**Conversations → Experiments** lists saved text runs and [external application comparisons](/docs/elixir-replay/), offers paid batch comparisons and opens [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
 
 ### Inspect a single router
 

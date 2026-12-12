@@ -43,7 +43,7 @@ defmodule DodoRouter.Agents.Scopes do
       name: "evals:write",
       label: "Create and run evaluations",
       description:
-        "Create evaluations, start benchmarks and fork text requests. Running a benchmark or fork calls providers and spends money.",
+        "Create evaluations, save application comparisons, start benchmarks and fork text requests. Running a benchmark or fork calls providers and spends money.",
       sensitive?: true
     }
   ]

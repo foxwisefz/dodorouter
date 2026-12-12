@@ -1,7 +1,7 @@
 defmodule DodoRouter.Traces.Tools do
   @moduledoc "Trace projections for MCP. The MCP catalogue enforces the tool scopes before dispatch."
   alias DodoRouter.{Accounts.Scope, Agents, Agents.Principal}
-  alias DodoRouter.Traces.{Conversations, Timeline, Experiment}
+  alias DodoRouter.Traces.{Conversations, Timeline, Experiment, ApplicationRun}
 
   @pages %{
     "offset" => %{"type" => "integer", "minimum" => 0},
@@ -20,6 +20,9 @@ defmodule DodoRouter.Traces.Tools do
     {"get_application_events", "Read application events",
      "Application events including OTLP spans and playback acknowledgements. Attributes require logs:read_bodies.",
      @read, ["session_id"], @base},
+    {"get_playback_history", "Inspect playback acknowledgments",
+     "Recorded audio delivery, playback positions, completion, interruption and discard events. Attributes require logs:read_bodies.",
+     @read, ["session_id"], @base},
     {"get_interruption_history", "Inspect interruptions",
      "Cancellations, discarded playback and interruptions. Device positions require logs:read_bodies.",
      @read, ["session_id"], @base},
@@ -31,13 +34,54 @@ defmodule DodoRouter.Traces.Tools do
      @read, ["session_id", "other_session_id"],
      %{"session_id" => @id, "other_session_id" => @id}},
     {"replay_session", "Export recorded replay",
-     "Recorded event inputs for the replay SDK. Merge pages in order using next_offset. No provider calls. Use fork_session for a paid model experiment.",
+     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for a paid model experiment.",
      ["logs:read", "logs:read_bodies"], ["session_id"], @base},
     {"list_experiments", "List saved experiments",
-     "Newest saved text forks available across the granted routers.", @read, [], @pages},
+     "Newest saved text forks and application simulations available across the granted routers.",
+     @read, [], @pages},
     {"get_experiment", "Read a saved experiment",
-     "Return saved measurements and log IDs for an experiment. No provider calls.", @read, ["id"],
-     %{"id" => %{"type" => "string"}}},
+     "Return text fork measurements and log IDs or an imported application comparison against the recording. No provider calls.",
+     @read, ["id"], %{"id" => %{"type" => "string"}}},
+    {"save_application_experiment", "Save external replay results",
+     "Score a complete local adapter candidate against its replay_session source_digest. Saves aggregate measurements only. Never executes code or contacts a provider.",
+     ["logs:read", "logs:read_bodies", "evals:write"],
+     ~w(session_id source_digest name adapter candidate),
+     %{
+       "session_id" => @id,
+       "source_digest" => %{"type" => "string"},
+       "name" => %{"type" => "string", "description" => "Experiment name, up to 120 bytes."},
+       "adapter" => %{
+         "type" => "string",
+         "description" => "Local adapter revision, up to 120 bytes."
+       },
+       "candidate" => %{
+         "type" => "object",
+         "required" => ~w(session_id mode events),
+         "properties" => %{
+           "session_id" => @id,
+           "mode" => %{"type" => "string", "enum" => ~w(deterministic counterfactual)},
+           "events" => %{
+             "type" => "array",
+             "minItems" => 1,
+             "maxItems" => 10000,
+             "items" => %{
+               "type" => "object",
+               "required" => ~w(id name offset_ms),
+               "properties" => %{
+                 "id" => %{"type" => "string"},
+                 "name" => %{"type" => "string"},
+                 "offset_ms" => %{"type" => "integer", "minimum" => 0},
+                 "attributes" => %{"type" => "object"}
+               }
+             }
+           }
+         }
+       }
+     }},
+    {"compare_experiments", "Compare application experiments",
+     "Compare two imported simulations on the same source and replay mode. Delta is other_id minus id. Missing playback is reported separately.",
+     @read, ~w(id other_id),
+     %{"id" => %{"type" => "string"}, "other_id" => %{"type" => "string"}}},
     {"fork_session", "Run a paid model experiment",
      "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. No application actions or voice turns.",
      ["logs:read", "evals:write"], ~w(session_id log_ids provider_key_id model),
@@ -73,7 +117,8 @@ defmodule DodoRouter.Traces.Tools do
 
   def call(name, principal, args) do
     scope = Scope.for_user(principal.user)
-    ids = Enum.map(Agents.routers_for(principal.user, principal), & &1.id)
+    routers = Agents.routers_for(principal.user, principal)
+    ids = Enum.map(routers, & &1.id)
     bodies = Principal.allows?(principal, "logs:read_bodies")
     opts = [router_ids: ids, bodies: bodies, dashboard: false]
     offset = Map.get(args, "offset", 0)
@@ -87,6 +132,12 @@ defmodule DodoRouter.Traces.Tools do
 
       not is_binary(q) ->
         {:error, "q must be text."}
+
+      name == "compare_experiments" ->
+        ApplicationRun.compare_runs(scope, ids, args["id"], args["other_id"])
+
+      name == "save_application_experiment" ->
+        ApplicationRun.save(scope, routers, args)
 
       name == "list_experiments" ->
         rows = Experiment.list(scope, ids, limit + 1, offset)
@@ -146,6 +197,11 @@ defmodule DodoRouter.Traces.Tools do
 
       true ->
         with {:ok, trace} <- Timeline.fetch(scope, id, opts) do
+          trace =
+            if name == "replay_session",
+              do: Map.put(trace, :source_digest, ApplicationRun.digest(trace)),
+              else: trace
+
           events = filter(trace.events, name, args)
           page = Enum.slice(events, offset, limit)
           next = if length(events) > offset + limit, do: offset + limit
@@ -161,6 +217,14 @@ defmodule DodoRouter.Traces.Tools do
 
   defp filter(events, "get_application_events", _),
     do: Enum.filter(events, &Map.has_key?(&1, :event_id))
+
+  defp filter(events, "get_playback_history", _),
+    do:
+      Enum.filter(
+        events,
+        &(Map.has_key?(&1, :event_id) and
+            (&1.name == "audio.delivered" or String.starts_with?(&1.name, "playback.")))
+      )
 
   defp filter(events, "get_interruption_history", _),
     do: Enum.filter(events, &Timeline.interruption?/1)

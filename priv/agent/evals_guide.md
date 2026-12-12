@@ -69,6 +69,16 @@ authorized. Compare latency and cost against the original, keeping in mind
 the non-streaming alternative. Default `mode: "independent"` preserves recorded history and start offsets within 20 seconds. Use `mode: "stateful"` only for consecutive plain text turns. Each history must extend the preceding one with its exact assistant reply and one new user message. The candidate reply replaces the recorded one going forward. Turns run sequentially, skipping the rest after failure or the 45-second deadline. User inputs remain fixed. Give the experiment a short `name` (120 bytes maximum). Use `get_experiment` with `id` set to the returned `experiment_id` to check results without paying again. `list_experiments` supports offset and limit. Application policy and
 live voice behavior require application-side replay.
 
+### Investigate an application policy
+
+Use `get_application_events` and `get_playback_history` to identify a failure. Check playback positions and explicit `user.repeated` markers before attributing a repeat to silence. Fetch all pages of `replay_session` with the same `source_digest`. Restart on a digest change. Reject truncated data. Coverage follows the client's router grants.
+
+Run the application's trusted adapter locally. MCP never executes an adapter. In deterministic mode, hold external input times and provider fixtures fixed. Reproduce the baseline before changing one decision. In counterfactual mode, document the simulated listener assumptions and vary them.
+
+Submit `session_id`, `source_digest`, a descriptive `name`, `adapter` revision and `candidate` to `save_application_experiment`. The candidate needs the same session ID, `mode` of `deterministic` or `counterfactual`, and 1–10,000 events with unique IDs, names and whole millisecond offsets within 24 hours. Submit the full session starting at zero. Remove private payloads before submission. Dodo computes aggregate metrics from the supplied events and the recorded source. It cannot verify how the candidate was produced.
+
+Use `get_experiment` with the saved `id` for recorded versus simulated measurements. Use `compare_experiments` with `id` and `other_id` for the same source and mode. Delta is the second simulation minus the first. Report lost playback separately from timed pairs. Rank improvements alongside regressions and present simulated listener behavior as a hypothesis for real-world testing.
+
 ## The loop
 
 ### 1. Find a request to evaluate
@@ -513,7 +523,10 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
-| `list_experiments` | Page through saved text forks, newest first. | `logs:read` |
+| `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
+| `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
+| `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost/tokens/latency | `logs:read` |
