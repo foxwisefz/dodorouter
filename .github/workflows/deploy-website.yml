@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'website/**'
+      - 'sdk/**'
   workflow_dispatch:
 
 # Prevent concurrent deployments
