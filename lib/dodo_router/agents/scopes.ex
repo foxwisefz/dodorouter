@@ -23,7 +23,7 @@ defmodule DodoRouter.Agents.Scopes do
       name: "logs:read_bodies",
       label: "Read prompts and responses",
       description:
-        "Stored request and response text, including transcripts. Excludes saved audio.",
+        "Stored request and response text, including transcripts and application event attributes. Excludes saved audio.",
       sensitive?: true
     },
     %{
@@ -43,7 +43,7 @@ defmodule DodoRouter.Agents.Scopes do
       name: "evals:write",
       label: "Create and run evaluations",
       description:
-        "Create evaluations and start benchmarks. Running a benchmark calls providers and spends money.",
+        "Create evaluations, start benchmarks and fork text requests. Running a benchmark or fork calls providers and spends money.",
       sensitive?: true
     }
   ]

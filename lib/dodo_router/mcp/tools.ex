@@ -37,6 +37,7 @@ defmodule DodoRouter.MCP.Tools do
       "Exact ID from the proxy request’s X-Dodo-User-Id header. Pass null for untagged traffic. Omit for every user."
   }
 
+  @trace_tools DodoRouter.Traces.Tools.names()
   @definitions [
     %{
       name: "get_guide",
@@ -71,10 +72,22 @@ defmodule DodoRouter.MCP.Tools do
         "type" => "object",
         "properties" => %{
           "router" => @router_arg,
-          "limit" => %{"type" => "integer", "description" => "Max 100. Defaults to 20."},
-          "status" => %{"type" => "string", "description" => "success, fallback or error."},
-          "model" => %{"type" => "string", "description" => "Filter by served model."},
-          "provider" => %{"type" => "string", "description" => "Filter by serving provider."},
+          "limit" => %{
+            "type" => "integer",
+            "description" => "Max 100. Defaults to 20."
+          },
+          "status" => %{
+            "type" => "string",
+            "description" => "success, fallback or error."
+          },
+          "model" => %{
+            "type" => "string",
+            "description" => "Filter by served model."
+          },
+          "provider" => %{
+            "type" => "string",
+            "description" => "Filter by serving provider."
+          },
           "end_user_id" => @end_user_arg,
           "session_id" => %{
             "type" => "string",
@@ -109,7 +122,10 @@ defmodule DodoRouter.MCP.Tools do
         "type" => "object",
         "properties" => %{
           "router" => @router_arg,
-          "limit" => %{"type" => "integer", "description" => "Max 100. Defaults to 20."},
+          "limit" => %{
+            "type" => "integer",
+            "description" => "Max 100. Defaults to 20."
+          },
           "hours" => %{
             "type" => "integer",
             "description" => "Only sessions with activity in the last N hours; omit for all."
@@ -154,7 +170,10 @@ defmodule DodoRouter.MCP.Tools do
         "type" => "object",
         "properties" => %{
           "router" => @router_arg,
-          "limit" => %{"type" => "integer", "description" => "Max 100. Defaults to 20."}
+          "limit" => %{
+            "type" => "integer",
+            "description" => "Max 100. Defaults to 20."
+          }
         }
       }
     },
@@ -172,7 +191,10 @@ defmodule DodoRouter.MCP.Tools do
         "required" => ["id"],
         "properties" => %{
           "router" => @router_arg,
-          "id" => %{"type" => "string", "description" => "Recording id from list_recordings."}
+          "id" => %{
+            "type" => "string",
+            "description" => "Recording id from list_recordings."
+          }
         }
       }
     },
@@ -288,7 +310,10 @@ defmodule DodoRouter.MCP.Tools do
         "required" => ["id", "side"],
         "properties" => %{
           "router" => @router_arg,
-          "id" => %{"type" => "string", "description" => "Turn log ID or request ID."},
+          "id" => %{
+            "type" => "string",
+            "description" => "Turn log ID or request ID."
+          },
           "side" => %{"type" => "string", "enum" => ["input", "output"]}
         }
       }
@@ -356,9 +381,33 @@ defmodule DodoRouter.MCP.Tools do
         # Either a full definition, or a clone: from_eval_id carries every
         # missing field over from the source evaluation.
         "anyOf" => [
-          %{"required" => ["request_log_id", "name", "criteria", "judge", "candidates"]},
-          %{"required" => ["request_log_ids", "name", "criteria", "judge", "candidates"]},
-          %{"required" => ["recording_id", "name", "criteria", "judge", "candidates"]},
+          %{
+            "required" => [
+              "request_log_id",
+              "name",
+              "criteria",
+              "judge",
+              "candidates"
+            ]
+          },
+          %{
+            "required" => [
+              "request_log_ids",
+              "name",
+              "criteria",
+              "judge",
+              "candidates"
+            ]
+          },
+          %{
+            "required" => [
+              "recording_id",
+              "name",
+              "criteria",
+              "judge",
+              "candidates"
+            ]
+          },
           %{"required" => ["from_eval_id"]}
         ],
         "properties" => %{
@@ -487,7 +536,10 @@ defmodule DodoRouter.MCP.Tools do
                 "the better-or-equal move in N% of decisions\"). Requires every source log to " <>
                 "have a stored, extractable response."
           },
-          "run" => %{"type" => "boolean", "description" => "Start the benchmark now."},
+          "run" => %{
+            "type" => "boolean",
+            "description" => "Start the benchmark now."
+          },
           "include_incumbent" => %{
             "type" => "boolean",
             "description" =>
@@ -607,7 +659,10 @@ defmodule DodoRouter.MCP.Tools do
           "id" => %{"type" => "string"},
           "include" => %{
             "type" => "array",
-            "items" => %{"type" => "string", "enum" => ["runs", "criteria", "attempts"]},
+            "items" => %{
+              "type" => "string",
+              "enum" => ["runs", "criteria", "attempts"]
+            },
             "description" =>
               "Extra sections beyond the polling default: \"runs\" for per-run detail " <>
                 "with output previews and log ids, \"criteria\" for the rubric text, " <>
@@ -617,6 +672,8 @@ defmodule DodoRouter.MCP.Tools do
       }
     }
   ]
+
+  @definitions @definitions ++ DodoRouter.Traces.Tools.definitions()
 
   @doc "Tool definitions in MCP `tools/list` shape."
   def list(%Principal{} = principal) do
@@ -724,6 +781,9 @@ defmodule DodoRouter.MCP.Tools do
   # prose whose value is in the argument it makes — "include the incumbent or
   # you have no baseline" is not a parameter, and shredding it into a schema
   # would leave the caller with the parts and not the point.
+  defp run(name, principal, args) when name in @trace_tools,
+    do: DodoRouter.Traces.Tools.call(name, principal, args)
+
   defp run("get_guide", _principal, _args), do: {:ok, %{guide: @guide}}
 
   defp run("list_routers", principal, _args) do

@@ -67,10 +67,10 @@ Review the requested permissions on the consent screen. Clear any permissions th
 | Permission | What the agent can do |
 | --- | --- |
 | `logs:read` | Inspect request metadata, token usage, cost, latency and status. |
-| `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks candidate output previews in evaluation results. |
+| `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks application event attributes, transcripts and candidate output previews in evaluation results. |
 | `logs:read_audio` | Download saved Gemini Live microphone and reply audio or synthesized speech with `get_audio` when paired with `logs:read`. This permission starts unchecked. |
 | `evals:read` | List candidate models and prices, and read evaluation setups, scores, rankings and judge feedback. |
-| `evals:write` | Create, run, retry and cancel evaluations. Running or retrying a benchmark calls providers and can incur charges. |
+| `evals:write` | Create, run, retry and cancel evaluations or run paid model forks. Running or retrying a benchmark calls providers and can incur charges. |
 
 For a spend report, grant `logs:read`. To compare models on a logged request, add `evals:read` and `evals:write`. Grant `logs:read_bodies` when the agent also needs to inspect the text your application sent or received.
 
@@ -89,6 +89,14 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_guide` | The full evaluation workflow, in prose. **An agent should read this first.** | — |
 | `list_routers` | Every router this connection reaches | — |
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
+| `list_conversations` | Search shared session IDs, names and routers with `q` | `logs:read` |
+| `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
+| `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
+| `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |
+| `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
+| `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
+| `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
+| `fork_session` | Recompute selected text requests on one candidate model. Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
 | `get_spend` | Spend grouped by served model or application user over a window | `logs:read` |
@@ -119,6 +127,14 @@ The result includes request count, tokens, actual cost and list-price cost. Use 
 Most tools take an optional `router` slug. It is optional when your connection reaches exactly one router and required when it reaches several — rather than silently picking one.
 
 Call `get_guide` before starting a benchmark. By default, `create_eval` adds the model that served each source when its key is available. Check the resulting candidates for a baseline, inspect `rubric_feedback`, and use `list_cost_usd` to compare subscription and metered keys. [Walk through a model comparison](/docs/evaluations/).
+
+## Investigate a conversation across routers
+
+Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
+
+Use `offset` and `limit` for event lists. The default is 50 and the maximum is 100. Continue from `next_offset` until null. A `truncated` trace is incomplete. The timeline shows event names, IDs and times. To inspect transcripts, tool arguments or application attributes, also grant `logs:read_bodies`. Use an event’s router slug and log ID with `get_log` or `get_audio`.
+
+To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
 
 ## Seeing what an agent did
 
