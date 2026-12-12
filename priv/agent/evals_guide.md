@@ -120,8 +120,12 @@ pronunciation or voice quality.
 
 For speech, use the `speech` request with provider `elevenlabs`.
 `response_body` reports voice, first_audio_ms, generated duration_ms, bytes,
-chunks and status. The list estimate is separate from actual cost. Send
-`X-Dodo-Capture-Audio: output` on the synthesis request for a preview.
+chunks and status. Read request_body.voice_settings and response_body.provider_request_id
+with body access. The synthesis timeline includes output_format, characters (input
+graphemes) and character_cost (reported provider units, possibly unknown even on
+success). A cancelled request may still incur costs. Correlate device playback and
+discard events with the DodoRouter request ID to measure waste. The list estimate is separate from actual cost. Send
+`X-Dodo-Capture-Audio: output` on a pcm_24000 synthesis request for a preview.
 Playback requires separate device evidence. Synthesis is ineligible for chat replay.
 
 Recording is off by default. The Gemini client opts in at connection time

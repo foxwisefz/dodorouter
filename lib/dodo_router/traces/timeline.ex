@@ -172,7 +172,7 @@ defmodule DodoRouter.Traces.Timeline do
           },
           Map.take(
             body,
-            ~w(voice bytes chunks duration_ms characters character_cost first_audio_ms)
+            ~w(voice output_format bytes chunks duration_ms characters character_cost first_audio_ms)
           )
         )
     }

@@ -52,6 +52,8 @@ Append these paths to `DODO_ROUTER_URL`. Each uses the router API key.
 | POST | `/v1/chat/completions` | Send a conversation in OpenAI format. [Chat Completions](/docs/api/chat-completions/) |
 | POST | `/v1/messages` | Send Anthropic messages and content blocks. [Messages](/docs/api/messages/) |
 | POST | `/v1/messages/count_tokens` | Size an Anthropic prompt. [Count input tokens](/docs/api/messages/#count-input-tokens) |
+| POST | `/v1/audio/speech` | [Stream ElevenLabs speech](/docs/api/speech/) with per-request settings and usage. |
+| POST | `/v1/audio/speech/cancel` | [Interrupt active synthesis](/docs/api/speech/#interrupt-a-live-request) by cancellation UUID. |
 | POST | `/v1/responses` | Send text or typed input items. [Responses](/docs/api/responses/) |
 | GET (WebSocket upgrade) | `/v1/realtime` | Exchange live audio with an OpenAI Realtime model. [Realtime audio](/docs/api/realtime/) |
 | GET (WebSocket upgrade) | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | Stream speech with the Google Gen AI SDK. [Gemini Live audio](/docs/api/gemini-live/) |
