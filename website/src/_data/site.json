@@ -1,7 +1,7 @@
 {
   "name": "DodoRouter",
-  "title": "DodoRouter — Your AI calls, in plain sight.",
-  "description": "Route LLM requests between providers, trace every attempt, and see the cost of an entire task. Compare models on your own traffic before you switch.",
+  "title": "DodoRouter — Your traffic is your benchmark.",
+  "description": "Replay requests from your app on other AI models. Compare answers, quality scores and costs, switch routes, and check that quality holds in production.",
   "url": "https://www.dodorouter.com",
   "socialImage": "/assets/images/summit-share.jpg",
   "socialImageAlt": "A dodo overlooks a winding river in the blue mountains."

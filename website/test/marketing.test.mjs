@@ -87,12 +87,12 @@ test("the landing page states the monthly hosted price and names the self-hostin
   assert.match(text, /O['’]Saasy/i);
 });
 
-test("the hero links directly to signup and the trace example", () => {
+test("the hero links directly to signup and the replay example", () => {
   const hero = landing.match(/<main\b[^>]*>([\s\S]*?)<\/section>/i)?.[1];
   assert.ok(hero, "Expected a hero in the main landmark");
   const urls = links(hero, "/").map(url => url.href);
   assert.ok(urls.includes(registration), "Hero signup link");
-  assert.ok(urls.includes(origin + "/#features"), "Hero trace link");
+  assert.ok(urls.includes(origin + "/#features"), "Hero replay link");
 });
 
 test("both trace scenarios have native controls, labels and rendered outcomes", () => {
@@ -132,9 +132,9 @@ test("the compact navigation opens natively and includes the desktop destination
 
 test("home connects routing, session cost and model quality", () => {
   const text = landing.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(text, /Your AI calls, in plain sight/);
+  assert.match(text, /Your traffic is your benchmark/);
   assert.match(text, /Example session · Coding agent/);
-  assert.match(text, /Try a cheaper model/);
+  assert.match(text, /The 4¢ fix/);
   assert.ok(landing.includes('/docs/dashboard/#sessions-recordings'));
 });
 
@@ -146,6 +146,27 @@ test("the example bill reconciles with the trace and the replay baseline", () =>
   assert.equal(Math.round(cents[7] / 142 * 100), 37);
   assert.equal(cents[9], 13);
   assert.match(landing, /Call 8 of 12/);
-  assert.match(landing, /90 \/ 100<\/td><td>\$0.13/);
-  assert.match(landing, /40 \/ 100<\/td><td>\$0.04/);
+  assert.match(landing, /Current model\s*<strong>13¢/);
+});
+
+test("a replay precedes setup and keeps the three integration roles distinct", () => {
+  assert.doesNotMatch(landing, /Works with/i);
+  assert.ok(landing.indexOf('id="features"') < landing.indexOf('id="analytics"'));
+  for (const id of ["baseline", "shortcut", "fix"]) {
+    assert.ok(landing.includes('aria-controls="' + id + '-answer"'));
+    assert.ok(landing.includes('id="' + id + '-answer"'));
+  }
+  assert.ok(landing.includes("assert_equal 0"));
+  assert.ok(landing.includes("54% less"));
+  for (const href of ["api/sdks", "integrations/claude-code", "integrations/codex-cli", "agent-access"]) {
+    assert.ok(landing.includes('href="/docs/' + href + '/"'));
+  }
+});
+
+test("each demo control has a unique label target on the page", () => {
+  const ids = [...landing.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
+  for (const [, target] of landing.matchAll(/<label for="([^"]+)"/g)) {
+    assert.equal(ids.filter(id => id === target).length, 1, target);
+    assert.ok([...landing.matchAll(/<input\b[^>]*\sid="([^"]+)"/g)].some(([, id]) => id === target));
+  }
 });

@@ -6,45 +6,27 @@
          sizes="(max-width: 740px) 170vw, 100vw" width="1983" height="793"
          fetchpriority="high" alt="A dodo looking out over a winding river in the blue mountains.">
     <div class="bound">
-      <h1 id="summit-title">Your AI calls,<br><em>in plain sight.</em></h1>
-      <p>Connect your app to DodoRouter. See which model answered, why it switched, and what the whole task cost.</p>
+      <h1 id="summit-title">Your traffic is<br><em>your benchmark.</em></h1>
+      <p>Route your app’s AI calls through DodoRouter. Replay them on other models to see where you can cut costs without losing quality.</p>
       <div class="actions">
-        <a class="primary" href="{{ register }}">Create a router <span aria-hidden="true">→</span></a>
-        <a class="tour" href="#features">Explore a trace <span aria-hidden="true">↓</span></a>
+        <a class="primary" href="#features">Try a replay <span aria-hidden="true">↓</span></a>
+        <a class="tour" href="{{ register }}">Create a router <span aria-hidden="true">→</span></a>
       </div>
     </div>
   </section>
 
-  <nav class="clients" aria-label="Client integration guides">
-    <div class="bound">
-      <span>Works with</span>
-      {% for name, path in [["Claude Code","integrations/claude-code"],["Codex CLI","integrations/codex-cli"],["OpenCode","integrations/opencode"],["Forge","integrations/forge"],["OpenAI SDK","api/sdks"]] %}
-        <a href="/docs/{{ path }}/">{{ name }}</a>
-      {% endfor %}
-    </div>
-  </nav>
-
   <div id="how-it-works">
-    <section id="features" class="bound chapter">
-      <div class="story">
-        <p class="eyeline">Automatic fallback</p>
-        <h2>Your first model<br>hit a limit.<br><em>Your agent kept going.</em></h2>
-        <p>Choose your models in order. If the first provider hits a rate limit, DodoRouter tries the next model automatically.</p>
-        <p>Open the trace to see each attempt, how long it took, and what reached the provider.</p>
-        <a class="more" href="/docs/investigate/">Read a request trace</a>
-      </div>
-      {% include "marketing-trace.njk" %}
-    </section>
+    {% include "marketing-replay.njk" %}
 
     <section id="analytics" class="night">
       <div class="bound">
         <div class="cost-intro">
           <div>
             <p class="eyeline">Session costs</p>
-            <h2>One fix. Twelve calls.<br><em>Where did $1.42 go?</em></h2>
+            <h2>The patch cost 13¢.<br><em>The fix cost $1.42.</em></h2>
           </div>
           <div>
-            <p>Your coding agent read files, ran tests, and tried again. See what each step cost, right down to the moment the entire test log landed in the prompt.</p>
+            <p>Saving 54% on the patch cuts just 7¢ from the task. Look at call 8. Sending the entire test log to the model cost 52¢. What if you sent just the failing lines?</p>
             <a class="more" href="/docs/dashboard/#sessions-recordings">Explore sessions</a>
           </div>
         </div>
@@ -62,58 +44,52 @@
               </div>
             {% endfor %}
           </fieldset>
-          <p>Call 8 alone accounted for 37% of the estimated bill.</p>
+          <p>Call 8 accounted for 37% of the bill. Replay a shorter log as a prompt variant to measure the difference.</p>
         </figure>
-        <aside class="agent">
-          <div>
-            <p class="eyeline">Ask your agent</p>
-            <blockquote>“Which tool used the most tokens in this session?”</blockquote>
-          </div>
-          <div>
-            <p>Connect your coding agent over MCP. Give it permission to inspect the session and it can break down the bill right in your editor.</p>
-            <a class="more" href="/docs/agent-access/">Connect an agent</a>
-          </div>
-        </aside>
       </div>
     </section>
 
-    <section class="bound chapter compare" id="evaluations">
+    <section id="request-trace" class="bound chapter">
       <div class="story">
-        <p class="eyeline">Model evaluations</p>
-        <h2>Try a cheaper model.<br><em>Will it catch the bug?</em></h2>
-        <p>Replay a real request on another model before you change your route. Choose a judge, define what a good answer looks like, and compare the results with your current model.</p>
-        <p>Found a winner? Switch the route, spot-check live answers, and revert if quality slips.</p>
-        <a class="more" href="/docs/evaluations/">Run a comparison</a>
+        <p class="eyeline">Automatic fallback</p>
+        <h2>Your first model<br>hit a limit.<br><em>Your agent kept going.</em></h2>
+        <p>Two calls before the patch, the first provider hit a rate limit. DodoRouter tried the next model in the order you chose. Your customer got an answer.</p>
+        <p>Open the trace to see each attempt, how long it took, and what reached the provider.</p>
+        <a class="more" href="/docs/investigate/">Read a request trace</a>
       </div>
-      <figure class="sheet">
-        <figcaption class="spec">Example evaluation · Call 10</figcaption>
-        <h3>“Fix the failing checkout test.”</h3>
-        <p>Does the patch fix checkout without weakening the test?</p>
-        <table>
-          <thead><tr><th>Model</th><th>Judge score</th><th>Est. cost</th></tr></thead>
-          <tbody>
-            <tr><th>Current</th><td>90 / 100</td><td>$0.13</td></tr>
-            <tr><th>Candidate</th><td>40 / 100</td><td>$0.04</td></tr>
-          </tbody>
-        </table>
-        <p class="verdict"><strong>Judge feedback</strong>The cheaper model made the test pass by removing the assertion that caught the bug.</p>
-      </figure>
+      {% include "marketing-trace.njk" %}
     </section>
+
   </div>
 
   <section id="providers" class="connect">
-    <div class="bound chapter">
-      <div class="story">
-        <p class="eyeline">Integrations</p>
-        <h2>Keep your tools.<br><em>Change the address.</em></h2>
-        <p>Bring your provider keys. Set your client’s base URL and key to the ones from your router. Change models from the dashboard whenever you like.</p>
-        <a class="more" href="/docs/quickstart/">Send your first request</a>
+    <div class="bound">
+      <p class="eyeline">Setup</p>
+      <h2>Where do your <em>AI calls start?</em></h2>
+      <div class="paths">
+        <article>
+          <h3>In the product you build</h3>
+          <p>Keep your SDK or custom agent. Point it at your router URL and use your router key. Your app sends requests as usual. You can now trace, replay, and reroute them.</p>
+          <a class="more" href="/docs/api/sdks/">Connect your app</a>
+          <p><a href="/docs/quickstart/">First request</a> · <a href="/docs/providers/">Supported providers</a> · <a href="/docs/api/gemini-live/">Voice</a></p>
+        </article>
+        <article>
+          <h3>In a coding tool you use</h3>
+          <p>Want to understand your own coding sessions? Set the router URL and key in your tool instead. See how much it spent fixing a bug, even if you never touch your app’s code.</p>
+          <a class="more" href="/docs/integrations/claude-code/">Connect Claude Code</a>
+          <p><a href="/docs/integrations/codex-cli/">Codex CLI</a> · <a href="/docs/integrations/opencode/">OpenCode</a> · <a href="/docs/integrations/forge/">Forge</a></p>
+        </article>
       </div>
-      <div class="guides">
-        {% for name, detail, path in [["Coding agents","Claude Code","integrations/claude-code"],["Client libraries","Python & Node.js","api/sdks"],["Model providers","OpenAI, Anthropic, Gemini and more","providers"],["Voice","Gemini Live","api/gemini-live"],["MCP","Give your agent access to evaluations","agent-access"]] %}
-          <a href="/docs/{{ path }}/"><strong>{{ name }}</strong><span>{{ detail }}</span></a>
-        {% endfor %}
-      </div>
+      <aside class="agent">
+        <div>
+          <p class="eyeline">Optional · Agent access over MCP</p>
+          <blockquote>“Take our most expensive request from yesterday. Could a cheaper model handle it?”</blockquote>
+        </div>
+        <div>
+          <p>Give your coding agent permission to inspect your app’s traffic and run comparisons. It can bring the answers, scores, and prices back to your editor. Its own model calls can stay exactly where they are.</p>
+          <a class="more" href="/docs/agent-access/">Give an agent access</a>
+        </div>
+      </aside>
     </div>
   </section>
 
