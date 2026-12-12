@@ -1,8 +1,108 @@
 defmodule DodoRouter.Logs.SessionInsights do
   @moduledoc "Bounded display data for a session. Never sends the conversation to a model."
   alias DodoRouter.{Accounts.Scope, Repo}
-  alias DodoRouter.Logs.RequestLog
+  alias DodoRouter.Logs.{CacheRegression, RequestLog, VoiceClip}
   import Ecto.Query
+
+  # Keep display text out of the shared list_sessions query used by MCP.
+  # Reuse the chronological cache scan for activity, model and error counts.
+  def overviews(%Scope{user: user}, %{user_id: owner} = router, session_ids, previews?)
+      when owner == user.id do
+    groups =
+      from(l in RequestLog,
+        as: :turn,
+        where: l.router_id == ^router.id and l.session_id in ^session_ids,
+        order_by: [asc: l.inserted_at, asc: l.id],
+        select: %{
+          id: l.id,
+          session_id: l.session_id,
+          inserted_at: l.inserted_at,
+          status: l.status,
+          prompt_tokens: l.prompt_tokens,
+          cache_read_tokens: l.cache_read_tokens,
+          cache_write_tokens: l.cache_write_tokens,
+          final_provider: l.final_provider,
+          final_model: l.final_model,
+          call_type: l.call_type,
+          end_user_id: l.end_user_id,
+          audio: exists(from c in VoiceClip, where: c.log_id == parent_as(:turn).id, select: 1)
+        }
+      )
+      |> Repo.all()
+      |> Enum.group_by(& &1.session_id)
+
+    excerpts = if previews?, do: excerpts(router, groups), else: %{}
+
+    Map.new(groups, fn {id, logs} ->
+      latest = List.last(logs)
+
+      {id,
+       %{
+         preview: excerpts[id],
+         model: latest.final_model,
+         caller: latest.end_user_id,
+         type: latest.call_type,
+         audio?: Enum.any?(logs, & &1.audio),
+         errors: Enum.count(logs, &(&1.status == "error")),
+         span: DateTime.diff(latest.inserted_at, hd(logs).inserted_at),
+         regressed?: match?({:regressed, _}, CacheRegression.classify(logs))
+       }}
+    end)
+  end
+
+  # Sample the opening turns (a greeting may come first) and the latest one.
+  # Only fetch the side used for the excerpt. Skip oversized or malformed JSON.
+  defp excerpts(router, groups) do
+    ids =
+      Enum.flat_map(groups, fn {_, logs} ->
+        Enum.map(Enum.take(logs, 3) ++ [List.last(logs)], & &1.id)
+      end)
+
+    from(l in RequestLog,
+      where: l.router_id == ^router.id and l.id in ^ids,
+      order_by: [asc: l.inserted_at, asc: l.id],
+      select: %{
+        session_id: l.session_id,
+        call_type: l.call_type,
+        final_provider: l.final_provider,
+        request_body:
+          fragment(
+            "CASE WHEN ? IS DISTINCT FROM 'realtime' AND octet_length(?) <= 131072 THEN ? END",
+            l.call_type,
+            l.request_body,
+            l.request_body
+          ),
+        response_body:
+          fragment(
+            "CASE WHEN ? = 'realtime' AND octet_length(?) <= 393216 THEN ? END",
+            l.call_type,
+            l.response_body,
+            l.response_body
+          )
+      }
+    )
+    |> Repo.all()
+    |> Enum.group_by(& &1.session_id)
+    |> Map.new(fn {id, logs} ->
+      inputs = logs |> Enum.map(&prompt/1) |> Enum.reject(&is_nil/1)
+
+      text =
+        Enum.find(inputs, &(String.length(&1) >= 16)) || List.first(inputs) ||
+          Enum.find_value(logs, &spoken_reply/1)
+
+      {id,
+       text && text |> String.slice(0, 160) |> String.replace(~r/\s+/u, " ") |> :binary.copy()}
+    end)
+  end
+
+  defp spoken_reply(%{call_type: "realtime"} = log) do
+    if reply = transcript(decode(log.response_body), "output") do
+      speaker = if log.final_provider == "google", do: "Gemini", else: "Assistant"
+      speaker <> " · " <> reply
+    end
+  end
+
+  defp spoken_reply(_), do: nil
 
   # Fetch only the first request for a local title. Never persist a prompt in the
   # session name, page title, navigation, API response or browser storage.

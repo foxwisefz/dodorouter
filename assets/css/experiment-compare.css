@@ -1,0 +1,65 @@
+.ec {
+  --ec-rule: color-mix(in srgb, var(--color-base-content) 12%, transparent);
+  --ec-marker: 0%;
+  border: 1px solid var(--ec-rule);
+  border-radius: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  background: var(--color-base-100);
+  margin-block: 1rem;
+  min-width: 0;
+}
+.ec [data-rows] { padding-top: .25rem; }
+.ec [data-side][aria-pressed=true] {
+  background: var(--color-base-content);
+  color: var(--color-base-100);
+}
+.ec .ec-ruler { position: relative; height: 1rem; font-size: .65rem; font-variant-numeric: tabular-nums; opacity: .75; }
+.ec .ec-ruler span { position: absolute; border-left: 1px solid var(--ec-rule); padding-left: .15rem; }
+.ec .ec-title { font-size: .75rem; font-weight: 600; margin: .55rem 0 .3rem; overflow-wrap: anywhere; }
+.ec .ec-track {
+  position: relative;
+  border-radius: .5rem;
+  background: repeating-linear-gradient(90deg, var(--ec-rule) 0 1px, transparent 1px 10%), var(--color-base-200);
+  cursor: crosshair;
+}
+.ec .ec-track::after {
+  position:absolute;
+  content: "";
+  top:-3px;
+  bottom:-3px;
+  left: var(--ec-marker);
+  width: 2px;
+  background: var(--color-base-content);
+  pointer-events:none;
+  box-shadow: 0 0 0 1px var(--color-base-100);
+}
+.ec .ec-event {
+  height: 1.25rem;
+  position:absolute;
+  text-align: left;
+  cursor:pointer;
+  border-radius:.35rem;
+  background: color-mix(in srgb, var(--ink) 16%, var(--color-base-100));
+  border: 0;
+  color: var(--color-base-content);
+  padding-inline: 7px;
+  font-size:.7rem;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  transition:filter .12s;
+}
+.ec .ec-event::before {
+  content: "";
+  position:absolute;
+  left:var(--at);
+  top:0;
+  bottom:0;
+  width:3px;
+  background:var(--ink);
+}
+.ec .ec-event:hover, .ec .ec-event:focus-visible { filter:brightness(.9); outline:1px solid var(--ink); }
+.ec .ec-detail { max-height:14rem; overflow:auto; background:var(--color-base-200); padding:.7rem; border-radius:.55rem; overflow-wrap:anywhere; font-size:.8rem; }
+.ec th, .ec td { padding:.45rem 0; border-bottom:1px solid var(--ec-rule); }
+.ec th { font-size:.75rem; font-weight:500; }
+.ec .ec-change { font-weight:600; color: var(--color-primary); }

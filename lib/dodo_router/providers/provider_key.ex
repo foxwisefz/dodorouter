@@ -30,7 +30,7 @@ defmodule DodoRouter.Providers.ProviderKey do
     provider_key
     |> cast(attrs, [:provider_slug, :label, :user_id])
     |> validate_required([:provider_slug])
-    |> validate_inclusion(:provider_slug, Registry.provider_slugs())
+    |> validate_inclusion(:provider_slug, provider_slugs())
     |> validate_length(:label, max: 100)
     |> unique_constraint([:user_id, :key_ref])
     |> foreign_key_constraint(:user_id)
@@ -55,7 +55,7 @@ defmodule DodoRouter.Providers.ProviderKey do
     |> put_change(:user_id, user_id)
     |> put_change(:key_ref, key_ref)
     |> validate_required([:provider_slug, :user_id])
-    |> validate_inclusion(:provider_slug, Registry.provider_slugs())
+    |> validate_inclusion(:provider_slug, provider_slugs())
     |> validate_length(:label, max: 100)
     |> unique_constraint([:user_id, :key_ref])
     |> unique_constraint([:user_id, :provider_slug, :label],
@@ -73,7 +73,19 @@ defmodule DodoRouter.Providers.ProviderKey do
     :crypto.strong_rand_bytes(8) |> Base.url_encode64(padding: false)
   end
 
-  def provider_slugs, do: Registry.provider_slugs()
+  # Speech connections are credentials, not chat adapters or fallback steps.
+  def provider_slugs, do: Enum.sort(["elevenlabs" | Registry.provider_slugs()])
+
+  def connection_info do
+    Map.put(Registry.provider_info(), "elevenlabs", %{
+      name: "ElevenLabs",
+      color: "slate",
+      short: "Streaming speech synthesis. Assign this connection in Edit Router.",
+      key_generation_url: "https://elevenlabs.io/app/developers/api-keys",
+      oauth_config: nil,
+      endpoint: "https://api.elevenlabs.io/v1"
+    })
+  end
 
   @doc """
   Returns the base API endpoint URL for a provider slug.
@@ -83,6 +95,7 @@ defmodule DodoRouter.Providers.ProviderKey do
   @doc """
   Returns display info for a provider slug.
   """
+  def display_info("elevenlabs"), do: %{name: "ElevenLabs", provider: "elevenlabs"}
   def display_info(key_slug), do: Registry.display_info(key_slug)
 
   @doc """

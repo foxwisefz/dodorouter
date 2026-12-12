@@ -26,7 +26,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       Logs.subscribe_to_logs(router.id)
     end
 
-    provider_keys = Providers.list_provider_keys(socket.assigns.current_user)
+    provider_keys = Providers.list_model_keys(socket.assigns.current_user)
 
     # Requests already in flight have no request_logs row yet, and their
     # :log_pending broadcast fired before this LiveView existed — merge them
@@ -334,7 +334,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     socket
     |> assign(:router, router)
     |> assign(:history, RoutingVersion.history(scope, router.id))
-    |> assign(:provider_keys, Providers.list_provider_keys(scope.user))
+    |> assign(:provider_keys, Providers.list_model_keys(scope.user))
     |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
     |> assign(:draft, nil)
     |> show_steps(router.routing_steps)
@@ -1494,7 +1494,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   defp step_slug_options do
-    DodoRouter.Providers.ProviderKey.provider_slugs()
+    Registry.provider_slugs()
     |> Enum.reject(&(&1 == "test_provider"))
   end
 

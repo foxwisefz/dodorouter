@@ -21,6 +21,10 @@ defmodule DodoRouter.Providers do
     |> Repo.all()
   end
 
+  def list_model_keys(user) do
+    user |> list_provider_keys() |> Enum.reject(&(&1.provider_slug == "elevenlabs"))
+  end
+
   @doc """
   Lists provider keys for a user, grouped by provider_slug.
   """

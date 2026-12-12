@@ -1,0 +1,16 @@
+{
+  "mode": "deterministic",
+  "overrides": {"cancel_on_speech": false},
+  "trace": {
+    "session_id": "bedtime",
+    "duration_ms": 7300,
+    "events": [
+      {"id":"a","offset_ms":0,"name":"story.requested","track":"application"},
+      {"id":"b","offset_ms":3000,"name":"speech.detected","track":"microphone"},
+      {"id":"c","offset_ms":3000,"name":"story.generation.cancelled","track":"writing"},
+      {"id":"d","offset_ms":4000,"name":"story.requested","track":"application"},
+      {"id":"e","offset_ms":6800,"name":"story.sentence.ready","track":"writing"},
+      {"id":"f","offset_ms":7300,"name":"playback.started","track":"playback"}
+    ]
+  }
+}

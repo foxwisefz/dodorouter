@@ -33,6 +33,10 @@ Keep the page open to follow **Inspect failure** or **View trace** directly to y
 
 [Review routing changes](/docs/routing-changes/) before choosing **Apply changes**. You can add, edit and reorder routing steps here, choose the key for each step, and configure context-overflow behavior. When you change a step's provider or plan, check the key shown for that selection. If you have no matching key, setup points you back to Provider connections.
 
+### Enable narration
+
+Add ElevenLabs under **Provider connections** and select it under **Edit Router → Speech synthesis**. Your app can now [stream speech](/docs/api/speech/) without adding a chat step. Choose **Off** to disable narration for this router.
+
 ## Providers
 
 Open **Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
@@ -77,7 +81,25 @@ For an unnamed session, the detail page uses a short excerpt of the first reques
 
 Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
 
-Open a router and choose **Sessions** to see the requests, tokens, cost and latency of a conversation or job. Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
+### Follow a conversation across routers
+
+Select **Sessions** in the sidebar to see **Conversations**. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
+
+Open a conversation and press Play. Scrub, zoom or mute individual tracks. Select an event to see its parent, cause and linked request when available. Click a gap or drag on the ruler to see the requests active in the interval. Costs count each overlapping request in full. **New activity** lets you refresh without moving the playhead during inspection.
+
+Use **Device reconstruction** to listen to [reported playback segments](/docs/api/events/#listen-to-a-device-reconstruction). Source clips follow first-chunk arrival times with continuous audio inside a clip. Older clip positions are approximate. First device playback measures from the earliest visible event. Device clocks must be synchronized with the server for reliable comparisons.
+
+The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
+
+**Conversations → Experiments** lists saved text runs and [external application comparisons](/docs/elixir-replay/), offers paid batch comparisons and opens [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+
+### Inspect a single router
+
+Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the latest model and caller ID when supplied. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+
+A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
+
+Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
 Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
 

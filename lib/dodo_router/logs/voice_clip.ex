@@ -8,6 +8,8 @@ defmodule DodoRouter.Logs.VoiceClip do
   schema "gemini_voice_clips" do
     field :log_id, :binary_id, primary_key: true
     field :side, :string, primary_key: true
+    field :started_at_ms, :integer
+    field :duration_ms, :integer
     field :wav, :binary, redact: true
   end
 

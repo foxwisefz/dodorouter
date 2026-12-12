@@ -14,6 +14,7 @@ defmodule DodoRouter.Models.Sync do
   # models.dev keys Moonshot under "moonshotai" — a bare "moonshot" key
   # doesn't exist there and silently dropped every Kimi model.
   @provider_slug_map %{
+    "elevenlabs" => "elevenlabs",
     "anthropic" => "anthropic",
     "openai" => "openai",
     "google" => "google",

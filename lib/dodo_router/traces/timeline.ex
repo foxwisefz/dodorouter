@@ -1,0 +1,319 @@
+defmodule DodoRouter.Traces.Timeline do
+  @moduledoc "A router-independent projection of recorded requests, media and application evidence."
+  import Ecto.Query
+  alias DodoRouter.{Accounts.Scope, Logs.RequestLog, Logs.VoiceClip, Repo, Routers.Router}
+  alias DodoRouter.Traces.{Event, Headers}
+
+  @max_requests 500
+  @max_events 2000
+  @tracks ~w(microphone model tools writing synthesis playback application)
+
+  def fetch(%Scope{user: user}, session_id, opts \\ []) do
+    routers =
+      Repo.all(from r in Router, where: r.user_id == ^user.id, select: {r.id, r.slug})
+      |> Map.new()
+
+    allowed = Keyword.get(opts, :router_ids, Map.keys(routers))
+    ids = Map.keys(Map.take(routers, allowed))
+    bodies = Keyword.get(opts, :bodies, true)
+
+    logs =
+      Repo.all(
+        from l in RequestLog,
+          where: l.router_id in ^ids and l.session_id == ^session_id,
+          order_by: [asc: l.inserted_at, asc: l.id],
+          limit: @max_requests + 1,
+          select: %{
+            id: l.id,
+            request_id: l.request_id,
+            router_id: l.router_id,
+            session_name: l.session_name,
+            inserted_at: l.inserted_at,
+            call_type: l.call_type,
+            status: l.status,
+            final_provider: l.final_provider,
+            final_model: l.final_model,
+            latency_ms: l.latency_ms,
+            ttfb_ms: l.ttfb_ms,
+            cost: l.estimated_cost_usd,
+            list_cost: l.list_cost_usd,
+            flags: l.truncation_flags,
+            request_headers: l.request_headers,
+            response_body:
+              fragment(
+                "CASE WHEN ? IN ('realtime','speech') AND octet_length(?) <= 524288 THEN ? END",
+                l.call_type,
+                l.response_body,
+                l.response_body
+              )
+          }
+      )
+
+    app =
+      Repo.all(
+        from e in Event,
+          where: e.router_id in ^ids and e.session_id == ^session_id,
+          order_by: [asc: e.occurred_at, asc: e.id],
+          limit: @max_events + 1
+      )
+
+    if logs == [] and app == [] do
+      {:error, "No conversation with this session ID in the available routers."}
+    else
+      truncated =
+        length(logs) > @max_requests or length(app) > @max_events or
+          Enum.any?(logs, fn log ->
+            "timeline_truncated" in (log.flags || []) or
+              (log.call_type == "realtime" and is_nil(log.response_body) and log.status != "error")
+          end)
+
+      logs = Enum.take(logs, @max_requests)
+      app = Enum.take(app, @max_events)
+      clips = clips(Enum.map(logs, & &1.id))
+      by_request = Map.new(logs, &{&1.request_id, &1.id})
+
+      requests =
+        Enum.flat_map(logs, fn l ->
+          log_events(
+            l,
+            routers[l.router_id],
+            Map.get(clips, l.id, []),
+            bodies,
+            Keyword.get(opts, :dashboard, true)
+          )
+        end)
+
+      events =
+        requests ++
+          Enum.map(app, &application_event(&1, routers[&1.router_id], by_request, bodies))
+
+      sorted = Enum.sort_by(events, & &1.offset_ms)
+      origin = hd(sorted).offset_ms
+      normalized = Enum.map(sorted, fn e -> %{e | offset_ms: e.offset_ms - origin} end)
+      duration = Enum.max(Enum.map(normalized, &(&1.offset_ms + &1.duration_ms)))
+
+      {:ok,
+       %{
+         session_id: session_id,
+         name: Enum.find_value(logs, & &1.session_name),
+         started_at: DateTime.from_unix!(origin, :millisecond),
+         duration_ms: duration,
+         routers: Enum.uniq(Enum.map(normalized, & &1.router)),
+         events: normalized,
+         summary: summary(normalized, logs, app),
+         truncated: truncated,
+         next_offset: nil
+       }}
+    end
+  end
+
+  defp clips(ids) do
+    from(c in VoiceClip,
+      where: c.log_id in ^ids,
+      select: %{
+        id: c.log_id,
+        side: c.side,
+        at: c.started_at_ms,
+        length: c.duration_ms,
+        size: fragment("octet_length(?)", c.wav),
+        header: fragment("substring(? from 25 for 4)", c.wav)
+      }
+    )
+    |> Repo.all()
+    |> Enum.group_by(& &1.id)
+  end
+
+  defp log_events(l, router, clips, bodies, dashboard) do
+    headers = Headers.read(l.request_headers)
+
+    body =
+      case Jason.decode(l.response_body || "") do
+        {:ok, obj} when is_map(obj) -> obj
+        _ -> %{}
+      end
+
+    finish = DateTime.to_unix(l.inserted_at, :millisecond)
+
+    track =
+      case headers["x-dodo-track"] do
+        t when t in @tracks -> t
+        _ when l.call_type == "speech" -> "synthesis"
+        _ when l.call_type == "realtime" -> "model"
+        _ -> "writing"
+      end
+
+    base = %{
+      id: l.id,
+      request_id: l.request_id,
+      log_id: l.id,
+      router: router,
+      span_id: headers["x-dodo-span-id"] || l.request_id,
+      parent_span_id: headers["x-dodo-parent-span-id"],
+      cause_id: headers["x-dodo-cause-id"],
+      status: body["status"] || l.status,
+      track: track,
+      name: "request",
+      label: l.final_model || l.call_type || "Request",
+      duration_ms: max(l.latency_ms || 0, 0),
+      offset_ms: finish - max(l.latency_ms || 0, 0),
+      attributes:
+        Map.merge(
+          %{
+            "provider" => l.final_provider,
+            "call_type" => l.call_type,
+            "ttfb_ms" => l.ttfb_ms,
+            "cost_usd" => money(l.cost),
+            "list_cost_usd" => money(l.list_cost),
+            "timing" =>
+              if(l.latency_ms,
+                do: "estimated from log time and latency",
+                else: "first observation through log time"
+              )
+          },
+          Map.take(
+            body,
+            ~w(voice bytes chunks duration_ms characters character_cost first_audio_ms)
+          )
+        )
+    }
+
+    timed =
+      for {item, i} <- Enum.with_index(List.wrap(body["timeline"])),
+          is_map(item),
+          is_binary(item["type"]) do
+        name = item["type"]
+        at = timestamp(item["at"], finish)
+        label = if bodies, do: item["text"] || item["name"] || name, else: name
+
+        lane =
+          case name do
+            "input_transcript" -> "microphone"
+            "tool_" <> _ -> "tools"
+            _ -> "model"
+          end
+
+        %{
+          base
+          | id: "#{l.id}:#{i}",
+            name: name,
+            label: label,
+            offset_ms: at,
+            duration_ms: 0,
+            status: if(name == "turn_completed", do: base.status, else: "observed"),
+            track: lane,
+            parent_span_id: base.span_id,
+            span_id: item["id"],
+            cause_id: nil,
+            attributes: if(bodies, do: Map.drop(item, ~w(type at text offset_ms)), else: %{})
+        }
+      end
+
+    audio =
+      Enum.map(clips, fn c ->
+        length = clip_length(c)
+        first = Enum.find(timed, &(&1.name == "first_reply_audio"))
+
+        at =
+          c.at ||
+            if(c.side == "output" and first != nil, do: first.offset_ms, else: finish - length)
+
+        status = Map.get(body["audio_capture"] || %{}, c.side, "saved")
+
+        event = %{
+          base
+          | id: "#{l.id}:#{c.side}",
+            track: if(c.side == "input", do: "microphone", else: track),
+            name: "audio." <> c.side,
+            label: if(c.side == "input", do: "Microphone", else: "Generated audio"),
+            offset_ms: at,
+            duration_ms: length,
+            span_id: nil,
+            parent_span_id: base.span_id,
+            cause_id: nil,
+            status: status,
+            attributes: %{
+              "side" => c.side,
+              "timing" => if(c.at, do: "first chunk at router", else: "approximate")
+            }
+        }
+
+        if dashboard, do: Map.put(event, :audio_url, "/logs/#{l.id}/audio/#{c.side}"), else: event
+      end)
+
+    start = Enum.reduce(timed ++ audio, base.offset_ms, fn e, acc -> min(acc, e.offset_ms) end)
+    [%{base | offset_ms: start, duration_ms: finish - start} | timed ++ audio]
+  end
+
+  defp timestamp(value, default) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, time, _} -> DateTime.to_unix(time, :millisecond)
+      _ -> default
+    end
+  end
+
+  defp timestamp(_, default), do: default
+
+  defp clip_length(%{length: n}) when is_integer(n), do: n
+
+  defp clip_length(%{header: <<rate::little-32>>, size: n}) when rate > 0 and n > 44,
+    do: round((n - 44) * 500 / rate)
+
+  defp clip_length(_), do: 0
+
+  defp application_event(e, router, by_request, bodies) do
+    duration =
+      case e.attributes["duration_ms"] do
+        n when is_integer(n) and n in 0..86_400_000 -> n
+        _ -> 0
+      end
+
+    %{
+      id: "app:" <> e.id,
+      event_id: e.event_id,
+      name: e.name,
+      label: e.name,
+      request_id: e.request_id,
+      log_id: by_request[e.request_id],
+      router: router,
+      span_id: e.span_id,
+      parent_span_id: e.parent_span_id,
+      cause_id: e.cause_id,
+      offset_ms: DateTime.to_unix(e.occurred_at, :millisecond),
+      duration_ms: duration,
+      track: lane(e.name),
+      status: List.last(String.split(e.name, ".")),
+      attributes: if(bodies, do: e.attributes, else: %{})
+    }
+  end
+
+  defp lane("playback." <> _), do: "playback"
+  defp lane("audio.delivered"), do: "playback"
+  defp lane("audio.synthesized"), do: "synthesis"
+  defp lane("tts." <> _), do: "synthesis"
+  defp lane("synthesis." <> _), do: "synthesis"
+  defp lane("speech." <> _), do: "microphone"
+  defp lane(_), do: "application"
+
+  def interruption?(e),
+    do:
+      e.name in ~w(playback.interrupted playback.discarded tool_call_cancellation) or
+        (e.name == "request" and e.status in ~w(interrupted cancelled)) or
+        String.ends_with?(e.name, [".cancelled", ".canceled", ".interrupted"])
+
+  defp money(nil), do: nil
+  defp money(amount), do: Decimal.to_float(amount)
+
+  defp summary(events, logs, app) do
+    costs = Enum.reject(Enum.map(logs, & &1.cost), &is_nil/1)
+
+    %{
+      requests: length(logs),
+      application_events: length(app),
+      first_playback_ms:
+        Enum.find_value(events, fn e -> if e.name == "playback.started", do: e.offset_ms end),
+      interruptions: Enum.count(events, &interruption?/1),
+      cost_usd: if(costs != [], do: money(Enum.reduce(costs, &Decimal.add/2))),
+      unpriced_requests: length(logs) - length(costs)
+    }
+  end
+end

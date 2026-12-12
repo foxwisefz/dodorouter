@@ -705,7 +705,7 @@ defmodule DodoRouter.Proxy.Adapter do
   # covers replays of stored traffic: a logged request's own key must not
   # resurrect upstream, and replays never re-trigger idempotency because
   # the opt is only ever set by the proxy controllers.
-  @proxy_fulfilled_headers ~w(idempotency-key)
+  @proxy_fulfilled_headers ~w(idempotency-key x-dodo-span-id x-dodo-parent-span-id x-dodo-cause-id x-dodo-track)
 
   # 3b. The client did not send it at all: our own edge (Caddy) added it on the
   # way in, and it discloses the end user's real IP and our internal hostnames.

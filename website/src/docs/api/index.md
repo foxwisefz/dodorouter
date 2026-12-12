@@ -24,6 +24,8 @@ Send the router key as `Authorization: Bearer …` or `x-api-key: …`. The key 
 | OpenAI Responses | `$DODO_ROUTER_URL/v1` | `/responses` |
 | OpenAI Realtime WebSocket | Router root with `wss://` scheme | `/v1/realtime` |
 | Google Gen AI SDK (Gemini Live) | `$DODO_ROUTER_URL`, API version `v1beta` | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
+| [ElevenLabs speech](/docs/api/speech/) | `$DODO_ROUTER_URL/v1` | `/audio/speech` |
+| [Application events](/docs/api/events/) | `$DODO_ROUTER_URL/v1` | `/events` or `/traces` for OTLP JSON |
 | Anthropic Messages | `$DODO_ROUTER_URL` | `/v1/messages` |
 
 Open your router’s **Connect your app** panel to copy the URL and a matching client example. Choose **OpenAI Realtime** or **Gemini Live** for a voice WebSocket, or **Chat audio clips** for audio over Chat Completions. [Run a Python or Node.js example](/docs/api/sdks/).

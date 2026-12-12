@@ -2,7 +2,7 @@ defmodule DodoRouter.Agents.Scopes do
   @moduledoc """
   What an agent credential is allowed to do.
 
-  Request metadata, stored bodies and Gemini Live audio are separate
+  Request metadata, stored bodies and saved audio are separate
   permissions. Reading a transcript does not authorize downloading a voice.
 
   Redaction was considered for that job and rejected: in an LLM proxy the
@@ -23,14 +23,14 @@ defmodule DodoRouter.Agents.Scopes do
       name: "logs:read_bodies",
       label: "Read prompts and responses",
       description:
-        "Stored request and response text, including transcripts. Excludes Gemini Live audio.",
+        "Stored request and response text, including transcripts and application event attributes. Excludes saved audio.",
       sensitive?: true
     },
     %{
       name: "logs:read_audio",
-      label: "Listen to Gemini Live recordings",
+      label: "Listen to Gemini Live recordings and synthesized speech",
       description:
-        "Download saved microphone and Gemini audio, including past recordings on the routers you approve. Requires request metadata access.",
+        "Download saved microphone, Gemini and synthesized audio, including past recordings on the routers you approve. Requires request metadata access.",
       sensitive?: true
     },
     %{
@@ -43,7 +43,7 @@ defmodule DodoRouter.Agents.Scopes do
       name: "evals:write",
       label: "Create and run evaluations",
       description:
-        "Create evaluations and start benchmarks. Running a benchmark calls providers and spends money.",
+        "Create evaluations, save application comparisons, start benchmarks and fork text requests. Running a benchmark or fork calls providers and spends money.",
       sensitive?: true
     }
   ]

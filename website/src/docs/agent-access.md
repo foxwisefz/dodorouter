@@ -67,10 +67,10 @@ Review the requested permissions on the consent screen. Clear any permissions th
 | Permission | What the agent can do |
 | --- | --- |
 | `logs:read` | Inspect request metadata, token usage, cost, latency and status. |
-| `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks candidate output previews in evaluation results. |
-| `logs:read_audio` | Download saved Gemini Live microphone and reply audio with `get_audio` when paired with `logs:read`. This permission starts unchecked. |
+| `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks application event attributes, transcripts and candidate output previews in evaluation results. |
+| `logs:read_audio` | Download saved Gemini Live microphone and reply audio or synthesized speech with `get_audio` when paired with `logs:read`. This permission starts unchecked. |
 | `evals:read` | List candidate models and prices, and read evaluation setups, scores, rankings and judge feedback. |
-| `evals:write` | Create, run, retry and cancel evaluations. Running or retrying a benchmark calls providers and can incur charges. |
+| `evals:write` | Create, run, retry and cancel evaluations or run paid model forks. Running or retrying a benchmark calls providers and can incur charges. |
 
 For a spend report, grant `logs:read`. To compare models on a logged request, add `evals:read` and `evals:write`. Grant `logs:read_bodies` when the agent also needs to inspect the text your application sent or received.
 
@@ -89,6 +89,19 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_guide` | The full evaluation workflow, in prose. **An agent should read this first.** | — |
 | `list_routers` | Every router this connection reaches | — |
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
+| `list_conversations` | Search shared session IDs, names and routers with `q` | `logs:read` |
+| `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
+| `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
+| `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |
+| `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
+| `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
+| `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
+| `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
+| `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
+| `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
+| `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
 | `get_spend` | Spend grouped by served model or application user over a window | `logs:read` |
@@ -96,7 +109,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `list_recordings` | Capture windows of real traffic; benchmark one via `create_eval` | `logs:read` |
 | `get_recording` | One capture window's aggregates | `logs:read` |
 | `get_log` | One request by log ID or its `x-request-id` response header | `logs:read` (+ `logs:read_bodies` for text) |
-| `get_audio` | One saved Gemini Live WAV by turn log ID or request ID and side | `logs:read` + `logs:read_audio` |
+| `get_audio` | One saved voice or synthesis WAV by log ID or request ID and side | `logs:read` + `logs:read_audio` |
 | `list_eval_targets` | Your provider keys × the models each can serve, with list prices and per-key `health` (exclude any key not `"valid"` before planning runs) | `evals:read` |
 | `list_evals` | Evaluations created against this router's logs | `evals:read` |
 | `get_eval` | Status, per-model rankings and judge feedback. Pass `include: ["runs"]` for individual scores and candidate output previews. | `evals:read` (+ `logs:read_bodies` for previews) |
@@ -119,6 +132,28 @@ The result includes request count, tokens, actual cost and list-price cost. Use 
 Most tools take an optional `router` slug. It is optional when your connection reaches exactly one router and required when it reaches several — rather than silently picking one.
 
 Call `get_guide` before starting a benchmark. By default, `create_eval` adds the model that served each source when its key is available. Check the resulting candidates for a baseline, inspect `rubric_feedback`, and use `list_cost_usd` to compare subscription and metered keys. [Walk through a model comparison](/docs/evaluations/).
+
+## Investigate a conversation across routers
+
+Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
+
+For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt` to `fork_session`. Independent calls overlap within a 20-second window. Stateful calls carry new answers into consecutive plain text turns. Use the returned `experiment_id` as `id` with `get_experiment` to read results without spending again.
+
+Use `offset` and `limit` for event lists. The default is 50 and the maximum is 100. Continue from `next_offset` until null. A `truncated` trace is incomplete. The timeline shows event names, IDs and times. To inspect transcripts, tool arguments or application attributes, also grant `logs:read_bodies`. Use an event’s router slug and log ID with `get_log` or `get_audio`.
+
+To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
+
+### Investigate an application policy
+
+Use `get_application_events` and `get_playback_history` to identify a failure. Check playback positions and explicit `user.repeated` markers before attributing a repeat to silence. Fetch all pages of `replay_session` with the same `source_digest`. Restart on a digest change. Reject truncated data. Coverage follows the client's router grants.
+
+Run the application's trusted adapter locally. MCP never executes an adapter. In deterministic mode, hold external input times and provider fixtures fixed. Reproduce the baseline before changing one decision. In counterfactual mode, document the simulated listener assumptions and vary them.
+
+Submit `session_id`, `source_digest`, a descriptive `name`, `adapter` revision and `candidate` to `save_application_experiment`. The candidate needs the same session ID, `mode` of `deterministic` or `counterfactual`, and 1–10,000 events with unique IDs, names and whole millisecond offsets within 24 hours. Submit the full session starting at zero. Remove private payloads before submission. Dodo computes aggregate metrics from the supplied events and the recorded source. It cannot verify how the candidate was produced.
+
+Use `get_experiment` with the saved `id` for recorded versus simulated measurements. Use `compare_experiments` with `id` and `other_id` for the same source and mode. Delta is the second simulation minus the first. Report lost playback separately from timed pairs. Rank improvements alongside regressions and present simulated listener behavior as a hypothesis for real-world testing.
+
+[Run the external Elixir example](/docs/elixir-replay/).
 
 ## Seeing what an agent did
 
@@ -205,8 +240,8 @@ Dashboard Playground calls are excluded from `list_logs` and production spend. U
 ## Give an agent access to Gemini Live recordings
 
 1. [Enable audio capture on the Gemini Live connection](/docs/api/gemini-live/#save-audio-for-playback) with participants’ permission. For example, send `X-Dodo-Capture-Audio: output` to save only the model’s replies. MCP cannot turn on recording.
-2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
-3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini. Include the router slug if the grant covers multiple routers.
+2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings and synthesized speech** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
+3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini or an [ElevenLabs speech preview](/docs/api/speech/#inspect-a-synthesis). Include the router slug if the grant covers multiple routers.
 
 ```json
 {"name":"get_audio","arguments":{"router":"support","id":"<turn-log-id>","side":"output"}}

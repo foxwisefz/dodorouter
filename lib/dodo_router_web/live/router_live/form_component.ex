@@ -48,6 +48,18 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
         <p :if={@action == :edit} class="text-xs text-base-content/50 -mt-2">
           Requests carrying this HTTP header are grouped into sessions.
         </p>
+        <.input
+          :if={@action == :edit}
+          field={@form[:speech_provider_key_id]}
+          type="select"
+          label="Speech synthesis"
+          options={@speech_keys}
+          prompt="Off"
+        />
+        <p :if={@action == :edit} class="text-xs text-base-content/60 -mt-2">
+          Select an ElevenLabs connection to enable <code>/v1/audio/speech</code>
+          for this router. <.link navigate={~p"/providers"} class="link">Manage connections</.link>
+        </p>
         <:actions>
           <.button phx-disable-with="Saving...">Save Router</.button>
         </:actions>
@@ -61,6 +73,15 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
     {:ok,
      socket
      |> assign(assigns)
+     |> assign_new(:speech_keys, fn ->
+       if assigns.action == :edit do
+         for key <- DodoRouter.Providers.list_provider_keys(assigns.current_user),
+             key.provider_slug == "elevenlabs",
+             do: {key.label, key.id}
+       else
+         []
+       end
+     end)
      |> assign_new(:form, fn ->
        to_form(Routers.change_router(router))
      end)}
@@ -73,7 +94,11 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
   end
 
   def handle_event("save", %{"router" => router_params}, socket) do
-    save_router(socket, socket.assigns.action, Map.take(router_params, ~w(name session_header)))
+    save_router(
+      socket,
+      socket.assigns.action,
+      Map.take(router_params, ~w(name session_header speech_provider_key_id))
+    )
   end
 
   defp save_router(socket, :edit, router_params) do

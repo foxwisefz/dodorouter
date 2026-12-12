@@ -37,6 +37,7 @@ defmodule DodoRouter.Providers.KeyVerifier do
   end
 
   @doc false
+  def probe_style("elevenlabs"), do: :skip
   def probe_style("openai-codex"), do: :skip_oauth_refresh
   def probe_style("anthropic_oauth"), do: :skip
   def probe_style("anthropic"), do: :anthropic

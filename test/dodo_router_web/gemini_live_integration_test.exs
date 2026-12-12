@@ -314,6 +314,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     headers = [
       {"x-goog-api-key", ctx.router_key},
       {"x-trace-id", "abc"},
+      {"x-dodo-span-id", "live-span"},
       {"x-dodo-capture-audio", "both"}
     ]
 
@@ -342,6 +343,8 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     refute Jason.encode!(detail) =~ "AAEC/w=="
     refute Jason.encode!(detail) =~ "AwQFBg=="
     clips = Repo.all(DodoRouter.Logs.VoiceClip)
+    assert first.request_headers == Jason.encode!([["x-dodo-span-id", "live-span"]])
+    assert Enum.all?(clips, &is_integer(&1.started_at_ms))
     assert length(clips) == 2
     assert Enum.all?(clips, &(&1.log_id == first.id))
 
@@ -492,6 +495,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert {"x-trace-id", "abc"} in headers
     refute List.keymember?(headers, "authorization", 0)
     refute List.keymember?(headers, "x-dodo-capture-audio", 0)
+    refute List.keymember?(headers, "x-dodo-span-id", 0)
     refute inspect(headers) =~ router_key
     assert_receive {:upstream_frame, pid, opcode, data}, 2_000
     assert opcode in [:text, :binary]

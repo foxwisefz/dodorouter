@@ -14,6 +14,7 @@ defmodule DodoRouter.Routers.Router do
     field :fail_on_context_overflow, :boolean, default: false
     field :session_header, :string, default: "x-session-id"
 
+    belongs_to :speech_provider_key, DodoRouter.Providers.ProviderKey
     belongs_to :user, DodoRouter.Accounts.User
     has_many :routing_steps, DodoRouter.Routers.RoutingStep
 

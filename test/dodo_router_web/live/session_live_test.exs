@@ -42,6 +42,130 @@ defmodule DodoRouterWeb.SessionLiveTest do
       refute has_element?(view, "a[href='#{path}/live-voice']", "In flight")
     end
 
+    test "voice rows show a human topic, model, saved audio and errors without exposing setup", %{
+      conn: conn,
+      router: router
+    } do
+      attrs = %{
+        call_type: "realtime",
+        final_provider: "google",
+        final_model: "gemini-live",
+        request_body: Jason.encode!(%{setup: %{systemInstruction: "private system text"}})
+      }
+
+      LogsFixtures.log_with_session(router, "abc", Map.put(attrs, :status, "error"))
+
+      log =
+        LogsFixtures.log_with_session(
+          router,
+          "abc",
+          Map.put(
+            attrs,
+            :response_body,
+            Jason.encode!(%{
+              transcript: %{input: "Can we walk to the museum?", output: "Certainly"}
+            })
+          )
+        )
+
+      DodoRouter.Repo.insert_all(DodoRouter.Logs.VoiceClip, [
+        %{log_id: log.id, side: "input", wav: "secret audio bytes"}
+      ])
+
+      {:ok, view, html} = live(conn, ~p"/routers/#{router.id}/sessions")
+      row = "a[href$='/sessions/abc']"
+      assert has_element?(view, row <> " [data-session-title]", "Can we walk to the museum?")
+
+      for detail <- ["gemini-live", "Audio", "1 error", "2 requests", "abc"] do
+        assert has_element?(view, row, detail)
+      end
+
+      refute html =~ "private system text"
+      refute html =~ "secret audio bytes"
+      html = view |> element("#session-previews") |> render_click()
+      refute html =~ "Can we walk"
+      assert has_element?(view, row, "gemini-live")
+      assert has_element?(view, "#session-previews", "Show previews")
+    end
+
+    test "named sessions take priority and reply-only turns identify the speaker", %{
+      conn: conn,
+      router: router
+    } do
+      LogsFixtures.log_with_session(router, "named", %{
+        session_name: "Billing support",
+        request_body: Jason.encode!(%{messages: [%{role: "user", content: "I need a receipt"}]})
+      })
+
+      LogsFixtures.log_with_session(router, "spoken", %{
+        call_type: "realtime",
+        final_provider: "google",
+        response_body: Jason.encode!(%{transcript: %{output: "Turn left on Fifth"}})
+      })
+
+      LogsFixtures.log_with_session(router, "text", %{
+        request_body:
+          Jason.encode!(%{
+            messages: [
+              %{role: "system", content: "private"},
+              %{role: "user", content: "Summarize the report"}
+            ]
+          })
+      })
+
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions")
+
+      assert has_element?(
+               view,
+               "a[href$='/sessions/named'] [data-session-title]",
+               "Billing support"
+             )
+
+      assert has_element?(
+               view,
+               "a[href$='/sessions/spoken'] [data-session-title]",
+               "Gemini · Turn left on Fifth"
+             )
+
+      assert has_element?(
+               view,
+               "a[href$='/sessions/text'] [data-session-title]",
+               "Summarize the report"
+             )
+    end
+
+    test "existing voice rows track in-flight turns and identify callers without a transcript", %{
+      conn: conn,
+      router: router
+    } do
+      LogsFixtures.log_with_session(router, "muted", %{
+        call_type: "realtime",
+        final_provider: "google",
+        end_user_id: "customer-88"
+      })
+
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions")
+      row = "a[href$='/sessions/muted']"
+      id = Ecto.UUID.generate()
+
+      send(
+        view.pid,
+        {:log_pending,
+         %{
+           router_id: router.id,
+           session_id: "muted",
+           request_id: id,
+           call_type: "realtime",
+           final_provider: "google"
+         }}
+      )
+
+      assert has_element?(view, row, "In flight")
+      send(view.pid, {:log_pending_removed, %{request_id: id}})
+      refute has_element?(view, row, "In flight")
+      assert has_element?(view, row, "customer-88")
+    end
+
     test "shows sessions list", %{conn: conn, router: router} do
       session_id = "session-#{System.unique_integer([:positive])}"
       LogsFixtures.log_with_session(router, session_id)
