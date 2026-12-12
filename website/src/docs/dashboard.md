@@ -33,6 +33,10 @@ Keep the page open to follow **Inspect failure** or **View trace** directly to y
 
 [Review routing changes](/docs/routing-changes/) before choosing **Apply changes**. You can add, edit and reorder routing steps here, choose the key for each step, and configure context-overflow behavior. When you change a step's provider or plan, check the key shown for that selection. If you have no matching key, setup points you back to Provider connections.
 
+### Enable narration
+
+Add ElevenLabs under **Provider connections** and select it under **Edit Router → Speech synthesis**. Your app can now [stream speech](/docs/api/speech/) without adding a chat step. Choose **Off** to disable narration for this router.
+
 ## Providers
 
 Open **Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.

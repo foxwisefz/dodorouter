@@ -31,7 +31,7 @@ defmodule DodoRouterWeb.RouterLive.Setup do
 
   defp choose_provider(socket) do
     keys =
-      Providers.list_provider_keys(socket.assigns.current_scope.user)
+      Providers.list_model_keys(socket.assigns.current_scope.user)
       |> Enum.reject(&(&1.provider_slug == "test_provider"))
 
     assign(socket, stage: 1, keys: keys, key: nil, device: nil, model: "", message: nil)

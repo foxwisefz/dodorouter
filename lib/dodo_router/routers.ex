@@ -128,7 +128,7 @@ defmodule DodoRouter.Routers do
 
   def update_router(%Router{} = router, attrs) do
     router
-    |> Router.changeset(attrs)
+    |> change_router(attrs)
     |> Repo.update()
     |> tap_broadcast(:router_updated)
   end
@@ -161,7 +161,28 @@ defmodule DodoRouter.Routers do
   end
 
   def change_router(%Router{} = router, attrs \\ %{}) do
-    Router.changeset(router, attrs)
+    changeset = Router.changeset(router, attrs)
+
+    if router.id do
+      changeset
+      |> Ecto.Changeset.cast(attrs, [:speech_provider_key_id])
+      |> Ecto.Changeset.validate_change(:speech_provider_key_id, fn field, key_id ->
+        if is_nil(key_id) or
+             Repo.exists?(
+               from k in DodoRouter.Providers.ProviderKey,
+                 where:
+                   k.id == ^key_id and k.user_id == ^router.user_id and
+                     k.provider_slug == "elevenlabs"
+             ) do
+          []
+        else
+          [{field, "Choose one of your ElevenLabs connections."}]
+        end
+      end)
+      |> Ecto.Changeset.foreign_key_constraint(:speech_provider_key_id)
+    else
+      changeset
+    end
   end
 
   @doc "Lists active keys for a router owned by the scope's user."

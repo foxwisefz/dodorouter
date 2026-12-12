@@ -136,6 +136,9 @@ defmodule DodoRouter.Replays do
         overrides \\ []
       )
 
+  def prepare_request(%RequestLog{call_type: "speech"}, _model, _effort, _index, _opts),
+    do: {:error, :speech_synthesis}
+
   def prepare_request(%RequestLog{call_type: "realtime"}, _model, _effort, _index, _opts),
     do: {:error, :realtime_session}
 
@@ -391,6 +394,9 @@ defmodule DodoRouter.Replays do
   """
   def build_step(%User{} = user, router_id, provider_key_id, model, reasoning_effort \\ nil) do
     case Providers.get_provider_key(user, provider_key_id) do
+      %{provider_slug: "elevenlabs"} ->
+        {:error, :provider_key_not_found}
+
       nil ->
         {:error, :provider_key_not_found}
 
@@ -565,6 +571,7 @@ defmodule DodoRouter.Replays do
     Application.get_env(:dodo_router, :env) == :test
   end
 
+  defp offerable_key?(%{provider_slug: "elevenlabs"}), do: false
   defp offerable_key?(_key), do: true
 
   # Plan-specific catalogs (e.g. moonshot_coding) live under the KEY slug;

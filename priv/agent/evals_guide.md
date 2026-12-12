@@ -69,14 +69,20 @@ An interrupted turn can have missing token counts. A failed connection can also
 produce an error row. Even a turn with both sides transcribed has
 `not_evaluable_because: "realtime_session"` because live turns cannot be replayed as evaluations.
 
-For Gemini Live audio, call `get_audio` with the turn log ID or request ID as
-`id` and one `side` (`input` for the microphone or `output` for Gemini). Include
+For Gemini Live and ElevenLabs speech audio, call `get_audio` with the turn log ID or request ID as
+`id` and one `side` (`input` for the microphone or `output` for Gemini or synthesized speech). Include
 `router` when more than one is reachable. This requires `logs:read` and
 `logs:read_audio`. The owner must explicitly approve audio when authorizing
 the client. Only request recordings needed for the task. The result contains
 one MCP audio block (base64 WAV) and metadata. A `partial` clip may end early.
 If your client cannot process audio, say so. A transcript cannot establish
 pronunciation or voice quality.
+
+For speech, use the `speech` request with provider `elevenlabs`.
+`response_body` reports voice, first_audio_ms, generated duration_ms, bytes,
+chunks and status. The list estimate is separate from actual cost. Send
+`X-Dodo-Capture-Audio: output` on the synthesis request for a preview.
+Playback requires separate device evidence. Synthesis is ineligible for chat replay.
 
 Recording is off by default. The Gemini client opts in at connection time
 with `X-Dodo-Capture-Audio: input`, `output` or `both`. With separate body
@@ -477,6 +483,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `get_recording` | One capture window's aggregates | `logs:read` |
 | `list_recordings` | Capture windows; benchmark one via `create_eval` `recording_id` | `logs:read` |
 | `get_log` | One request, with its stored bodies | `logs:read` (bodies need `logs:read_bodies`) |
+| `get_audio` | Saved microphone, reply or synthesis clip | `logs:read` + `logs:read_audio` |
 | `list_eval_targets` | Provider keys, models, list prices, key health | `evals:read` |
 | `list_evals` | Evaluations against this router's logs | `evals:read` |
 | `get_eval` | Status, rankings, rubric feedback, runs | `evals:read` |

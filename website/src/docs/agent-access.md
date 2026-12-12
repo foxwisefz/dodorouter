@@ -68,7 +68,7 @@ Review the requested permissions on the consent screen. Clear any permissions th
 | --- | --- |
 | `logs:read` | Inspect request metadata, token usage, cost, latency and status. |
 | `logs:read_bodies` | Read stored prompts and responses with `get_log` when paired with `logs:read`. It also unlocks candidate output previews in evaluation results. |
-| `logs:read_audio` | Download saved Gemini Live microphone and reply audio with `get_audio` when paired with `logs:read`. This permission starts unchecked. |
+| `logs:read_audio` | Download saved Gemini Live microphone and reply audio or synthesized speech with `get_audio` when paired with `logs:read`. This permission starts unchecked. |
 | `evals:read` | List candidate models and prices, and read evaluation setups, scores, rankings and judge feedback. |
 | `evals:write` | Create, run, retry and cancel evaluations. Running or retrying a benchmark calls providers and can incur charges. |
 
@@ -96,7 +96,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `list_recordings` | Capture windows of real traffic; benchmark one via `create_eval` | `logs:read` |
 | `get_recording` | One capture window's aggregates | `logs:read` |
 | `get_log` | One request by log ID or its `x-request-id` response header | `logs:read` (+ `logs:read_bodies` for text) |
-| `get_audio` | One saved Gemini Live WAV by turn log ID or request ID and side | `logs:read` + `logs:read_audio` |
+| `get_audio` | One saved voice or synthesis WAV by log ID or request ID and side | `logs:read` + `logs:read_audio` |
 | `list_eval_targets` | Your provider keys × the models each can serve, with list prices and per-key `health` (exclude any key not `"valid"` before planning runs) | `evals:read` |
 | `list_evals` | Evaluations created against this router's logs | `evals:read` |
 | `get_eval` | Status, per-model rankings and judge feedback. Pass `include: ["runs"]` for individual scores and candidate output previews. | `evals:read` (+ `logs:read_bodies` for previews) |
@@ -205,8 +205,8 @@ Dashboard Playground calls are excluded from `list_logs` and production spend. U
 ## Give an agent access to Gemini Live recordings
 
 1. [Enable audio capture on the Gemini Live connection](/docs/api/gemini-live/#save-audio-for-playback) with participants’ permission. For example, send `X-Dodo-Capture-Audio: output` to save only the model’s replies. MCP cannot turn on recording.
-2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
-3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini. Include the router slug if the grant covers multiple routers.
+2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings and synthesized speech** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
+3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini or an [ElevenLabs speech preview](/docs/api/speech/#inspect-a-synthesis). Include the router slug if the grant covers multiple routers.
 
 ```json
 {"name":"get_audio","arguments":{"router":"support","id":"<turn-log-id>","side":"output"}}

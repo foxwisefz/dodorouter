@@ -24,6 +24,10 @@ Check that the model and the routing step support the input your client sends. F
 
 The dashboard offers a cost-basis switch when list pricing is recorded. A missing usage or price can make an estimate unavailable. Treat an unknown cost as missing data. [Dashboard spending](/docs/dashboard/#dashboard) · [Compare candidate models](/docs/evaluations/#read-the-results).
 
+## Speech pricing
+
+[ElevenLabs synthesis](/docs/api/speech/) uses a separate character-based list estimate on completed calls. The [ElevenLabs API rates](https://elevenlabs.io/pricing/api) used here are $0.04 per 1,000 input characters for Flash and Turbo v2 and v2.5, and $0.08 for Multilingual v2, Eleven v3 and Eleven v4. Other model IDs have no estimate. DodoRouter counts input graphemes, so provider normalization, account credits and negotiated rates may change the amount billed.
+
 ## Read token usage
 
 Catalog pricing can distinguish input, output, cache-read and cache-write tokens. DodoRouter uses the usage the provider reported, including nested cache-write counts on compatible endpoints. Responses clients can also receive cached-input and reasoning-token details. If a detail is absent, consult the recorded provider usage before concluding its value was zero.

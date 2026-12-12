@@ -79,6 +79,7 @@ defmodule DodoRouterWeb.Router do
 
     get "/models", ProxyController, :models
     post "/events", TraceEventsController, :create
+    post "/audio/speech", SpeechController, :create
     post "/traces", TraceEventsController, :traces
     post "/chat/completions", ProxyController, :create
     post "/messages", AnthropicProxyController, :create

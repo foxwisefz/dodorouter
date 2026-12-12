@@ -6,7 +6,6 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
   alias DodoRouter.Evaluations
   alias DodoRouter.Providers
   alias DodoRouter.Providers.ProviderKey
-  alias DodoRouter.Proxy.Adapter.Registry
 
   @impl true
   def mount(_params, _session, socket) do
@@ -17,7 +16,7 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
       |> assign(:page_title, "Provider connections")
       |> assign(:provider_keys, provider_keys)
       |> assign(:key_usage, key_usage_for(provider_keys))
-      |> assign(:provider_info, Registry.provider_info())
+      |> assign(:provider_info, ProviderKey.connection_info())
       |> assign(
         :display_slugs,
         Enum.reject(ProviderKey.provider_slugs(), &(&1 == "test_provider"))
