@@ -1,4 +1,6 @@
 import { commands, contextCommands } from "./commands"
+import {ReplayLab} from "./replay_lab"
+import {ConversationTimeline} from "./conversation_timeline"
 import {SessionReader} from "./session_reader"
 import "./investigate"
 // If you want to use Phoenix channels, run `mix help phx.gen.channel`
@@ -48,7 +50,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
+  hooks: {...colocatedHooks, ReplayLab, ConversationTimeline, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
 })
 
 // Show progress bar on live navigation and form submits

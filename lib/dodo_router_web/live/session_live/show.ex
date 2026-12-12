@@ -140,6 +140,13 @@ defmodule DodoRouterWeb.SessionLive.Show do
             <.link navigate={~p"/routers/#{@router.id}"}>{@router.name}</.link>
             <.icon name="hero-chevron-right" class="size-3" />
             <.link navigate={~p"/routers/#{@router.id}/sessions"}>Sessions</.link>
+            <.link
+              id="open-timeline"
+              navigate={~p"/sessions/#{@session_id}/timeline"}
+              class="btn btn-sm btn-primary ml-auto"
+            >
+              <.icon name="hero-queue-list" class="size-4" /> Cross-router timeline
+            </.link>
           </nav>
           <div class="session-identity">
             <div :if={@has_voice_turns} class="session-mark" aria-hidden="true">

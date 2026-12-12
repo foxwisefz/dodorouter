@@ -81,6 +81,18 @@ For an unnamed session, the detail page uses a short excerpt of the first reques
 
 Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
 
+### Follow a conversation across routers
+
+Select **Sessions** in the sidebar to see **Conversations**. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
+
+Open a conversation and press Play. Scrub, zoom or mute individual tracks. Select an event to see its parent, cause and linked request when available. Click a gap or drag on the ruler to see the requests active in the interval. Costs count each overlapping request in full. **New activity** lets you refresh without moving the playhead during inspection.
+
+Use **Device reconstruction** to listen to [reported playback segments](/docs/api/events/#listen-to-a-device-reconstruction). Source clips follow first-chunk arrival times with continuous audio inside a clip. Older clip positions are approximate. First device playback measures from the earliest visible event. Device clocks must be synchronized with the server for reliable comparisons.
+
+The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
+
+### Inspect a single router
+
 Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the latest model and caller ID when supplied. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
 
 A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.

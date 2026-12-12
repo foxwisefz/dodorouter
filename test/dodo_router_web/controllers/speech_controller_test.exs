@@ -154,8 +154,9 @@ defmodule DodoRouterWeb.SpeechControllerTest do
 
     assert %{side: "output", duration_ms: 1000, wav: <<"RIFF", _::binary-size(40), ^pcm::binary>>} =
              Repo.one!(VoiceClip)
+
     clip = Repo.one!(VoiceClip)
-    {:ok,view,_} = live(log_in_user(build_conn(),ctx.user), ~p"/logs/#{clip.log_id}")
+    {:ok, view, _} = live(log_in_user(build_conn(), ctx.user), ~p"/logs/#{clip.log_id}")
     assert has_element?(view, "audio[src='/logs/#{clip.log_id}/audio/output']")
     assert render(view) =~ "Synthesized speech"
   end

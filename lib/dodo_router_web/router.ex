@@ -148,6 +148,7 @@ defmodule DodoRouterWeb.Router do
   scope "/", DodoRouterWeb do
     pipe_through [:browser, :require_authenticated_user, :require_subscribed_user]
 
+    get "/sessions/:session_id/trace", ConversationExportController, :show
     get "/logs/:id/audio/:side", VoiceClipController, :show
     get "/playground/voice", RealtimeProxyController, :playground
 
@@ -185,6 +186,8 @@ defmodule DodoRouterWeb.Router do
       live "/routers/:router_id/recordings/:id", RecordingLive.Show, :show
       live "/routers/:router_id/recordings/:recording_id/evals/new", EvalLive.New, :from_recording
 
+      live "/conversations", WorkspaceActivityLive, :conversations
+      live "/sessions/:session_id/timeline", ConversationLive, :show
       live "/sessions", WorkspaceActivityLive, :sessions
       live "/recordings", WorkspaceActivityLive, :recordings
 

@@ -343,7 +343,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     refute Jason.encode!(detail) =~ "AAEC/w=="
     refute Jason.encode!(detail) =~ "AwQFBg=="
     clips = Repo.all(DodoRouter.Logs.VoiceClip)
-    assert first.request_headers == Jason.encode!([["x-dodo-span-id","live-span"]])
+    assert first.request_headers == Jason.encode!([["x-dodo-span-id", "live-span"]])
     assert Enum.all?(clips, &is_integer(&1.started_at_ms))
     assert length(clips) == 2
     assert Enum.all?(clips, &(&1.log_id == first.id))

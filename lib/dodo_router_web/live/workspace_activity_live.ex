@@ -12,6 +12,11 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
   end
 
   @impl true
+  def handle_params(%{"open" => id}, _, %{assigns: %{live_action: :conversations}} = socket)
+      when is_binary(id) and byte_size(id) in 1..512 do
+    {:noreply, push_navigate(socket, to: detail(:conversations, %{id: id}))}
+  end
+
   def handle_params(%{"open" => id}, _, socket) when is_binary(id) and byte_size(id) in 1..512 do
     kind = socket.assigns.live_action
 
@@ -23,7 +28,9 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
 
   def handle_params(params, _, socket) do
     kind = socket.assigns.live_action
-    title = if kind == :sessions, do: "Sessions", else: "Recordings"
+
+    title =
+      %{sessions: "Sessions", recordings: "Recordings", conversations: "Conversations"}[kind]
 
     q =
       case params["q"] do
@@ -43,7 +50,27 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
           1
       end
 
-    rows = DodoRouter.WorkspaceActivity.search(socket.assigns.current_scope, kind, q, page)
+    scope = socket.assigns.current_scope
+
+    rows =
+      if kind == :conversations do
+        ids = Enum.map(DodoRouter.Routers.list_routers(scope.user), & &1.id)
+
+        DodoRouter.Traces.Conversations.list(scope, ids, q, 31, (page - 1) * 30)
+        |> Enum.map(fn c ->
+          %{
+            id: c.session_id,
+            router_id: "all",
+            router: Enum.join(c.routers, " · "),
+            name: c.name,
+            count: c.requests,
+            events: c.application_events,
+            at: c.last_activity
+          }
+        end)
+      else
+        DodoRouter.WorkspaceActivity.search(scope, kind, q, page)
+      end
 
     {:noreply,
      socket
@@ -63,8 +90,10 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
      push_patch(socket, to: activity_path(socket.assigns.live_action, q, 1), replace: true)}
   end
 
+  defp activity_path(:conversations, q, page), do: ~p"/conversations?#{[q: q, page: page]}"
   defp activity_path(:sessions, q, page), do: ~p"/sessions?#{[q: q, page: page]}"
   defp activity_path(:recordings, q, page), do: ~p"/recordings?#{[q: q, page: page]}"
+  defp detail(:conversations, row), do: ~p"/sessions/#{row.id}/timeline"
   defp detail(:sessions, row), do: ~p"/routers/#{row.router_id}/sessions/#{row.id}"
   defp detail(:recordings, row), do: ~p"/routers/#{row.router_id}/recordings/#{row.id}"
 
@@ -73,12 +102,31 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <h1 class="text-2xl font-semibold tracking-tight">{@page_title}</h1>
+      <div :if={@live_action != :recordings} class="my-3 flex items-center gap-2">
+        <.link
+          navigate={~p"/conversations"}
+          id="all-conversations"
+          class={[
+            "btn btn-sm",
+            if(@live_action == :conversations, do: "btn-primary", else: "btn-outline")
+          ]}
+        >
+          <.icon name="hero-queue-list" class="size-4" /> Cross-router timelines
+        </.link>
+        <.link
+          navigate={~p"/sessions"}
+          class={["btn btn-sm", if(@live_action == :sessions, do: "btn-primary", else: "btn-ghost")]}
+        >
+          By router
+        </.link>
+      </div>
       <p class="mt-1 text-sm text-base-content/65">
-        {if @live_action == :sessions,
-          do: "Find a conversation or job across all your routers.",
+        {if @live_action != :recordings,
+          do: "Find a conversation or job across your routers.",
           else:
             "Open a capture to inspect requests or compare models. Start a recording from a router."}
       </p>
+      <DodoRouterWeb.ReplayLab.lab :if={@live_action == :conversations} />
       <details id="investigation-help" class="mt-2 text-xs text-base-content/70">
         <summary class="cursor-pointer">Keyboard shortcuts (?)</summary>
         J/K select · Enter opens · C copies ID · F searches
@@ -119,9 +167,10 @@ defmodule DodoRouterWeb.WorkspaceActivityLive do
             <span class="block truncate font-semibold">{row.name || row.id}</span><span class="block truncate text-sm text-base-content/60">{row.router} · {row.id}</span>
           </span>
           <span class="text-sm">
-            {if @live_action == :sessions,
+            {if @live_action != :recordings,
               do: ngettext("%{count} request", "%{count} requests", row.count),
               else: row.status}
+            <span :if={@live_action == :conversations}> ·   {pluralize(row.events, "event")}</span>
           </span>
           <.local_time
             id={"time-"<>id}

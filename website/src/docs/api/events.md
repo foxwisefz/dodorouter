@@ -9,6 +9,19 @@ order: 8.4
 
 Use the same session ID across the voice, writing and synthesis routers for one conversation. Send application events through any of those routers with its own [router key](/docs/api/#base-url-authentication). Keep that key on your backend. A device can report playback to your backend for forwarding.
 
+## Link model requests
+
+Use the same `X-Session-Id` on the chat, voice and speech requests. These optional headers describe the call in the timeline. DodoRouter consumes them locally.
+
+| Header | Meaning |
+| --- | --- |
+| `X-Dodo-Span-Id` | Unique ID for this call. Defaults to its request ID. |
+| `X-Dodo-Parent-Span-Id` | Parent span, such as the Gemini function call ID that started a writer. |
+| `X-Dodo-Cause-Id` | The specific event ID or request ID that triggered the call. |
+| `X-Dodo-Track` | Optional track override. Choose `model`, `writing`, `tools`, `synthesis`, `application`, `microphone` or `playback`. |
+
+On a live WebSocket, use a parent ID to group all turns. A span ID on the handshake is shared by every turn. Keep event and span IDs unique across the conversation so links resolve unambiguously. Send the request's returned `x-request-id` as `request_id` on linked application events. Request starts are estimated from the completion timestamp and latency. Use explicit causal links to distinguish concurrent work. Keep clocks synchronized and send the actual occurrence time for buffered events.
+
 ## Record a cancellation
 
 `POST /r/:router_slug/v1/events` accepts JSON. It records what happened in your application without invoking a model. In the example, the writer generated 183 words before a new speech signal cancelled the request.
@@ -43,7 +56,7 @@ curl "https://api.dodorouter.com/r/$ROUTER_SLUG/v1/events" \
   }'
 ```
 
-For a single event, post the event object directly. In a server-side JavaScript application, the repository's `sdk/dodo.mjs` helper places custom fields into `attributes` for you.
+For a single event, post the event object directly. In a server-side JavaScript application, the [standalone SDK](/sdk/dodo.mjs) places custom fields into `attributes` for you.
 
 ```js
 import {createClient} from "./sdk/dodo.mjs"
@@ -100,6 +113,36 @@ Give each audio segment an `attributes.audio_id` shared across its lifecycle. Re
 | `playback.discarded` | The player discarded queued content. Include the discarded length or word count when known. |
 
 A device acknowledgment describes player behavior. It cannot prove the listener heard the sound. Missing acknowledgments leave playback unknown.
+
+### Listen to a device reconstruction
+
+By default, **Play** mixes saved source clips, including microphone input and generated audio the application may have discarded. Switch on **Device reconstruction** in the conversation timeline to hear an approximation of acknowledged output only. Switch it off to return to the source mix.
+
+Give each uninterrupted playback segment a unique string `audio_id` within the conversation. Link `playback.started` to the DodoRouter `request_id` for exactly one saved output clip. Send positions as whole milliseconds from the beginning of that clip. The starting position defaults to zero. The following example plays 1.5 seconds beginning one second into the clip.
+
+```json
+{
+  "session_id": "bedtime-042",
+  "events": [
+    {
+      "name": "playback.started",
+      "occurred_at": "2026-12-12T19:31:07.000Z",
+      "request_id": "b3c5db59-6381-41ad-b9c2-138a7860bf66",
+      "attributes": {"audio_id": "chapter-1-a", "position_ms": 1000}
+    },
+    {
+      "name": "playback.interrupted",
+      "occurred_at": "2026-12-12T19:31:08.500Z",
+      "request_id": "b3c5db59-6381-41ad-b9c2-138a7860bf66",
+      "attributes": {"audio_id": "chapter-1-a", "position_ms": 2500, "reason": "speech_detected"}
+    }
+  ]
+}
+```
+
+The monitor starts at the reported start time and plays at 1× up to the last position reported by `playback.progress`, `playback.completed` or `playback.interrupted`, limited by the saved clip. A completion without a position cannot extend playback beyond the last known position. It assumes uninterrupted playback within each segment and cannot reproduce device effects or buffering. Split pauses, seeks and resumes into separate IDs with explicit starting positions.
+
+Discarded IDs, duplicate starts, conflicting request IDs, backward positions and segments without a confirmed range stay silent. The monitor also stays silent on a truncated timeline. Use a separate ID for any discarded queue tail so it does not invalidate the played segment.
 
 ## OpenTelemetry JSON spans
 
