@@ -76,3 +76,60 @@ test("policy batches separate lost responses from paired latency",async()=>{
   assert.equal(keep.summary.first_playback_ms.mean_delta,-4000)
   await assert.rejects(walkbotBatch([file(exampleTrace),file(exampleTrace)]),/distinct/)
 })
+
+test("the comparison headline separates missing playback from zero and excludes pre-fork activity", async () => {
+  const {playbackSummary} = await import("../experiment_compare.js")
+  const summary = (a,b,start) => playbackSummary(pair(a,b).sides,start)
+  assert.equal(summary(before,after).title,"Playback starts 0.5 s earlier")
+  assert.equal(summary(after,before).title,"Playback starts 0.5 s later")
+  assert.equal(summary(after,after).title,"Playback starts at the same time")
+  assert.equal(summary(before,after,50).title,"No playback start reported for B")
+  assert.equal(summary(before,after,600).title,"No playback starts reported")
+  const generated = summary({session_id:"story",events:[output]},after)
+  assert.equal(generated.title,"No playback start reported for A")
+  assert.deepEqual(generated.starts,[null,0])
+})
+
+test("timing groups keep evidence in chronological order and reveal interrupted work first", async () => {
+  const {moments} = await import("../experiment_compare.js")
+  const input = [output,started,end]
+  const groups = moments(input,0.02)
+  assert.equal(groups.length,2)
+  assert.equal(groups[0].highlight,started)
+  assert.deepEqual(groups[0].events,[output,started])
+  assert.equal(groups[1].warning,true)
+  assert.equal(moments([{...started, offset_ms:1500},end],1)[0].highlight,end)
+})
+
+test("changing dashboard tabs and hiding the document pause comparison audio", async () => {
+  const {observePlayer} = await import("../experiment_compare.js")
+  const doc = new EventTarget()
+  const widths = []
+  let report, count = 0, disconnected = false
+  class Resize {
+    constructor(callback) { report = width => callback([{contentRect:{width}}]) }
+    observe() {}
+    disconnect() { disconnected = true }
+  }
+  const release = observePlayer({ownerDocument:doc},() => count++,w=>widths.push(w),Resize)
+  report(640)
+  report(640)
+  report(0)
+  report(640)
+  doc.hidden = true
+  doc.dispatchEvent(new Event("visibilitychange"))
+  release()
+  doc.dispatchEvent(new Event("visibilitychange"))
+  assert.equal(count,2)
+  assert.deepEqual(widths,[640,640])
+  assert.ok(disconnected)
+})
+
+test("the example carries replay lab timings to both sides of the comparison",async()=>{
+  const {demoPair} = await import("../experiment_compare.js")
+  for(const [query,a,b] of [["writer=4000&synthesis=300",8300,4300],["writer=500",1000,1000],["writer=-1&synthesis=abc",7300,3300]]) {
+    const {original,candidate} = await demoPair(new URLSearchParams(query))
+    const comparison = differences(pair(original,candidate).sides)
+    assert.deepEqual(comparison[0].values,[a,b,b-a])
+  }
+})
