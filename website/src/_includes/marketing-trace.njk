@@ -1,53 +1,25 @@
-{% macro tracePanel(recovered) %}
-  <section class="mt-panel mt-panel--{{ 'fallback' if recovered else 'direct' }}"
-           id="mt-{{ 'fallback' if recovered else 'direct' }}-panel"
-           aria-labelledby="mt-{{ 'fallback' if recovered else 'direct' }}-label">
-    <div class="mt-route">
-      <p class="mt-endpoint"><span>POST</span> <code>/r/demo/v1/chat/completions</code></p>
-      <ol class="mt-steps" aria-label="Routing steps in order">
-        <li class="mt-step {{ 'mt-step--limited' if recovered else 'mt-step--served' }}">
-          <span class="mt-node" aria-hidden="true">1</span>
-          <div class="mt-model"><span>OpenAI</span><code>gpt-4.1-mini</code></div>
-          {% if recovered %}
-            <span class="mt-outcome">429 · Rate limited</span>
-          {% else %}
-            <span class="mt-outcome">200 · Served</span>
-          {% endif %}
+<fieldset class="sheet trace">
+  <legend class="sr-only">Choose a routing scenario</legend>
+  <p class="spec">Example trace · Call 8 of 12</p>
+  <h3>“Read the test log.”</h3>
+  {% for id, title in [["fallback","Rate limited"],["direct","First try"]] %}
+    <input id="{{ id }}" type="radio" name="mt-scenario" aria-controls="{{ id }}-route"{% if loop.first %} checked{% endif %}>
+    <label for="{{ id }}">{{ title }}</label>
+  {% endfor %}
+  {% for id in ["fallback","direct"] %}
+    {% set retry = id == "fallback" %}
+    <div class="route" id="{{ id }}-route">
+      <ol>
+        <li{% if retry %} class="limited"{% endif %}>
+          <strong>OpenAI</strong><span>{{ "429 · Rate limited" if retry else "200 · Served" }}</span>
+          <code>gpt-4.1</code><small>{{ "120 ms" if retry else "1.24 s" }}</small>
         </li>
-        <li class="mt-step {{ 'mt-step--served' if recovered else 'mt-step--unused' }}">
-          <span class="mt-node" aria-hidden="true">2</span>
-          <div class="mt-model"><span>Google</span><code>gemini-2.5-flash</code></div>
-          <span class="mt-outcome">{{ '200 · Served' if recovered else 'Not attempted' }}</span>
+        <li{% if not retry %} class="idle"{% endif %}>
+          <strong>Google</strong><span>{{ "200 · Served" if retry else "Skipped" }}</span>
+          <code>gemini-2.5-pro</code><small>{{ "1.50 s" if retry else "—" }}</small>
         </li>
       </ol>
+      <p>{{ "Gemini answered after the fallback." if retry else "GPT-4.1 answered on the first try." }}</p>
     </div>
-    <div class="mt-response">
-      <p class="mt-response-label">Returned to your app</p>
-      <p class="mt-response-code"><span class="mt-check" aria-hidden="true">✓</span><code>200 OK</code></p>
-      <p class="mt-result-detail">{{ '1 of 2 provider attempts succeeded.' if recovered else 'The first provider answered in 1 attempt.' }}</p>
-      {% if recovered %}
-        <a class="mt-doc" href="/docs/quickstart/#4-add-a-routing-step">Add a fallback step</a>
-      {% else %}
-        <a class="mt-doc" href="/docs/dashboard/#logs">Inspect a request trace</a>
-      {% endif %}
-    </div>
-  </section>
-{% endmacro %}
-
-<section class="mt-demo" aria-labelledby="mt-title">
-  <div class="mt-head">
-    <h3 class="mt-title" id="mt-title">
-      <span class="mt-trace-icon" aria-hidden="true"><i></i><i></i></span>
-      Example request trace
-    </h3>
-    <fieldset class="mt-picker">
-      <legend class="mt-sr">Choose a trace scenario</legend>
-      <input class="mt-radio" type="radio" id="mt-direct" name="mt-scenario" value="direct" aria-controls="mt-direct-panel">
-      <label class="mt-choice" id="mt-direct-label" for="mt-direct">Served directly</label>
-      <input class="mt-radio" type="radio" id="mt-fallback" name="mt-scenario" value="fallback" aria-controls="mt-fallback-panel" checked>
-      <label class="mt-choice" id="mt-fallback-label" for="mt-fallback">Recovered by fallback</label>
-    </fieldset>
-  </div>
-  {{ tracePanel(false) }}
-  {{ tracePanel(true) }}
-</section>
+  {% endfor %}
+</fieldset>

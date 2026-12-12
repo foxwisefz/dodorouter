@@ -132,8 +132,20 @@ test("the compact navigation opens natively and includes the desktop destination
 
 test("home connects routing, session cost and model quality", () => {
   const text = landing.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(text, /Understand what your AI is doing/);
+  assert.match(text, /Your AI calls, in plain sight/);
   assert.match(text, /Example session · Coding agent/);
-  assert.match(text, /Could you spend less for the same quality/);
+  assert.match(text, /Try a cheaper model/);
   assert.ok(landing.includes('/docs/dashboard/#sessions-recordings'));
+});
+
+test("the example bill reconciles with the trace and the replay baseline", () => {
+  const readings = [...landing.matchAll(/class="reading">([^<]+) · \$(\d+)\.(\d\d)</g)];
+  const cents = readings.map(([, , dollars, fraction]) => Number(dollars) * 100 + Number(fraction));
+  assert.equal(cents.length, 12);
+  assert.equal(cents.reduce((sum, value) => sum + value, 0), 142);
+  assert.equal(Math.round(cents[7] / 142 * 100), 37);
+  assert.equal(cents[9], 13);
+  assert.match(landing, /Call 8 of 12/);
+  assert.match(landing, /90 \/ 100<\/td><td>\$0.13/);
+  assert.match(landing, /40 \/ 100<\/td><td>\$0.04/);
 });
