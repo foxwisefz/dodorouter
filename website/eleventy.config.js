@@ -7,7 +7,7 @@ export default function (eleventyConfig) {
   // Copy static assets
   eleventyConfig.addPassthroughCopy("src/assets");
 
-  for (const file of ["dodo.mjs", "examples/walkbot.mjs", "examples/walkbot-policy.mjs", "examples/story-experiment.mjs"]) {
+  for (const file of ["dodo.mjs", "external.mjs", "elixir/dodo_events.ex", "elixir/dodo_replay.ex", "elixir/walkbot_adapter.ex", "elixir/walkbot.exs", "elixir/example.json", "examples/walkbot.mjs", "examples/walkbot-policy.mjs", "examples/story-experiment.mjs"]) {
     eleventyConfig.addPassthroughCopy({["../sdk/" + file]: "sdk/" + file});
   }
 

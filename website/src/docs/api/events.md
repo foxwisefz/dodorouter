@@ -22,6 +22,8 @@ Use the same `X-Session-Id` on the chat, voice and speech requests. These option
 
 On a live WebSocket, use a parent ID to group all turns. A span ID on the handshake is shared by every turn. Keep event and span IDs unique across the conversation so links resolve unambiguously. Send the request's returned `x-request-id` as `request_id` on linked application events. Request starts are estimated from the completion timestamp and latency. Use explicit causal links to distinguish concurrent work. Keep clocks synchronized and send the actual occurrence time for buffered events.
 
+Use the [Elixir event helper](/docs/elixir-replay/) to batch observations from Phoenix.
+
 ## Record a cancellation
 
 `POST /r/:router_slug/v1/events` accepts JSON. It records what happened in your application without invoking a model. In the example, the writer generated 183 words before a new speech signal cancelled the request.

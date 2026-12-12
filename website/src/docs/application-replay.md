@@ -8,6 +8,8 @@ order: 11.7
 
 # Replay application decisions
 
+For Phoenix applications, [run existing Elixir code with simulated time](/docs/elixir-replay/).
+
 A different story might prompt a different question. Run the decision logic in your own application, feed each new answer into its next operation, then open both timelines in DodoRouter.
 
 ## Listen to an offline example
