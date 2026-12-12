@@ -13,7 +13,21 @@ defmodule DodoRouter.Billing.StripeClient.Stub do
   @impl true
   def list_prices(params) do
     notify({:list_prices, params})
-    respond(:list_prices, {:ok, %{data: [%{id: "price_stub_19"}]}})
+
+    respond(
+      :list_prices,
+      {:ok,
+       %{
+         data: [
+           %{
+             id: "price_stub_99",
+             currency: "usd",
+             unit_amount: 9900,
+             recurring: %{interval: "month", interval_count: 1, usage_type: "licensed"}
+           }
+         ]
+       }}
+    )
   end
 
   @impl true

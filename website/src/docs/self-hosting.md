@@ -94,7 +94,8 @@ Serve the dashboard over HTTPS. Production session and remember-me cookies carry
 | `INFISICAL_ENVIRONMENT` | No | Defaults to `prod` |
 | `RESEND_API_KEY` | No | Transactional email (magic links). Without it in prod, mail simply won't send |
 | `EMAIL_FROM` | No | Defaults to `noreply@dodorouter.com` |
-| `STRIPE_SECRET_KEY` | No | Only set this if you want the $19/mo billing paywall enabled. Unset = billing disabled, everyone has full access |
+| `STRIPE_SECRET_KEY` | No | Only set this if you want the $99 USD per developer per month billing paywall enabled. Unset = billing disabled, everyone has full access |
+| `BILLING_PRICE_LOOKUP_KEY` | No | Defaults to `dodo_router_monthly_99`. Use a licensed monthly USD price of 9,900 cents. Remove any previous lookup key override before enabling checkout. |
 | `STRIPE_WEBHOOK_SECRET` | No | Required only alongside `STRIPE_SECRET_KEY` |
 | `ECTO_IPV6` | No | Set to `true` to enable IPv6 for the DB socket |
 | `POOL_SIZE` | No | Ecto pool size, defaults to 10 |

@@ -19,13 +19,13 @@ defmodule Mix.Tasks.Billing.SetupStripe do
       where `stripe listen` replaces webhooks) to skip that step.
     * `--dry-run` — print what would be created without calling any
       write endpoints.
-    * `--lookup-key` — price lookup key (default: `dodo_router_monthly_19`,
+    * `--lookup-key` — price lookup key (default: `dodo_router_monthly_99`,
       must match `BILLING_PRICE_LOOKUP_KEY` on the server).
 
   ## What it ensures
 
-    1. Product "DodoRouter Monthly" (found via `metadata.dodo_router_plan=monthly`)
-    2. Price $19.00 USD / month with the lookup key
+    1. Product "DodoRouter Developer" (found via `metadata.dodo_router_plan=monthly`)
+    2. Price $99.00 USD per developer per month with the lookup key
     3. Webhook endpoint at `<host>/webhooks/stripe` subscribed to the events
        the app handles. The signing secret is printed **only on creation** —
        Stripe never shows it again. To rotate it, delete the endpoint in the
@@ -36,8 +36,8 @@ defmodule Mix.Tasks.Billing.SetupStripe do
 
   @product_metadata_key "dodo_router_plan"
   @product_metadata_value "monthly"
-  @product_name "DodoRouter Monthly"
-  @unit_amount 1900
+  @product_name "DodoRouter Developer"
+  @unit_amount 9900
   @currency "usd"
   @webhook_path "/webhooks/stripe"
   @webhook_events ~w(
@@ -62,7 +62,7 @@ defmodule Mix.Tasks.Billing.SetupStripe do
 
     mode = if String.starts_with?(api_key, "sk_live"), do: "LIVE", else: "TEST"
     dry_run? = Keyword.get(opts, :dry_run, false)
-    lookup_key = Keyword.get(opts, :lookup_key, "dodo_router_monthly_19")
+    lookup_key = Keyword.get(opts, :lookup_key, "dodo_router_monthly_99")
     host = opts[:host] && String.trim_trailing(opts[:host], "/")
 
     {:ok, _} = Application.ensure_all_started(:stripity_stripe)
@@ -79,6 +79,10 @@ defmodule Mix.Tasks.Billing.SetupStripe do
   defp ensure_price(lookup_key, dry_run?) do
     case Stripe.Price.list(%{lookup_keys: [lookup_key], active: true}) do
       {:ok, %{data: [price | _]}} ->
+        unless DodoRouter.Billing.developer_price?(price) do
+          Mix.raise("Expected a $99 USD monthly developer price for #{lookup_key}")
+        end
+
         Mix.shell().info("✓ Price exists: #{price.id} (lookup_key=#{lookup_key})")
         price
 
@@ -86,7 +90,10 @@ defmodule Mix.Tasks.Billing.SetupStripe do
         product = ensure_product(dry_run?)
 
         if dry_run? do
-          Mix.shell().info("→ Would create price: $19.00 USD/month, lookup_key=#{lookup_key}")
+          Mix.shell().info(
+            "→ Would create price: $99.00 USD per developer per month, lookup_key=#{lookup_key}"
+          )
+
           nil
         else
           {:ok, price} =
@@ -127,6 +134,7 @@ defmodule Mix.Tasks.Billing.SetupStripe do
             request!(
               Stripe.Product.create(%{
                 name: @product_name,
+                unit_label: "developer",
                 metadata: %{@product_metadata_key => @product_metadata_value}
               }),
               "create product"

@@ -35,7 +35,7 @@ defmodule DodoRouter.Billing do
   end
 
   @doc """
-  Creates a Stripe Checkout session for the $19/month subscription.
+  Creates a Stripe Checkout session for the $99 monthly subscription for one developer.
 
   `base_url` is the externally visible origin (e.g. from `Endpoint.url/0`)
   used to build the success/cancel return URLs.
@@ -154,11 +154,26 @@ defmodule DodoRouter.Billing do
   defp put_customer(params, %User{stripe_customer_id: customer_id}),
     do: Map.put(params, :customer, customer_id)
 
+  @doc "Checks the Stripe price before selling one monthly developer subscription."
+  def developer_price?(%{
+        currency: "usd",
+        unit_amount: 9900,
+        recurring: %{interval: "month", interval_count: 1, usage_type: "licensed"}
+      }),
+      do: true
+
+  def developer_price?(_), do: false
+
   defp fetch_price_id do
     case stripe_client().list_prices(%{lookup_keys: [price_lookup_key()], active: true}) do
-      {:ok, %{data: [%{id: price_id} | _]}} -> {:ok, price_id}
-      {:ok, %{data: []}} -> {:error, :price_not_found}
-      {:error, error} -> {:error, error}
+      {:ok, %{data: [price]}} ->
+        if developer_price?(price), do: {:ok, price.id}, else: {:error, :price_mismatch}
+
+      {:ok, %{data: []}} ->
+        {:error, :price_not_found}
+
+      {:error, error} ->
+        {:error, error}
     end
   end
 

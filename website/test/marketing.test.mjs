@@ -83,7 +83,7 @@ test("the landing page states the monthly hosted price and names the self-hostin
   const text = landing.match(/<section\b[^>]*\bid="pricing"[^>]*>([\s\S]*?)<\/main>/i)?.[1]
     ?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.ok(text);
-  assert.match(text, /\$19\s*(?:USD\s*)?(?:\/|per|a)\s*mo(?:nth)?\b/i);
+  assert.match(text, /\$99\s*USD per developer per month\b/i);
   assert.match(text, /O['’]Saasy/i);
 });
 

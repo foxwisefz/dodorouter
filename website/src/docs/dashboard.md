@@ -117,6 +117,8 @@ Playground turns use the selected provider key and can incur provider charges. *
 
 ## Billing
 
-Hosted service only. **Billing** (under your account menu, or `/billing`) shows your subscription status and carries two buttons: **Subscribe** opens Stripe Checkout for the $19/month plan, and **Manage subscription** opens the Stripe Billing Portal, where you change the card, download invoices, or cancel. Stripe is the source of truth — status changes (payment failure, cancellation) reach DodoRouter over webhooks within seconds.
+Hosted DodoRouter costs **$99 USD per developer per month**. Each developer subscribes through their own account. Model providers bill usage separately.
+
+Open **Billing** from your account menu or visit `/billing`. Choose **Subscribe** to open Stripe Checkout. If you already subscribe, choose **Manage subscription** to see your current rate, update your card, download invoices, or cancel. Stripe sends subscription changes to DodoRouter by webhook.
 
 While the account has no active subscription, the dashboard redirects to the billing page, proxy requests answer [`402`](/docs/api/#error-responses), and [agent-access](/docs/agent-access/) tools refuse to run; settings and log-out stay reachable. Self-hosted instances have billing disabled unless you set `STRIPE_SECRET_KEY` — see [Self-hosting](/docs/self-hosting/#environment-variables).
