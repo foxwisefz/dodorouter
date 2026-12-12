@@ -95,6 +95,43 @@ function show(key, n, delta) {
   return (n < 0 ? "−" : delta && n > 0 ? "+" : "") + amount
 }
 
+export function playbackSummary(sides, fork = 0) {
+  const starts = sides.map(side => side.events.find(e =>
+    e.offset_ms >= fork && e.name === "playback.started")?.offset_ms ?? null)
+  const [a,b] = starts
+  let title
+  if (a == null && b == null) title = "No playback starts reported"
+  else if (a == null || b == null) title = "No playback start reported for " + (a == null ? "A" : "B")
+  else if (a === b) title = "Playback starts at the same time"
+  else title = "Playback starts " + show("first_playback_ms", Math.abs(b-a)) + (b<a ? " earlier" : " later")
+  return {title, starts}
+}
+
+const isWarning = e => /interrupt|cancel|discard|error/.test(e.name)
+export function moments(events, scale) {
+  const groups = new Map()
+  for (const e of events) {
+    const key = Math.floor(e.offset_ms * scale / 28)
+    if (!groups.has(key)) groups.set(key,[])
+    groups.get(key).push(e)
+  }
+  return Array.from(groups.values(), group => {
+    const warning = group.find(isWarning)
+    const highlight = warning || group.find(e=>e.name==="playback.started") ||
+      group.find(e=>e.name==="audio.output") || group[0]
+    return {highlight,warning:!!warning,events:group}
+  })
+}
+
+const labels = new Map([
+  ["playback.started","Playback starts"],["playback.completed","Playback ends"],
+  ["playback.interrupted","Interrupted"],["playback.discarded","Discarded"],
+  ["story.requested","Story requested"],["story.generation.cancelled","Story cancelled"],
+  ["story.sentence.ready","Sentence ready"],["speech.detected","Speech detected"],
+  ["audio.input","Microphone"],["audio.output","Generated audio"]
+])
+const caption = event => labels.get(event.name) || event.label
+
 function el(tag, text, style = "") {
   const node = document.createElement(tag)
   node.textContent = text
@@ -133,6 +170,36 @@ export async function walkbotBatch(files) {
   })))
 }
 
+// The experiments tabs keep the player mounted while hiding its container.
+// Retain the comparison and cursor across tabs, but never play hidden audio.
+export function observePlayer(root, stop, render, Resize = ResizeObserver) {
+  const doc = root.ownerDocument
+  const hide = () => { if (doc.hidden) stop() }
+  let lastWidth = 0
+  const observer = new Resize(([{contentRect:{width}}]) => {
+    if (width === lastWidth) return
+    lastWidth = width
+    if (width > 0) render(width)
+    else stop()
+  })
+  observer.observe(root)
+  doc.addEventListener("visibilitychange",hide)
+  return () => {
+    observer.disconnect()
+    doc.removeEventListener("visibilitychange",hide)
+  }
+}
+
+export async function demoPair(params) {
+  const delay = (key, upper, fallback) => {
+    const value = Number(params.get(key))
+    return value >= 100 && value <= upper && value % 100 === 0 ? value : fallback
+  }
+  const timing = {writerMs:delay("writer",6000,2800), synthesisMs:delay("synthesis",2000,500)}
+  const [original,candidate] = await Promise.all([true,false].map(cancel=>experiment(exampleTrace,cancel,timing)))
+  return {original,candidate,wav:[]}
+}
+
 export default {
   mounted() {
     const find = selector => this.el.querySelector(selector)
@@ -141,34 +208,65 @@ export default {
     const buttons = [...this.el.querySelectorAll("[data-side]")]
     let state, clips, audio, context, raf, selected = 0, revision = 0
     let position = 0, inspect
+    const back = find("[data-back]"), next = find("[data-next]")
+    const playback = playing => {
+      play.setAttribute("aria-label", playing ? "Pause" : "Play")
+      play.title = playing ? "Pause" : "Play"
+    }
     const stop = () => {
       cancelAnimationFrame(raf)
       audio?.stop()
       audio = null
-      play.textContent = "Play"
+      playback(false)
     }
     const error = message => { find("[data-error]").textContent = message }
+    const detail = (index, group, focus) => {
+      const box = inspect[index].box
+      const e = focus || group[0]
+      if (e === box.current && box.textContent && !focus) return
+      box.current = focus ? null : e
+      box.replaceChildren(el("div",names[index] + (e ? " · " + timecode(e.offset_ms) : ""), "ec-title"))
+      if (!e) {
+        box.append(el("span","Waiting for first event","ec-caption"))
+        return
+      }
+      for (const event of group) {
+        const entry = el("details","")
+        const summary = el("summary",(group.length>1 ? timecode(event.offset_ms)+" · " : "") + caption(event))
+        const evidence = [event.track,event.evidence,event.status,event.router].filter(x=>typeof x==="string")
+        summary.append(el("span",evidence.join(" · "),"ec-meta"))
+        entry.append(summary)
+        entry.ontoggle = () => {
+          if (entry.open && !entry.querySelector("pre")) entry.append(el("pre",JSON.stringify(event,null,2)))
+        }
+        box.append(entry)
+      }
+      box.scrollTop = 0
+    }
     const seek = at => {
       position = Math.min(state.duration,Math.max(0,Math.round(at)))
       slider.value = position
+      slider.setAttribute("aria-valuetext",timecode(position))
       find("[data-clock]").textContent = timecode(position) + " / " + timecode(state.duration)
       this.el.style.setProperty("--ec-marker", 100 * position / Math.max(state.duration,1) + "%")
-      inspect.forEach(({events,box},side) => {
+      back.disabled = !position
+      next.disabled = position >= state.duration
+      inspect.forEach(({events},side) => {
         const e = events.findLast(e => e.offset_ms <= position)
-        if (e === box.current && box.textContent) return
-        box.current = e
-        box.replaceChildren(el("div", names[side] + (e ? " · " + timecode(e.offset_ms) : ""), "text-xs opacity-70"))
-        box.append(el("div", e ? e.label : "Waiting for first event", "font-medium mt-1"))
-        if (e) box.append(el("div",[e.track,e.evidence,e.status].filter(x => typeof x === "string").join(" · "), "text-xs opacity-75"))
+        detail(side,e ? [e] : [])
       })
     }
+    back.onclick = () => { stop(); seek(state.points.findLast(at=>at<position) ?? 0) }
+    next.onclick = () => { stop(); seek(state.points.find(at=>at>position) ?? state.duration) }
     const render = () => {
-      if (!state) return
+      if (!state || !this.el.clientWidth) return
       const rows = find("[data-rows]")
       rows.replaceChildren()
       const width = Math.max(100,rows.clientWidth)
       const ruler = el("div","","ec-ruler")
-      for (const {text,x} of rulerTicks(state.duration,width).ticks) {
+      const {ticks,pixels} = rulerTicks(state.duration,width)
+      rows.style.setProperty("--ec-unit",pixels+"px")
+      for (const {text,x} of ticks) {
         if (x && width - x < 58) continue
         const tick = el("span",text)
         tick.style.left = x + "px"
@@ -176,64 +274,61 @@ export default {
       }
       rows.append(ruler)
       state.sides.forEach(({events},i) => {
-        rows.append(el("div",names[i] + " · " + events.length + " events","ec-title"))
+        const title = el("div",names[i],"ec-title")
+        title.append(el("span",events.length+" "+(events.length===1?"event":"events"),"ec-count"))
+        const at = state.summary.starts[i]
+        if (at != null) {
+          const jump = el("button","First playback · "+show("first_playback_ms",at),"ec-jump")
+          jump.type = "button"
+          jump.onclick = () => { stop(); seek(at) }
+          title.append(jump)
+        }
+        rows.append(title)
         const track = el("div","","ec-track")
         const lanes = []
         const scale = width / Math.max(1,state.duration)
-        // Cluster dense sequences while leaving every event available to the scrubber.
-        const groups = new Map()
-        for (const e of events) {
-          const key = Math.floor(e.offset_ms * scale / 28)
-          if (!groups.has(key)) groups.set(key,[])
-          groups.get(key).push(e)
-        }
-        for (const group of groups.values()) {
-          const first = group[0]
-          const highlight = group.find(e => /interrupt|cancel|discard|error/.test(e.name)) ||
-            group.find(e => e.name === "playback.started") ||
-            group.find(e => e.name === "audio.output") || first
-          const title = highlight.label + (group.length > 1 ? " +" + (group.length - 1) : "")
+        // Group nearby events for legibility. Clicking a group exposes its full contents.
+        for (const {events:group,highlight,warning} of moments(events,scale)) {
+          const title = caption(highlight) + (group.length > 1 ? " +" + (group.length - 1) : "")
           const anchor = highlight.offset_ms * scale
-          const span = Math.min(width,Math.max(32, highlight.duration_ms * scale, Math.min(164,title.length * 6 + 22)))
+          const span = Math.min(width,Math.max(32, highlight.duration_ms * scale, Math.min(162,title.length * 6.35 + 22)))
           const x = anchor + span <= width ? anchor : Math.max(0,anchor - span)
           let lane = lanes.findIndex(end => end + 3 <= x)
           if (lane < 0) lane = lanes.length
           lanes[lane] = x + span
           const pin = el("button",title,"ec-event")
           pin.type = "button"
-          pin.title = group.map(e => timecode(e.offset_ms) + " · " + e.label).join("\n")
+          pin.title = group.slice(0,10).map(e => timecode(e.offset_ms) + " · " + e.label).join("\n")
           pin.setAttribute("aria-label",pin.title)
-          const warning = group.some(e => /interrupt|cancel|discard|error/.test(e.name))
           pin.style.setProperty("--at",Math.max(0,Math.min(anchor - x,span - 3)) + "px")
-          pin.style.setProperty("--ink", warning ? "var(--color-error)" : i ? "var(--color-primary)" : "#148785")
-          Object.assign(pin.style,{left:x+"px",top:(5+lane*24)+"px",width:span+"px"})
+          pin.classList.toggle("ec-warning",warning)
+          Object.assign(pin.style,{left:x+"px",top:(6+lane*28)+"px",width:span+"px"})
           pin.onclick = event => {
             event.stopPropagation()
             stop()
             seek(highlight.offset_ms)
-            const box = inspect[i].box
-            box.current = null
-            box.replaceChildren(el("div", names[i], "text-xs opacity-70"))
-            for (const e of group) {
-              const entry = el("details","mt-1")
-              entry.append(el("summary",timecode(e.offset_ms) + " · " + e.label,"cursor-pointer"))
-              entry.append(el("pre",JSON.stringify(e,null,2),"text-xs whitespace-pre-wrap"))
-              box.append(entry)
-            }
+            detail(i,group,highlight)
           }
           track.append(pin)
         }
-        track.style.height = Math.max(1,lanes.length)*24 + 7 + "px"
+        track.style.height = Math.max(1,lanes.length)*28 + 8 + "px"
         track.onclick = e => { stop(); seek(e.offsetX / width * state.duration) }
         rows.append(track)
       })
     }
+    const sound = () => {
+      const count = clips.filter(e=>e.side===selected).length
+      const source = mode.value==="device" ? "Reported playback ranges only." : "Includes audio that may never have played."
+      find("[data-sound]").textContent = count
+        ? "Listening to "+(selected?"B":"A")+" · "+count+(count===1?" clip. ":" clips. ")+source
+        : clips.length ? "Silent on "+(selected?"B":"A")+". Switch sides to listen."
+        : mode.value==="device" ? "No matched playback ranges. Try source audio."
+        : "Silent preview · Scrub or play to follow both timelines."
+    }
     const updateAudio = () => {
       stop()
       clips = tracks(state.sides,state.wav,mode.value === "device")
-      find("[data-sound]").textContent = clips.length
-        ? names.map((name,i) => name + " · " + clips.filter(c => c.side === i).length + " clips").join("    /    ")
-        : "Silent timeline · " + (mode.value === "device" ? "No matched playback ranges." : "No matching WAV files.")
+      sound()
     }
     const open = async (input,demo = false) => {
       const current = ++revision
@@ -241,13 +336,23 @@ export default {
       try {
         const {original,candidate,wav} = await input
         if (current !== revision) return
-        const next = pair(original,candidate)
-        tracks(next.sides,wav,false)
+        const pairData = pair(original,candidate)
+        tracks(pairData.sides,wav,false)
         error("")
-        state = {...next,wav}
+        const summary = playbackSummary(pairData.sides,pairData.fork)
+        const points = Array.from(new Set(pairData.sides.flatMap(s=>s.events.map(e=>e.offset_ms)))).sort((a,b)=>a-b)
+        state = {...pairData,wav,summary,points}
         mode.value = "source"
         updateAudio()
-        find("[data-label]").textContent = (demo ? "Simulated Walkbot example · " : "") + original.session_id
+        find("[data-label]").textContent = (demo ? "Simulated example · " : "") + original.session_id
+        find("[data-title]").textContent = summary.title
+        const simulated = state.sides[1].events.some(e=>e.name==="playback.started" && e.evidence==="simulated")
+        const [a,b] = summary.starts
+        find("[data-explanation]").textContent = demo
+          ? (a === b ? "Playback starts before the listener speaks at 3 s. Both policies stop playback."
+            : "At 3 s, A cancels pending work. B continues and starts playback at " + show("first_playback_ms",b) + ".")
+          : a==null || b==null ? "Only playback.started events count. Generated audio alone cannot confirm playback."
+          : "A at "+show("first_playback_ms",a)+" · B at "+show("first_playback_ms",b)+(simulated ? " · Simulated playback on B" : " · Based on reported starts")
         inspect = state.sides.map(({events})=>({events,box:el("div","","ec-detail")}))
         find("[data-inspect]").replaceChildren(...inspect.map(side => side.box))
         find("[data-metrics]").replaceChildren(...differences(state.sides,state.fork).map(({key,label,values}) => {
@@ -256,11 +361,11 @@ export default {
           values.forEach((value,i)=>row.append(el("td",show(key,value,i===2),i===2 && value ? "ec-change" : "")))
           return row
         }))
-        find("[data-window]").textContent = "Events from " + timecode(state.fork) + " · A dash means no measurement. Candidate playback may be simulated."
+        find("[data-window]").textContent = state.fork ? "From "+timecode(state.fork) : "Full session"
         slider.max = state.duration
         play.disabled = slider.disabled = !state.duration
         render()
-        seek(0)
+        seek(state.fork)
       } catch (e) {
         if (revision === current) error(e instanceof SyntaxError ? "The JSON file could not be read." : e.message)
       }
@@ -270,7 +375,8 @@ export default {
       const reports = find("[data-reports]")
       reports.replaceChildren()
       policies.disabled = true
-      error("")
+      const failure = find("[data-policy-error]")
+      failure.textContent = ""
       try {
         for (const report of await walkbotBatch([...policies.files])) {
           const section = el("div","","rounded-lg bg-base-100 p-3")
@@ -293,7 +399,7 @@ export default {
           }
           reports.append(section)
         }
-      } catch (e) { error(e instanceof SyntaxError ? "Choose valid JSON exports." : e.message) }
+      } catch (e) { failure.textContent = e instanceof SyntaxError ? "Choose valid JSON exports." : e.message }
       finally { policies.disabled = false; policies.value = "" }
     }
     play.onclick = async () => {
@@ -303,7 +409,7 @@ export default {
       try {
         context ??= new AudioContext()
         active = audio = new CompareAudio(context,clips,selected,()=>error("Some WAV files could not be decoded."))
-        play.textContent = "Pause"
+        playback(true)
         await context.resume()
         if (active !== audio || !await active.start(position)) return
         const tick = () => {
@@ -322,6 +428,7 @@ export default {
       selected = i
       buttons.forEach((node,j)=>node.setAttribute("aria-pressed",String(i===j)))
       audio?.select(i)
+      if (state) sound()
     })
     slider.disabled = true
     slider.oninput = () => { stop(); seek(Number(slider.value)) }
@@ -330,18 +437,30 @@ export default {
       if (files.files.length) open(readPair([...files.files]))
       files.value = ""
     }
-    const example = () => open(experiment(exampleTrace,false).then(candidate => ({
-      original:exampleTrace,candidate,wav:[]
-    })),true)
+    this.el.ondragover = event => {
+      if (!event.dataTransfer.types.includes("Files")) return
+      event.preventDefault()
+      this.el.classList.add("ec-drop")
+    }
+    this.el.ondragleave = event => {
+      if (!this.el.contains(event.relatedTarget)) this.el.classList.remove("ec-drop")
+    }
+    this.el.ondrop = event => {
+      event.preventDefault()
+      this.el.classList.remove("ec-drop")
+      if (event.dataTransfer.files.length) open(readPair([...event.dataTransfer.files]))
+    }
+    const example = () => open(demoPair(new URLSearchParams(location.search)),true)
     find("[data-example]").onclick = example
-    let lastWidth = 0
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width === lastWidth) return
-      lastWidth = entry.contentRect.width
-      render()
-    })
-    observer.observe(this.el)
-    this.cleanup = () => { this.el.oncomparison = null; revision++; observer.disconnect(); stop(); context?.close() }
+    const release = observePlayer(this.el,stop,render)
+    this.cleanup = () => {
+      this.el.oncomparison = null
+      this.el.ondrop = this.el.ondragover = this.el.ondragleave = null
+      revision++
+      release()
+      stop()
+      context?.close()
+    }
     this.el.oncomparison = open
     example()
   },

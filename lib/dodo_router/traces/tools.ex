@@ -12,8 +12,12 @@ defmodule DodoRouter.Traces.Tools do
   @read ["logs:read"]
   @tools [
     {"list_conversations", "List conversations",
-     "Find recent conversations across authorized routers, including app-only traces. Search q by name, session ID or router. Use next_offset for more.",
-     @read, [], Map.put(@pages, "q", %{"type" => "string"})},
+     "Find recent conversations across authorized routers, including app-only traces. Search q by name, session ID or router. Filter by router count, failed requests, app-reported interruptions/cancellations or playback starts. Returns timing, counts and known cost_usd. Check unpriced_requests. Use next_offset for more.",
+     @read, [],
+     Map.merge(@pages, %{
+       "q" => %{"type" => "string"},
+       "filter" => %{"type" => "string", "enum" => Conversations.filters()}
+     })},
     {"get_session_timeline", "Inspect conversation timeline",
      "All visible routers on one clock. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
      @read, ["session_id"], @base},
@@ -151,8 +155,13 @@ defmodule DodoRouter.Traces.Tools do
       name == "get_experiment" ->
         Experiment.get(scope, ids, args["id"])
 
+      name == "list_conversations" and
+          Map.get(args, "filter", "all") not in Conversations.filters() ->
+        {:error, "Choose a listed conversation filter."}
+
       name == "list_conversations" ->
-        rows = Conversations.list(scope, ids, q, limit + 1, offset)
+        rows =
+          Conversations.list(scope, ids, q, limit + 1, offset, Map.get(args, "filter", "all"))
 
         {:ok,
          %{

@@ -89,7 +89,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_guide` | The full evaluation workflow, in prose. **An agent should read this first.** | — |
 | `list_routers` | Every router this connection reaches | — |
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
-| `list_conversations` | Search shared session IDs, names and routers with `q` | `logs:read` |
+| `list_conversations` | Search shared session IDs, names and routers with `q`. Optional `filter` accepts `all`, `multiple_routers`, `errors`, `interruptions` or `playback`. Interruptions count app-reported stops, discards and cancellations. Playback counts starts. Check `unpriced_requests` alongside `cost_usd`. | `logs:read` |
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
 | `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
 | `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |

@@ -24,6 +24,7 @@ export const ReplayLab = {
       const synthesisMs = Number(synthesis.value)
       find("[data-writer-time]").textContent = seconds(writerMs)
       find("[data-synthesis-time]").textContent = seconds(synthesisMs)
+      find("[data-compare]").href = "/experiments?view=compare&writer=" + writerMs + "&synthesis=" + synthesisMs
       const runs = await simulate(writerMs, synthesisMs)
       runs.forEach(({ms, note}, i) => {
         find(`[data-first-playback='${i}']`).textContent = seconds(ms)

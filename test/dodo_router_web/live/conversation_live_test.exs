@@ -3,6 +3,9 @@ defmodule DodoRouterWeb.ConversationLiveTest do
   import Phoenix.LiveViewTest
   alias DodoRouter.{LogsFixtures, RoutersFixtures, ProvidersFixtures, Traces.Events}
 
+  # Replays persist results before LiveView can render their links.
+  @replay_timeout 5_000
+
   setup :register_and_log_in_user
 
   setup %{user: user} do
@@ -47,6 +50,25 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     assert redirected_to(get(build_conn(), ~p"/sessions/kids/trace")) == "/users/log-in"
   end
 
+  test "interruption links land on a focused timeline and preserve the interruption markers",
+       ctx do
+    Events.ingest(ctx.voice, [%{"name" => "playback.interrupted"}], "kids")
+    {:ok, view, html} = live(ctx.conn, ~p"/sessions/kids/timeline?focus=interruptions")
+    assert has_element?(view, "#conversation-player[data-focus='interruptions']")
+    assert html =~ "interruption"
+    assert has_element?(view, "#trace-fork input[type=checkbox]")
+    refute has_element?(view, "#trace-fork select[multiple]")
+  end
+
+  test "fork after the last request explains the empty selection and preserves settings", ctx do
+    {:ok, v, _} = live(ctx.conn, ~p"/sessions/kids/timeline")
+    v |> form("#trace-fork", fork: %{model: "candidate"}) |> render_change()
+    render_hook(v, "fork_here", %{"ms" => 999_999})
+    assert has_element?(v, "#fork-panel[open]", "No text requests start here")
+    assert has_element?(v, "#trace-fork input[value='candidate']")
+    assert has_element?(v, "#trace-fork button[type='submit'][disabled]")
+  end
+
   test "an explicit fork compares two linked logs", ctx do
     key = ProvidersFixtures.provider_key_fixture(ctx.user)
     {:ok, v, _} = live(ctx.conn, ~p"/sessions/kids/timeline")
@@ -55,7 +77,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     |> form("#trace-fork", fork: %{log_ids: [ctx.log.id], key: key.id, model: "test-model"})
     |> render_submit()
 
-    render_async(v)
+    render_async(v, @replay_timeout)
     assert has_element?(v, "#fork-results a[href='/logs/#{ctx.log.id}']")
     assert has_element?(v, "#fork-results a", "success")
   end
@@ -66,7 +88,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
 
     assert has_element?(
              view,
-             "#workspace-entries a[href='/sessions/new-session/timeline']",
+             "#workspace-entries a[href='/sessions/new-session/timeline?q=new-session']",
              "1 event"
            )
 
@@ -79,7 +101,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     {:ok, v, _} = live(ctx.conn, ~p"/sessions/kids/timeline")
     render_hook(v, "fork_here", %{"ms" => 0})
     assert has_element?(v, "#trace-fork option[value='stateful'][selected]")
-    assert has_element?(v, "#trace-fork option[value='#{ctx.log.id}'][selected]")
+    assert has_element?(v, "#trace-fork input[value='#{ctx.log.id}'][checked]")
   end
 
   test "a batch stores separate experiments with durable result links", ctx do
@@ -97,7 +119,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     )
     |> render_submit()
 
-    render_async(v)
+    render_async(v, @replay_timeout)
     assert has_element?(v, "#batch-summary a", "kids")
     assert has_element?(v, "#batch-summary a", "next")
     assert has_element?(v, "#saved a", "Story")

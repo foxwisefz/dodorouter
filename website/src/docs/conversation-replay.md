@@ -35,9 +35,9 @@ The [MCP](/docs/agent-access/) tool `fork_session` accepts `session_id`, `log_id
 
 ## Revisit a run or test several conversations
 
-Open **Conversations → Experiments**. The most recent 25 text experiments include measurements and links to logs. Each has its own account-only URL. Names default to the model. Reopening a result never sends another request.
+Open **Conversations → Experiments**. The most recent 25 text experiments include measurements and links to logs. Select **Preview replies** inside a saved text experiment to read up to 500 characters from each retained answer side by side. Large or unavailable log bodies have no preview. Each experiment has its own account-only URL. Names default to the model. Reopening a result never sends another request.
 
-Expand **Run a batch of text requests** and search by router, session ID or session name. Select up to ten requests total from the latest 100 matches. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
+Choose **Batch replay** and search by router, session ID or session name. Use the checkboxes to select up to ten requests total. Each search returns the latest 100 matches and keeps your previous selections. Review the selected request and conversation counts before running. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
 
 ## Replay a voice conversation
 
@@ -47,7 +47,7 @@ Use A and B to listen on the same clock. B contains the new model's generated au
 
 ## Run the Walkbot experiment
 
-In the dashboard, open **Sessions → Try a replay**. Change the time to first sentence and the synthesis delay. Both policies see identical input. This simulation runs locally without sending any model requests.
+In the dashboard, open **Conversations → Try a replay**. Change the time to first sentence and the synthesis delay. Both policies see identical input. Choose **Compare these timelines** to carry both timing settings into the comparison player. This simulation runs locally without sending any model requests.
 
 To run the same experiment with Node.js 20 or newer, use the repository or download the [standalone module](/sdk/dodo.mjs), [policy](/sdk/examples/walkbot-policy.mjs) and [example](/sdk/examples/walkbot.mjs). Save them under `sdk/` and `sdk/examples/` with the same relative paths. There are no package dependencies.
 

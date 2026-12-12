@@ -8,7 +8,7 @@ order: 11.8
 
 # Compare timelines
 
-Open **Experiments → Compare timelines**. The built-in example uses a simulated bedtime story. Click **Play** to see how the candidate starts playback earlier. This example has no recordings.
+Open **Experiments → Compare timelines**. The built-in example uses a simulated bedtime story. Click **Play** to see how the candidate starts playback earlier. This example has no recordings. Drop JSON and WAV files onto the player or choose **Open files**. Jump to each side’s first playback, use the previous and next controls to step through moments, and expand **All measurements** to inspect the differences.
 
 ## Listen to both versions
 

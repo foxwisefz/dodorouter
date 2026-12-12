@@ -31,7 +31,7 @@ defmodule DodoRouter.Logs.SessionInsights do
       |> Repo.all()
       |> Enum.group_by(& &1.session_id)
 
-    excerpts = if previews?, do: excerpts(router, groups), else: %{}
+    excerpts = if previews?, do: excerpts([router.id], groups), else: %{}
 
     Map.new(groups, fn {id, logs} ->
       latest = List.last(logs)
@@ -50,16 +50,47 @@ defmodule DodoRouter.Logs.SessionInsights do
     end)
   end
 
+  # Same excerpt policy across routers. Rank IDs first so only four bodies
+  # per displayed conversation can cross the database boundary.
+  def conversation_previews(%Scope{user: user}, session_ids) do
+    routers =
+      Repo.all(from r in DodoRouter.Routers.Router, where: r.user_id == ^user.id, select: r.id)
+
+    ranked =
+      from l in RequestLog,
+        where: l.router_id in ^routers and l.session_id in ^session_ids,
+        select: %{
+          id: l.id,
+          session_id: l.session_id,
+          position:
+            over(row_number(),
+              partition_by: l.session_id,
+              order_by: [asc: l.inserted_at, asc: l.id]
+            ),
+          total: over(count(), partition_by: l.session_id)
+        }
+
+    groups =
+      from(l in subquery(ranked),
+        where: l.position <= 3 or l.position == l.total,
+        order_by: l.position
+      )
+      |> Repo.all()
+      |> Enum.group_by(& &1.session_id)
+
+    excerpts(routers, groups)
+  end
+
   # Sample the opening turns (a greeting may come first) and the latest one.
   # Only fetch the side used for the excerpt. Skip oversized or malformed JSON.
-  defp excerpts(router, groups) do
+  defp excerpts(router_ids, groups) do
     ids =
       Enum.flat_map(groups, fn {_, logs} ->
         Enum.map(Enum.take(logs, 3) ++ [List.last(logs)], & &1.id)
       end)
 
     from(l in RequestLog,
-      where: l.router_id == ^router.id and l.id in ^ids,
+      where: l.router_id in ^router_ids and l.id in ^ids,
       order_by: [asc: l.inserted_at, asc: l.id],
       select: %{
         session_id: l.session_id,

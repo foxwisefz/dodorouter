@@ -66,6 +66,21 @@ export function slots(events, duration, width) {
   })
 }
 
+export function filterMoments(events,filter) {
+  if (filter === "interruptions") return events.filter(e=>e.interruption)
+  if (filter !== "highlights") return events
+  const firstPlayback = events.find(e=>e.name === "playback.started")
+  return events.filter(e=>e.interruption || e === firstPlayback ||
+    ["failed","error"].includes(e.status) ||
+    ["user.repeated","speech.detected","input_transcript","output_transcript","tool_call"].includes(e.name))
+}
+
+function momentTitle(e) {
+  if (e.name !== e.label || !e.name || !/[._]/.test(e.name)) return e.label
+  const words = e.name.replace(/[._]/g," ")
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 export function playbackEvidence(event) {
   if (event.track !== "playback") return null
   const position = event.attributes?.position_ms
@@ -314,7 +329,14 @@ export const ConversationTimeline = {
     this.events = trace.events
     this.clips = this.events.filter(e => e.audio_url && e.duration_ms)
     this.device = trace.truncated ? [] : deviceClips(this.events)
-    this.selected = this.events.find(e => e.id === this.selected?.id) || this.events[0]
+    const previous = this.events.find(e => e.id === this.selected?.id)
+    const interrupts = filterMoments(this.events,"interruptions")
+    const highlights = filterMoments(this.events,"highlights")
+    const focus = this.filter || this.el.dataset.focus
+    this.filter = focus === "interruptions" && interrupts.length ? "interruptions" :
+      focus === "highlights" && highlights.length ? "highlights" : "all"
+    this.selected = previous || filterMoments(this.events,this.filter)[0]
+    if (!previous && this.selected) this.position = this.selected.offset_ms
     this.position = Math.min(this.position,this.duration)
     this.el.replaceChildren()
     this.rows = []
@@ -411,9 +433,46 @@ export const ConversationTimeline = {
     this.notice.setAttribute("role","status")
     this.note.append(this.monitor,this.notice,node("span","ct-help","Drag on the ruler or click a gap to inspect an interval."))
     this.updateMonitor()
-    this.el.append(this.summary,this.note,this.inspector)
+    const inspect = node("div","ct-explore")
+    const browser = node("div","ct-browser")
+    const tabs = node("div","ct-filters")
+    this.list = node("div","ct-moments")
+    this.filters = new Map()
+    for (const [key,label,items] of [["all","All",this.events],["highlights","Highlights",highlights],["interruptions","Interruptions",interrupts]]) {
+      if (!items.length) continue
+      const tab = button(label + " · " + items.length, () => {
+        this.filter = key
+        this.renderMoments()
+        const selection = items.includes(this.selected) ? this.selected : items[0]
+        this.select(selection)
+      })
+      tab.textContent = label
+      tab.append(node("span","",items.length))
+      this.filters.set(key,tab)
+      tabs.append(tab)
+    }
+    browser.append(tabs,this.list)
+    inspect.append(browser,this.inspector)
+    this.el.append(this.summary,this.note,inspect)
+    this.renderMoments()
     this.layout()
     this.inspect()
+  },
+
+  renderMoments() {
+    for (const [key,tab] of this.filters) tab.setAttribute("aria-pressed",String(key === this.filter))
+    this.moments = new Map()
+    const fragment = document.createDocumentFragment()
+    for (const e of filterMoments(this.events,this.filter)) {
+      const stamp = timecode(e.offset_ms)
+      const title = momentTitle(e)
+      const row = button(stamp + " · " + title,()=>this.select(e))
+      row.className = "ct-moment ct-" + e.track + (e.interruption ? " ct-stop" : "")
+      row.append(node("time","",stamp),icon(tracks.get(e.track)[1]),node("span","ct-caption",title))
+      this.moments.set(e,row)
+      fragment.append(row)
+    }
+    this.list.replaceChildren(fragment)
   },
 
   updateMonitor() {
@@ -423,12 +482,12 @@ export const ConversationTimeline = {
     for (const button of this.muteButtons) button.hidden = enabled
     if (enabled) {
       this.notice.textContent = this.device.length
-        ? "Approximation · confirmed output only at 1×, without pauses."
+        ? "Device mix · acknowledged portions only, estimated at normal speed."
         : "Silent · no unambiguous playback segments linked to saved output in a complete trace."
     } else {
       this.notice.textContent = this.clips.length
-        ? "Source mix · recorded clips, regardless of device playback."
-        : "No source clips available. Play follows event timing."
+        ? "Source mix · saved audio, including portions the device may have skipped."
+        : "Silent timeline · no saved audio."
     }
   },
 
@@ -466,7 +525,9 @@ export const ConversationTimeline = {
         this.pushEvent("fork_here", {ms: Math.floor(this.position)}, () => {
           const panel = document.getElementById("fork-panel")
           if (!panel) return
-          panel.style.display = "block"
+          panel.open = true
+          const first = panel.querySelector("input[type=checkbox]:checked")
+          if (first) first.scrollIntoView({block:"nearest"})
           panel.scrollIntoView({block: "center", behavior: "smooth"})
         })
       })
@@ -509,7 +570,7 @@ export const ConversationTimeline = {
         block.style.top = (row * 31 + 8) + "px"
         block.style.width = (point ? Math.min(180,room) : span) + "px"
         block.setAttribute("aria-pressed", String(event === this.selected))
-        block.append(node("span","ct-caption",event.label))
+        block.append(node("span","ct-caption",momentTitle(event)))
         this.blocks.set(event, block)
         nodes.append(block)
       }
@@ -559,7 +620,13 @@ export const ConversationTimeline = {
 
   select(event) {
     this.pause()
+    this.clearWindow()
     this.blocks.get(this.selected)?.setAttribute("aria-pressed","false")
+    this.moments.get(this.selected)?.setAttribute("aria-pressed","false")
+    if (!this.moments.has(event)) {
+      this.filter = "all"
+      this.renderMoments()
+    }
     this.selected = event
     const block = this.blocks.get(event)
     block.setAttribute("aria-pressed","true")
@@ -573,14 +640,22 @@ export const ConversationTimeline = {
 
   inspect() {
     const event = this.selected
-    const index = this.events.indexOf(event)
-    const previous = button("Previous event", () => this.select(this.events[index-1]),"hero-chevron-left")
-    const next = button("Next event", () => this.select(this.events[index+1]),"hero-chevron-right")
+    const row = this.moments.get(event)
+    if (row) {
+      row.setAttribute("aria-pressed","true")
+      if (row.offsetTop < this.list.scrollTop || row.offsetTop + row.offsetHeight > this.list.scrollTop + this.list.clientHeight) {
+        this.list.scrollTop = row.offsetTop - this.list.clientHeight/2 + row.offsetHeight/2
+      }
+    }
+    const items = Array.from(this.moments.keys())
+    const index = items.indexOf(event)
+    const previous = button("Previous event", () => this.select(items[index-1]),"hero-chevron-left")
+    const next = button("Next event", () => this.select(items[index+1]),"hero-chevron-right")
     previous.disabled = index === 0
-    next.disabled = index === this.events.length-1
+    next.disabled = index === items.length-1
     const heading = node("div","ct-line")
-    heading.append(previous, node("span","ct-count", (index+1) + " / " + this.events.length), next,
-      node("span","ct-stamp",timecode(event.offset_ms)),node("strong","ct-title",event.label))
+    heading.append(previous, node("span","ct-count", (index+1) + " / " + items.length), next,
+      node("span","ct-stamp",timecode(event.offset_ms)),node("strong","ct-title",momentTitle(event)))
     if (event.log_id) {
       const link = node("a","ct-link","Open request")
       link.href = "/logs/" + encodeURIComponent(event.log_id)
@@ -593,6 +668,24 @@ export const ConversationTimeline = {
       evidence || event.status,event.duration_ms && timecode(event.duration_ms) + " duration",
       event.audio_url && event.attributes?.timing === "approximate" && "Approximate audio timing"].filter(Boolean)
     this.inspector.append(node("p","ct-info",info.join(" · ")))
+    const attrs = event.attributes || {}
+    const facts = [
+      ["Reason", attrs.reason], ["Generated", Number.isFinite(attrs.generated_words) ? attrs.generated_words + " words" : null],
+      ["Delivered", Number.isFinite(attrs.delivered_words) ? attrs.delivered_words + " words" : null],
+      ["Discarded",Number.isFinite(attrs.discarded_words) ? attrs.discarded_words + " words" : null],
+      ["First audio", Number.isFinite(attrs.first_audio_ms) ? attrs.first_audio_ms + " ms" : null],
+      ["First byte", Number.isFinite(attrs.ttfb_ms) ? attrs.ttfb_ms + " ms" : null],
+      ["Cost", Number.isFinite(attrs.cost_usd) ? "$" + Number(attrs.cost_usd.toPrecision(4)) : null]
+    ].filter(([,v])=>typeof v === "string" && v.length)
+    if (facts.length) {
+      const box = node("dl","ct-facts")
+      for (const [key,value] of facts) {
+        const item = node("div","")
+        item.append(node("dt","",key),node("dd","",value.replaceAll("_"," ")))
+        box.append(item)
+      }
+      this.inspector.append(box)
+    }
     const links = relationships(event,this.events)
     if (links.length) {
       const relations = node("div","ct-relations")
@@ -616,7 +709,7 @@ export const ConversationTimeline = {
     this.scrubber.value = this.position
     this.scrubber.setAttribute("aria-valuetext",this.clock.textContent)
     this.needle.style.setProperty("--ct-position", ratio)
-    if (this.zoom > 1) {
+    if (this.viewport.scrollWidth > this.viewport.clientWidth) {
       const point = ratio * this.ruler.clientWidth
       const available = this.viewport.clientWidth - this.ruler.offsetLeft
       const distance = point - this.viewport.scrollLeft
