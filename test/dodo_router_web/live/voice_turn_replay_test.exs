@@ -171,4 +171,19 @@ defmodule DodoRouterWeb.VoiceTurnReplayTest do
           finished?(view, n - 1)
         )
   end
+
+  test "switching to OpenAI shows the destination and replaces Gemini controls", ctx do
+    key =
+      ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "openai", label: "Studio"})
+
+    turn(ctx.router, "gemini-4-live", "saved")
+    {:ok, view, _} = live(ctx.conn, ~p"/sessions/mic/timeline")
+    assert has_element?(view, "#voice-turn-form option[value='#{key.id}']", "OpenAI")
+    refute has_element?(view, "#live-trial-form option[value='#{key.id}']")
+    view |> form("#voice-turn-form", turn: %{provider_key_id: key.id}) |> render_change()
+    assert has_element?(view, "#voice-turn-form input[value='gpt-realtime-2.1']")
+    assert has_element?(view, "#voice-turn-form [name='turn[voice]']")
+    refute has_element?(view, "#voice-turn-form [name='turn[thinking_level]']")
+    assert has_element?(view, "#voice-turn-form", "OpenAI")
+  end
 end

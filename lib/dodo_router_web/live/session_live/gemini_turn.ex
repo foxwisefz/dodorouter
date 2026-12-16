@@ -58,7 +58,11 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
       for {side, label} <- [
             {"input", "Microphone"},
             {"output",
-             if(assigns.log.call_type == "speech", do: "Synthesized speech", else: "Gemini")}
+             cond do
+               assigns.log.call_type == "speech" -> "Synthesized speech"
+               assigns.log.final_provider == "openai" -> "OpenAI"
+               true -> "Gemini"
+             end}
           ],
           status = get_in(body, ["audio_capture", side]),
           status in ["saved", "partial", "unavailable"],

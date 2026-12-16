@@ -877,7 +877,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     log={@log}
                   />
                   <GeminiTurn.audio_clips
-                    :if={GeminiTurn.matches?(@log) or @log.call_type == "speech"}
+                    :if={@log.call_type in ["realtime", "speech"]}
                     log={@log}
                   />
                   <div :if={is_list(@voice_transcript)} id="voice-transcript">
