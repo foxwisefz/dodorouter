@@ -166,6 +166,34 @@ defmodule DodoRouterWeb.SessionLiveTest do
       assert has_element?(view, row, "customer-88")
     end
 
+    test "session and user IDs stay recognizable with long metadata and hidden previews", %{
+      conn: conn,
+      router: router
+    } do
+      id = "ab518525-c58f-4414-b2fb-48e8c5951760"
+
+      LogsFixtures.log_with_session(router, id, %{
+        session_name: "Bedtime",
+        end_user_id: "customer-88",
+        final_model: String.duplicate("long", 32)
+      })
+
+      LogsFixtures.log_with_session(router, "AzVrM9010gMi")
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions")
+
+      for _ <- 1..2 do
+        assert has_element?(
+                 view,
+                 "#session-rows [data-session-id][title='#{id}']",
+                 "ab5185…951760"
+               )
+
+        assert has_element?(view, "#session-rows [data-session-id]", "AzVrM9010gMi")
+        assert has_element?(view, "a[href$='/sessions/#{id}'] [data-user-id]", "customer-88")
+        view |> element("#session-previews") |> render_click()
+      end
+    end
+
     test "shows sessions list", %{conn: conn, router: router} do
       session_id = "session-#{System.unique_integer([:positive])}"
       LogsFixtures.log_with_session(router, session_id)

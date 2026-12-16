@@ -103,7 +103,7 @@ The view includes up to 500 requests and 2,000 application events. Large, incomp
 
 ### Inspect a single router
 
-Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the latest model and caller ID when supplied. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the session ID first, followed by the user ID when supplied and the latest model. IDs longer than 16 characters show their first and last six characters. Hover over either ID to see it in full. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
 
 A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
 
