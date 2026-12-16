@@ -101,7 +101,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
-| `replay_voice_turn` | Send one saved microphone turn to Gemini Live with earlier context and setup overrides. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `replay_voice_turn` | Replay a Gemini microphone turn with earlier context on Gemini Live or OpenAI Realtime. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
@@ -150,7 +150,11 @@ To study a policy change, [export the recording or run a paid model fork](/docs/
 
 [Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
 
-With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, Google `provider_key_id` and Live `model`. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
+With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, a matching `provider_key_id` and `model`. The chosen provider receives the recording, earlier transcripts, completed tool exchanges, instructions and enabled functions. Confirm the destination before starting.
+
+For an OpenAI comparison, keep the same source IDs and select an OpenAI connection with `model: "gpt-realtime-2.1"`. Optionally choose `voice` (default `marin`). Omit `setup` and `thinking_level`. The selected question is sent as audio. Read the original input transcript from the source log. Use the returned `provider`, `model`, `transcript.output`, `ttfb_ms`, `latency_ms` and `cost_usd` to compare replies. Token counts differ across providers.
+
+For a Google connection, choose a Gemini Live model. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
 
 Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_tools` with an isolated backend. Validate each call, then send `submit_voice_tool_results` with `replay_id`, current `round_id` and `results` containing one `{id, response}` per call (object responses, 64 KiB total, 30 seconds). Never automatically retry a paid start or an application action.
 
@@ -248,11 +252,11 @@ See [OAuth registration troubleshooting](/docs/troubleshooting/#claude-cannot-re
 
 **Nothing to evaluate.** `list_logs` only shows requests your router actually served, and only some are replayable — `evaluable` and `not_evaluable_because` say which and why. A request whose stored body was truncated cannot be replayed.
 
-Realtime rows report usage per voice turn and errors during connection setup. Filter `list_logs` by `session_id` and `provider` (`google` for Gemini Live, `openai` for OpenAI Realtime). With `logs:read_bodies`, `get_log` includes the turn’s status, reported usage and any transcript the provider supplied. Read `response_body.transcript.input` for the user’s words and `response_body.transcript.output` for the model’s reply. Each field is optional. OpenAI input transcription can arrive after the turn is logged. The replay blocker `realtime_session` applies even to turns with transcripts because replay needs the original audio. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs) · [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs).
+Realtime rows report usage per voice turn and errors during connection setup. Filter `list_logs` by `session_id` and `provider` (`google` for Gemini Live, `openai` for OpenAI Realtime). With `logs:read_bodies`, `get_log` includes the turn’s status, reported usage and any transcript the provider supplied. Read `response_body.transcript.input` for the user’s words and `response_body.transcript.output` for the model’s reply. Each field is optional. OpenAI input transcription can arrive after the turn is logged. The `realtime_session` blocker applies to text evaluations. Use `replay_voice_turn` with a complete saved Gemini microphone clip for voice experiments. [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs) · [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs).
 
 For OpenAI Realtime, inspect the captured session and response tool settings in the request body. Match function calls and results by call ID in the response body. [Realtime tool logs](/docs/api/realtime/#tools-in-turn-logs).
 
-For Gemini Live, `get_log` with body access also exposes `response_body.timeline` on turns recorded with event timing. Read its events in order to see when the router forwarded text or tool results, received tool calls, cancellations, transcripts or first reply audio, and observed turn completion. Check `truncation_flags` for `timeline_truncated`. [Timeline fields and limits](/docs/api/gemini-live/#session-timeline).
+For Gemini Live and cross-provider voice replays, `get_log` with body access also exposes `response_body.timeline` on turns recorded with event timing. Read its events in order to see when the router forwarded text or tool results, received tool calls, cancellations, transcripts or first reply audio, and observed turn completion. Check `truncation_flags` for `timeline_truncated`. [Timeline fields and limits](/docs/api/gemini-live/#session-timeline).
 
 Read Gemini tool declarations in `request_body.setup.tools` and calling options in `request_body.setup.toolConfig`. To read the system prompt sent at Gemini Live setup, inspect `request_body.setup.systemInstruction.parts[].text` with the same body scope. An empty `setup` means this connection supplied no instruction text. A resumed connection can still have earlier context. A null request body on an older turn means its setup was never captured. [System prompt fields and limits](/docs/api/gemini-live/#system-prompt).
 
@@ -263,7 +267,7 @@ Dashboard Playground calls are excluded from `list_logs` and production spend. U
 For [ElevenLabs synthesis](/docs/api/speech/), use `get_session_timeline` to compare input characters, reported character cost, format and cancellation status against playback events. Use `get_log` with body access for voice settings and the provider request ID. Speech previews require `pcm_24000`.
 
 1. [Enable audio capture on the Gemini Live connection](/docs/api/gemini-live/#save-audio-for-playback) with participants’ permission. For example, send `X-Dodo-Capture-Audio: output` to save only the model’s replies. MCP cannot turn on recording.
-2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to Gemini Live recordings and synthesized speech** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
+2. Connect or reauthorize the MCP client with `logs:read` and `logs:read_audio`. On the consent screen, tick **Listen to voice recordings, replays and synthesized speech** and choose the routers. If the checkbox is missing, the client needs to request that scope. Refreshing an old grant adds no permissions.
 3. Call `get_audio` with the turn’s log ID or request ID. Choose `input` for microphone audio or `output` for Gemini or an [ElevenLabs speech preview](/docs/api/speech/#inspect-a-synthesis). Include the router slug if the grant covers multiple routers.
 
 ```json

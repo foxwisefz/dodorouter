@@ -28,9 +28,9 @@ defmodule DodoRouter.Agents.Scopes do
     },
     %{
       name: "logs:read_audio",
-      label: "Listen to Gemini Live recordings and synthesized speech",
+      label: "Listen to voice recordings, replays and synthesized speech",
       description:
-        "Download saved microphone, Gemini and synthesized audio, including past recordings on the routers you approve. Requires request metadata access.",
+        "Download saved microphone, Gemini, OpenAI replay and synthesized audio, including past recordings on the routers you approve. Requires request metadata access.",
       sensitive?: true
     },
     %{
@@ -43,7 +43,7 @@ defmodule DodoRouter.Agents.Scopes do
       name: "evals:write",
       label: "Create and run evaluations",
       description:
-        "Create evaluations, save application comparisons, start benchmarks fork text requests and replay recorded Gemini Live turns. Running a benchmark or fork calls providers and spends money.",
+        "Create evaluations, save application comparisons, start benchmarks, fork text requests and send recorded Gemini Live turns and context to Google or OpenAI for replay. Running a benchmark or fork calls providers and spends money.",
       sensitive?: true
     }
   ]

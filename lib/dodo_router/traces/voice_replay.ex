@@ -1,5 +1,5 @@
 defmodule DodoRouter.Traces.VoiceReplay do
-  @moduledoc "A single supervised Gemini turn. Only persisted results and outstanding tool rounds cross processes."
+  @moduledoc "A single supervised voice turn. Only persisted results and outstanding tool rounds cross processes."
   use Ecto.Schema
   import Ecto.Query
 
@@ -13,13 +13,14 @@ defmodule DodoRouter.Traces.VoiceReplay do
     Routers.Router
   }
 
-  alias DodoRouter.Proxy.{GeminiReplay, Realtime}
-  alias DodoRouter.Traces.{VoiceConfig, VoiceSource}
+  alias DodoRouter.Proxy.{GeminiReplay, OpenAIReplay, Realtime}
+  alias DodoRouter.Traces.{OpenAIVoiceConfig, VoiceConfig, VoiceSource}
 
   @tool_timeout_ms 30_000
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "voice_replays" do
     field :source_log_id, :binary_id
+    field :provider, :string, default: "google"
     field :model, :string
     field :status, :string
     field :tool_mode, :string
@@ -35,12 +36,12 @@ defmodule DodoRouter.Traces.VoiceReplay do
     model = args["model"]
 
     with true <-
-           is_binary(model) and byte_size(model) <= 255 and
-             Realtime.protocol("google", model) == :gemini,
+           is_binary(model) and byte_size(model) <= 255,
          {:ok, key_id} <- Ecto.UUID.cast(args["provider_key_id"]),
-         %{provider_slug: "google"} = key <- Providers.get_provider_key(scope.user, key_id),
+         %{provider_slug: provider} = key <- Providers.get_provider_key(scope.user, key_id),
+         protocol when protocol in [:gemini, :openai] <- Realtime.protocol(provider, model),
          {:ok, source} <- VoiceSource.load(scope, args["session_id"], args["log_id"], allowed),
-         {:ok, setup, mode} <- VoiceConfig.build(source, args),
+         {:ok, setup, mode, history, warnings} <- configure(protocol, source, args),
          secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(key) do
       run =
         Repo.insert!(%__MODULE__{
@@ -48,18 +49,34 @@ defmodule DodoRouter.Traces.VoiceReplay do
           status: "running",
           tool_mode: mode,
           model: model,
-          warnings: source.warnings
+          provider: provider,
+          warnings: source.warnings ++ warnings
         })
 
       case Task.Supervisor.start_child(DodoRouter.EvaluationTaskSupervisor, fn ->
-             execute(run, source, setup, key.id, secret)
+             execute(run, %{source | history: history}, setup, key.id, secret)
            end) do
         {:ok, _} -> {:ok, %{replay_id: run.id, status: "running", warnings: run.warnings}}
         _ -> fail(run, "Could not start replay.")
       end
     else
-      {:error, message} when is_binary(message) -> {:error, message}
-      _ -> {:error, "Choose a Gemini Live model and a Google connection you own."}
+      {:error, message} when is_binary(message) ->
+        {:error, message}
+
+      _ ->
+        {:error,
+         "Choose Gemini Live with a Google connection or GPT Realtime with an OpenAI connection you own."}
+    end
+  end
+
+  defp configure(:openai, source, args), do: OpenAIVoiceConfig.build(source, args)
+
+  defp configure(:gemini, source, args) do
+    if is_nil(args["voice"]) do
+      with {:ok, setup, mode} <- VoiceConfig.build(source, args),
+           do: {:ok, setup, mode, source.history, []}
+    else
+      {:error, "For Gemini use generationConfig.speechConfig in setup instead of voice."}
     end
   end
 
@@ -88,6 +105,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
         router: slug,
         source_log_id: run.source_log_id,
         model: run.model,
+        provider: run.provider,
         tool_mode: run.tool_mode,
         status: run.status,
         warnings: run.warnings,
@@ -108,7 +126,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
                Map.merge(result, %{
                  log_id: log.id,
                  transcript: body["transcript"],
-                 usage: body["usageMetadata"],
+                 usage: body["usageMetadata"] || body["usage"],
                  usage_segments: body["usageSegments"],
                  warnings: run.warnings ++ (body["pricingWarnings"] || []),
                  audio: get_in(body, ["audio_capture", "output"]),
@@ -189,14 +207,15 @@ defmodule DodoRouter.Traces.VoiceReplay do
   end
 
   defp execute(run, source, setup, key_id, secret) do
-    driver = Application.get_env(:dodo_router, :voice_replay_driver, &GeminiReplay.run/6)
+    default = if run.provider == "openai", do: &OpenAIReplay.run/6, else: &GeminiReplay.run/6
+    driver = Application.get_env(:dodo_router, :voice_replay_driver, default)
     # Per-run state for repeated calls with identical arguments.
     Process.put(:recorded_tools, source.tools)
 
     case driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1)) do
       {:ok, result} -> save(run, source, setup, key_id, result)
       {:error, reason} when is_binary(reason) -> fail(run, reason)
-      _ -> fail(run, "Gemini Live replay failed.")
+      _ -> fail(run, "Voice replay failed.")
     end
   rescue
     _ -> fail(run, "Voice replay failed. Check the provider and recording before retrying.")
@@ -236,7 +255,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
       set_state(run, status: "waiting_for_tools", round_id: round_id, calls: calls, results: nil)
       await_results(run, round_id, System.monotonic_time(:millisecond) + @tool_timeout_ms)
     else
-      {:error, "Gemini returned invalid or oversized tool calls."}
+      {:error, "The provider returned invalid or oversized tool calls."}
     end
   end
 
@@ -273,9 +292,11 @@ defmodule DodoRouter.Traces.VoiceReplay do
     {:error, message}
   end
 
+  defp price("openai", model, segments), do: {total_cost(model, :realtime, segments), []}
+
   # Function-only Gemini 3.8 completions may omit the output modality.
   # Price just the reported prompt and thoughts in that segment.
-  defp price(model, segments) do
+  defp price("google", model, segments) do
     {tools, [answer]} = Enum.split(segments, -1)
 
     {tools, omitted} =
@@ -289,13 +310,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
         end
       end)
 
-    cost =
-      Enum.reduce_while([answer | tools], Decimal.new(0), fn usage, acc ->
-        case AudioCost.estimate(model, :gemini_live, usage) do
-          nil -> {:halt, nil}
-          amount -> {:cont, Decimal.add(acc, amount)}
-        end
-      end)
+    cost = total_cost(model, :gemini_live, [answer | tools])
 
     warnings =
       if omitted > 0,
@@ -305,14 +320,27 @@ defmodule DodoRouter.Traces.VoiceReplay do
     {cost, warnings}
   end
 
+  defp total_cost(model, format, segments) do
+    Enum.reduce_while(segments, Decimal.new(0), fn usage, acc ->
+      case AudioCost.estimate(model, format, usage) do
+        nil -> {:halt, nil}
+        amount -> {:cont, Decimal.add(acc, amount)}
+      end
+    end)
+  end
+
   defp save(run, source, setup, key_id, result) do
     usage = result.usage
     segments = Map.get(result, :usage_segments, [usage])
-    {cost, warnings} = price(Models.get_model_by_id("google", run.model), segments)
+
+    {cost, warnings} =
+      price(run.provider, Models.get_model_by_id(run.provider, run.model), segments)
+
+    openai? = run.provider == "openai"
 
     summary = %{
+      if(openai?, do: :usage, else: :usageMetadata) => usage,
       status: result.status,
-      usageMetadata: usage,
       usageSegments: segments,
       pricingWarnings: warnings,
       transcript: result.transcript,
@@ -327,22 +355,24 @@ defmodule DodoRouter.Traces.VoiceReplay do
       http_status: 200,
       traffic_type: "conversation_fork",
       call_type: "realtime",
-      final_provider: "google",
+      final_provider: run.provider,
       final_model: run.model,
       session_id: "voice-replay-" <> run.id,
       request_body:
         Jason.encode!(%{
-          setup: setup,
+          if(openai?, do: :session, else: :setup) => setup,
           history_items: length(source.history),
           tool_mode: run.tool_mode
         }),
       response_body: Jason.encode!(summary),
       estimated_cost_usd: cost,
       list_cost_usd: cost,
-      prompt_tokens: usage["promptTokenCount"],
-      completion_tokens: usage["responseTokenCount"],
-      total_tokens: usage["totalTokenCount"],
-      cache_read_tokens: usage["cachedContentTokenCount"],
+      prompt_tokens: usage["promptTokenCount"] || usage["input_tokens"],
+      completion_tokens: usage["responseTokenCount"] || usage["output_tokens"],
+      total_tokens: usage["totalTokenCount"] || usage["total_tokens"],
+      cache_read_tokens:
+        usage["cachedContentTokenCount"] ||
+          get_in(usage, ["input_token_details", "cached_tokens"]),
       latency_ms: result.latency_ms,
       ttfb_ms: result.ttfb_ms,
       truncation_flags: Map.get(result, :truncation_flags, []),
@@ -350,7 +380,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
         Enum.uniq(for %{"type" => "tool_call", "name" => name} <- result.timeline, do: name),
       attempted_steps: [
         %{
-          provider: "google",
+          provider: run.provider,
           provider_key_id: key_id,
           model: run.model,
           position: 0,

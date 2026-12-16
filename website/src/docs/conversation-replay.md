@@ -41,7 +41,7 @@ Choose **Batch replay** and search by router, session ID or session name. Use th
 
 ## Replay one Gemini Live turn
 
-Would a lower thinking level get the first sentence out sooner? Open **Replay one Gemini Live turn** on the conversation timeline or call `replay_voice_turn` over [MCP](/docs/agent-access/). Choose an original Gemini Live request with a complete saved 16 kHz microphone clip. Use its log ID from `get_session_timeline` and a Google connection you own. Each start makes a **paid** provider call.
+Would a lower thinking level get the first sentence out sooner? Open **Replay one voice turn** on the conversation timeline or call `replay_voice_turn` over [MCP](/docs/agent-access/). Choose an original Gemini Live request with a complete saved 16 kHz microphone clip. Use its log ID from `get_session_timeline` and a Google or OpenAI connection you own. Each start makes a **paid** provider call.
 
 ```json
 {
@@ -60,6 +60,28 @@ Would a lower thinking level get the first sentence out sooner? Open **Replay on
 ```
 
 DodoRouter opens a fresh connection and sends only the selected microphone clip. It reconstructs context from up to 100 earlier Gemini Live turns (512 KiB) with the same router, session and end user. This includes available transcripts and completed function exchanges. Check `warnings` for gaps. Private model state, earlier audio and changes to the listener’s behavior cannot be reproduced.
+
+### Compare the same question on OpenAI Realtime
+
+Keep the session and log IDs fixed and run `replay_voice_turn` again. Check that you can send the recording and conversation context to OpenAI before starting.
+
+```json
+{
+  "session_id": "kids-bedtime",
+  "log_id": "<same original turn UUID>",
+  "provider_key_id": "<OpenAI connection UUID>",
+  "model": "gpt-realtime-2.1",
+  "voice": "marin",
+  "system_prompt": "Begin the story with a single short sentence.",
+  "tool_mode": "recorded"
+}
+```
+
+The destination comes from the connection. DodoRouter converts 16 kHz microphone audio to 24 kHz, streams it at the original pace, then commits the clip as one question. It translates earlier transcripts, function exchanges, system instructions and function declarations. Gemini generation settings, built-in tools and tool policies do not transfer. Omit `setup` and `thinking_level`. The optional OpenAI `voice` defaults to `marin`.
+
+Use the same tool mode on both runs. Compare the reply WAV, transcript, time to first audio and estimated cost. OpenAI uses the clip boundary while Gemini can use voice activity detection, so timing includes differences in how each provider decides speech has ended. OpenAI input transcription is off. Use the source log for the original question text. The source must be a saved Gemini Live microphone turn. OpenAI Realtime proxy sessions do not save microphone clips.
+
+### Configure Gemini Live
 
 Omit overrides to reuse captured settings. The camelCase `setup` object merges recursively with [saved fields](/docs/api/gemini-live/#routing-and-logs). Lists replace the original list. Replay requests audio and both transcripts. Explicit `system_prompt` wins over setup and an empty string clears instructions. `thinking_level` replaces a recorded budget and accepts `minimal`, `low`, `medium` or `high`. Choose settings supported by the target model.
 

@@ -1,0 +1,260 @@
+defmodule DodoRouter.Proxy.OpenAIReplayTest do
+  use DodoRouter.DataCase, async: false
+  @behaviour WebSock
+  alias DodoRouter.Proxy.OpenAIReplay
+
+  alias DodoRouter.{
+    AccountsFixtures,
+    Agents.Principal,
+    LogsFixtures,
+    Logs.VoiceClip,
+    MCP.Tools,
+    ProvidersFixtures,
+    RoutersFixtures
+  }
+
+  setup do
+    parent = self()
+
+    plug = fn conn, _ ->
+      send(parent, {:key, conn.query_string, Plug.Conn.get_req_header(conn, "authorization")})
+      WebSockAdapter.upgrade(conn, __MODULE__, parent, [])
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    old = Application.get_env(:dodo_router, :openai_realtime_url)
+    Application.put_env(:dodo_router, :openai_realtime_url, "ws://127.0.0.1:#{port}/live")
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:dodo_router, :openai_realtime_url, old),
+        else: Application.delete_env(:dodo_router, :openai_realtime_url)
+    end)
+  end
+
+  @model "gpt-realtime"
+  @setup %{"type" => "realtime", "audio" => %{"input" => %{"turn_detection" => nil}}}
+  @history %{
+    "type" => "message",
+    "role" => "user",
+    "content" => [%{"type" => "input_text", "text" => "Earlier"}]
+  }
+  @pcm :binary.copy(<<0::little-signed-16, 300::little-signed-16>>, 800)
+  @call %{"id" => "new", "name" => "lookup", "args" => %{"id" => 3}}
+  @answer %{"id" => "new", "name" => "lookup", "response" => %{"ok" => true}}
+  test "seeds history, resamples and paces PCM, runs tools and sums usage across responses" do
+    assert {:ok, result} =
+             OpenAIReplay.run("example", @model, @setup, [@history], @pcm, fn [@call] ->
+               {:ok, [@answer]}
+             end)
+
+    assert_received {:key, "model=gpt-realtime", ["Bearer example"]}
+    assert_received %{"type" => "session.update", "session" => @setup}
+    assert_received %{"type" => "conversation.item.create", "item" => @history}
+    assert_received %{"type" => "input_audio_buffer.append", "audio" => first}
+    assert_received %{"type" => "input_audio_buffer.append", "audio" => second}
+    assert_received %{"type" => "input_audio_buffer.append", "audio" => third}
+    pcm = Enum.map_join([first, second, third], &Base.decode64!/1)
+    assert byte_size(pcm) == 4800
+    assert <<0::little-signed-16, 200::little-signed-16, 200::little-signed-16, _::binary>> = pcm
+    assert_received %{"type" => "input_audio_buffer.commit"}
+
+    assert_received %{
+      "type" => "conversation.item.create",
+      "item" => %{"type" => "function_call_output", "call_id" => "new", "output" => json}
+    }
+
+    assert Jason.decode!(json) == %{"ok" => true}
+    assert result.transcript == %{"input" => "question", "output" => "answer"}
+    assert result.usage["total_tokens"] == 16
+    assert result.usage["input_token_details"]["audio_tokens"] == 6
+    assert length(result.usage_segments) == 2
+    assert result.latency_ms >= result.ttfb_ms and result.ttfb_ms >= 100
+
+    assert {%{"output" => "saved"}, [%{wav: <<"RIFF", _::binary-size(40), 1, 2>>}]} =
+             result.capture
+
+    assert Enum.map(result.timeline, & &1["type"]) ==
+             ~w(input_transcript tool_call tool_response first_reply_audio output_transcript turn_completed)
+  end
+
+  test "MCP replays an owned Gemini recording through the OpenAI socket and retrieves its WAV" do
+    user = AccountsFixtures.user_fixture()
+    {router, _} = RoutersFixtures.router_fixture(user)
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+
+    principal =
+      Principal.from_oauth(
+        %{scope: ~w(logs:read logs:read_bodies logs:read_audio evals:write)},
+        user
+      )
+
+    attrs = %{call_type: "realtime", final_provider: "google", final_model: "gemini-4-live"}
+
+    prior =
+      LogsFixtures.log_with_session(
+        router,
+        "walk",
+        Map.put(
+          attrs,
+          :response_body,
+          Jason.encode!(%{transcript: %{input: "Earlier", output: "OK"}})
+        )
+      )
+
+    Repo.update_all(from(l in DodoRouter.Logs.RequestLog, where: l.id == ^prior.id),
+      set: [inserted_at: DateTime.add(prior.inserted_at, -10, :second)]
+    )
+
+    setup = %{tools: [%{functionDeclarations: [%{name: "lookup"}]}]}
+
+    timeline = [
+      %{type: "tool_call", name: "lookup", id: "original", args: @call["args"]},
+      %{type: "tool_response", name: "lookup", id: "original", response: %{ok: true}}
+    ]
+
+    log =
+      LogsFixtures.log_with_session(
+        router,
+        "walk",
+        Map.merge(attrs, %{
+          request_body: Jason.encode!(%{setup: setup}),
+          response_body: Jason.encode!(%{audio_capture: %{input: "saved"}, timeline: timeline})
+        })
+      )
+
+    size = byte_size(@pcm)
+
+    wav =
+      <<"RIFF", size + 36::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,
+        16000::little-32, 32000::little-32, 2::little-16, 16::little-16, "data", size::little-32,
+        @pcm::binary>>
+
+    Repo.insert!(%VoiceClip{
+      log_id: log.id,
+      side: "input",
+      duration_ms: 100,
+      started_at_ms: System.system_time(:millisecond),
+      wav: wav
+    })
+
+    DodoRouter.Logs.subscribe_to_logs(router.id)
+
+    assert {:ok, %{replay_id: id}, _} =
+             Tools.call(principal, "replay_voice_turn", %{
+               "session_id" => "walk",
+               "log_id" => log.id,
+               "model" => @model,
+               "provider_key_id" => key.id
+             })
+
+    assert_receive {:log_created, %{request_id: ^id, final_provider: "openai"}}, 3000
+    assert_received %{"type" => "conversation.item.create", "item" => @history}
+
+    assert_received %{
+      "type" => "conversation.item.create",
+      "item" => %{"type" => "function_call_output", "call_id" => "new"}
+    }
+
+    result =
+      Enum.find_value(1..100, fn _ ->
+        {:ok, result, _} = Tools.call(principal, "get_voice_replay", %{"replay_id" => id})
+
+        if result.status == "completed",
+          do: result,
+          else:
+            (
+              Process.sleep(10)
+              nil
+            )
+      end)
+
+    assert result.usage["total_tokens"] == 16
+    assert result.transcript["output"] == "answer"
+
+    assert {:ok, {:audio, <<"RIFF", _::binary-size(40), 1, 2>>, _}, _} =
+             Tools.call(principal, "get_audio", %{"id" => result.log_id, "side" => "output"})
+  end
+
+  test "a failed tool ends the replay without a second generation" do
+    assert {:error, "missing"} =
+             OpenAIReplay.run("example", @model, @setup, [], @pcm, fn [@call] ->
+               {:error, "missing"}
+             end)
+
+    assert_received %{"type" => "response.create"}
+    refute_received %{"type" => "response.create"}
+  end
+
+  test "provider errors are sanitized" do
+    assert {:error, reason} =
+             OpenAIReplay.run("example", @model, %{"instructions" => "reject"}, [], @pcm, fn _ ->
+               flunk()
+             end)
+
+    refute reason =~ "secret"
+    refute_received %{"type" => "input_audio_buffer.append"}
+  end
+
+  @impl true
+  def init(parent), do: {:ok, parent}
+  @impl true
+  def handle_in({raw, _}, parent) do
+    msg = Jason.decode!(raw)
+    send(parent, msg)
+
+    case msg do
+      %{"type" => "session.update", "session" => %{"instructions" => "reject"}} ->
+        push(parent, [%{type: "error", error: %{message: "secret"}}])
+
+      %{"type" => "session.update"} ->
+        push(parent, [%{type: "session.updated"}])
+
+      %{"type" => "input_audio_buffer.commit"} ->
+        push(parent, [
+          %{type: "conversation.item.input_audio_transcription.completed", transcript: "question"}
+        ])
+
+      %{"type" => "response.create"} ->
+        if Process.put(:called, true) do
+          push(parent, [
+            %{type: "response.output_audio.delta", delta: "AQI="},
+            %{type: "response.output_audio_transcript.delta", delta: "answer"},
+            %{type: "response.output_audio_transcript.done", transcript: "answer"},
+            done([])
+          ])
+        else
+          push(parent, [
+            done([
+              %{
+                type: "function_call",
+                call_id: "new",
+                name: "lookup",
+                arguments: Jason.encode!(@call["args"])
+              }
+            ])
+          ])
+        end
+
+      _ ->
+        {:ok, parent}
+    end
+  end
+
+  defp done(output),
+    do: %{
+      type: "response.done",
+      response: %{
+        status: "completed",
+        output: output,
+        usage: %{total_tokens: 8, input_token_details: %{audio_tokens: 3}}
+      }
+    }
+
+  defp push(parent, events), do: {:push, Enum.map(events, &{:text, Jason.encode!(&1)}), parent}
+  @impl true
+  def handle_info(_, parent), do: {:ok, parent}
+end

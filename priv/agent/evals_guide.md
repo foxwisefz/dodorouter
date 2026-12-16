@@ -70,7 +70,11 @@ the non-streaming alternative. Default `mode: "independent"` preserves recorded 
 
 ### Replay a Gemini Live question
 
-With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, Google `provider_key_id` and Live `model`. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
+With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, a matching `provider_key_id` and `model`. The chosen provider receives the recording, earlier transcripts, completed tool exchanges, instructions and enabled functions. Confirm the destination before starting.
+
+For an OpenAI comparison, keep the same source IDs and select an OpenAI connection with `model: "gpt-realtime-2.1"`. Optionally choose `voice` (default `marin`). Omit `setup` and `thinking_level`. The selected question is sent as audio. Read the original input transcript from the source log. Use the returned `provider`, `model`, `transcript.output`, `ttfb_ms`, `latency_ms` and `cost_usd` to compare replies. Token counts differ across providers.
+
+For a Google connection, choose a Gemini Live model. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
 
 Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_tools` with an isolated backend. Validate each call, then send `submit_voice_tool_results` with `replay_id`, current `round_id` and `results` containing one `{id, response}` per call (object responses, 64 KiB total, 30 seconds). Never automatically retry a paid start or an application action.
 
@@ -122,7 +126,7 @@ An interrupted turn can have missing token counts. A failed connection can also
 produce an error row. Even a turn with both sides transcribed has
 `not_evaluable_because: "realtime_session"` because live turns cannot be replayed as evaluations.
 
-For Gemini Live and ElevenLabs speech audio, call `get_audio` with the turn log ID or request ID as
+For Gemini Live, OpenAI replay output and ElevenLabs speech audio, call `get_audio` with the turn log ID or request ID as
 `id` and one `side` (`input` for the microphone or `output` for Gemini or synthesized speech). Include
 `router` when more than one is reachable. This requires `logs:read` and
 `logs:read_audio`. The owner must explicitly approve audio when authorizing
@@ -554,7 +558,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
-| `replay_voice_turn` | Send one saved microphone turn to Gemini Live with earlier context and setup overrides. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `replay_voice_turn` | Replay a Gemini microphone turn with earlier context on Gemini Live or OpenAI Realtime. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |

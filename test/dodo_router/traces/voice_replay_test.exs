@@ -105,7 +105,7 @@ defmodule DodoRouter.Traces.VoiceReplayTest do
         else: Application.delete_env(:dodo_router, :voice_replay_driver)
     end)
 
-    %{args: args, p: principal, wav: wav}
+    %{args: args, p: principal, wav: wav, user: user}
   end
 
   defp poll(p, id, status, n \\ 150)
@@ -279,5 +279,64 @@ defmodule DodoRouter.Traces.VoiceReplayTest do
     assert result.cost_usd == 0.000039
     assert hd(result.usage_segments)["responseTokenCount"] == 2
     assert Enum.any?(result.warnings, &String.contains?(&1, "2 tool output tokens"))
+  end
+
+  test "replays Gemini audio on OpenAI and stores its provider, WAV, usage and cost", %{
+    args: args,
+    p: p,
+    user: user,
+    wav: wav
+  } do
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+    model = "gpt-realtime-2.1"
+
+    args =
+      args
+      |> Map.delete("thinking_level")
+      |> Map.merge(%{"provider_key_id" => key.id, "model" => model, "voice" => "cedar"})
+
+    Repo.insert!(%DodoRouter.Models.Model{
+      provider_slug: "openai",
+      model_id: model,
+      display_name: "Realtime",
+      audio_input_price_per_million: Decimal.new(1),
+      audio_output_price_per_million: Decimal.new(2)
+    })
+
+    driver = Application.fetch_env!(:dodo_router, :voice_replay_driver)
+
+    Application.put_env(:dodo_router, :voice_replay_driver, fn a, b, c, d, e, f ->
+      {:ok, result} = driver.(a, b, c, d, e, f)
+
+      usage = %{
+        "input_tokens" => 10,
+        "output_tokens" => 2,
+        "total_tokens" => 12,
+        "input_token_details" => %{"audio_tokens" => 10},
+        "output_token_details" => %{"audio_tokens" => 2}
+      }
+
+      {:ok, %{result | usage: usage}}
+    end)
+
+    assert {:error, _} =
+             Tools.call(p, "replay_voice_turn", Map.put(args, "model", "gemini-4-live"))
+
+    assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_turn", args)
+    assert_receive {:started, setup, [], 320}, 1500
+    assert setup["instructions"] == "Short"
+    assert get_in(setup, ["audio", "output", "voice"]) == "cedar"
+    assert_receive {:responses, [%{"id" => "new", "response" => %{"found" => true}}]}, 1500
+    result = poll(p, id, "completed")
+    assert result.provider == "openai"
+    assert result.usage["total_tokens"] == 12
+    assert result.cost_usd == 0.000014
+    log = Repo.get!(DodoRouter.Logs.RequestLog, result.log_id)
+    assert log.final_provider == "openai"
+    assert log.replayed_from_id == args["log_id"]
+    assert {log.prompt_tokens, log.completion_tokens, log.total_tokens} == {10, 2, 12}
+
+    assert {:ok, {:audio, ^wav, _}, _} =
+             Tools.call(p, "get_audio", %{"id" => result.log_id, "side" => "output"})
   end
 end

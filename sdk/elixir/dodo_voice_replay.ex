@@ -1,6 +1,6 @@
 defmodule DodoVoiceReplay do
   @moduledoc """
-  Run a paid, single-turn Gemini replay with an application-owned tool handler.
+  Run a paid, single-turn Gemini Live or OpenAI Realtime replay with an application-owned tool handler.
   The caller supplies an authenticated MCP client and dispatches allowed tools.
   Neither the handler nor a submitted batch is retried.
   """

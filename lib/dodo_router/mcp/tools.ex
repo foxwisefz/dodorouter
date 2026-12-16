@@ -61,7 +61,7 @@ defmodule DodoRouter.MCP.Tools do
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
           "Realtime rows report saved OpenAI Realtime or Gemini Live turns and setup failures. In-flight Gemini turns appear in the dashboard. " <>
-          "Use session_id and provider (openai or google) to find them. Voice turns cannot be replayed. " <>
+          "Use session_id and provider (openai or google) to find them. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>
@@ -267,8 +267,8 @@ defmodule DodoRouter.MCP.Tools do
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
           "truncation_flags identifies clipped sides. " <>
           "For OpenAI Realtime tools, inspect request_body.session, request_body.response_create, response_body.tool_calls and response_body.tool_results. " <>
-          "With logs:read_bodies, new Gemini Live turns include response_body.timeline in router-observed order. " <>
-          "Optional Gemini response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
+          "With logs:read_bodies, new Gemini Live turns and voice replays include response_body.timeline in router-observed order. " <>
+          "Optional Gemini and replay response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
@@ -305,7 +305,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "get_audio",
       title: "Get a voice recording",
       description:
-        "Retrieve one saved Gemini Live, voice replay or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
+        "Retrieve one saved Gemini Live, voice replay or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini, OpenAI replay or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
       scopes: ["logs:read", "logs:read_audio"],
       schema: %{
         "type" => "object",
