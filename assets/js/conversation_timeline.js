@@ -66,7 +66,84 @@ export function slots(events, duration, width) {
   })
 }
 
+function transcript(e) {
+  return ["input_transcript","output_transcript"].includes(e.name) &&
+    !e.event_id && typeof e.label === "string" && e.label !== e.name && e.label.trim().length > 0
+}
+
+export function voiceTracks(events) {
+  const captions = events.filter(transcript)
+  const playable = events.filter(e => e.audio_url && e.duration_ms)
+  const microphones = playable.filter(e => e.track === "microphone").length
+  const recordings = playable.filter(e => e.track === "model" && e.name === "audio.output")
+  const saved = new Set(recordings.map(e=>e.log_id))
+  const missing = captions.filter(e=>e.name === "output_transcript" && e.log_id && !saved.has(e.log_id))
+  const starts = new Map()
+  for (const e of [...recordings,...missing]) if (!starts.has(e.log_id)) starts.set(e.log_id,e)
+  const replies = [...starts.values()].sort((a,b)=>a.offset_ms-b.offset_ms)
+  const cues = new Set([...recordings,...missing])
+  const summary = []
+  if (microphones) summary.push("Microphone recorded")
+  if (recordings.length) summary.push(recordings.some(e=>e.status==="partial") ? "Model audio partially recorded" : "Model audio recorded")
+  if (missing.length) summary.push(recordings.length ? "Some replies have transcripts only" : "Model replies · transcript only")
+  else if (!recordings.length && events.some(e=>e.name==="first_reply_audio")) summary.push("Model audio unavailable")
+  return {microphones, recordings:recordings.length, captions, replies, missing,
+    cues:events.filter(e=>cues.has(e) || e.interruption), summary:summary.join("   ·   ")}
+}
+
+// Browser narration is opt-in. Never fall back to a remote speech service.
+export class ReplyReader {
+  constructor(synth, Utterance, failed) {
+    this.synth = synth
+    this.Utterance = Utterance
+    this.failed = failed
+    this.pending = new Set()
+  }
+  voice() {
+    const voices = this.synth?.getVoices().filter(v=>v.localService === true) || []
+    const language = globalThis.navigator?.language?.split("-")[0]
+    return voices.find(v=>v.default) || voices.find(v=>v.lang?.split("-")[0] === language) || voices[0]
+  }
+  available() { return Boolean(this.Utterance && this.voice()) }
+  start(cues,at) {
+    this.stop()
+    this.queue = cues.filter(e=>e.offset_ms >= at)
+  }
+  tick(at) {
+    while (this.queue?.length && this.queue[0].offset_ms <= at) {
+      const cue = this.queue.shift()
+      if (cue.name !== "output_transcript" || cue.log_id !== this.log) this.clear()
+      if (cue.name !== "output_transcript") continue
+      try {
+        const voice = this.voice()
+        if (!voice) throw new Error()
+        const speech = new this.Utterance(cue.label)
+        speech.voice = voice
+        speech.lang = voice.lang
+        speech.onend = () => this.pending.delete(speech)
+        speech.onerror = () => { if (this.pending.delete(speech)) this.failed() }
+        this.log = cue.log_id
+        this.pending.add(speech)
+        this.synth.speak(speech)
+      } catch {
+        this.stop()
+        this.failed()
+      }
+    }
+  }
+  clear() {
+    if (!this.pending.size) return
+    this.pending.clear()
+    this.synth.cancel()
+  }
+  stop() {
+    this.queue = null
+    this.clear()
+  }
+}
+
 export function filterMoments(events,filter) {
+  if (filter === "transcript") return events.filter(transcript)
   if (filter === "interruptions") return events.filter(e=>e.interruption)
   if (filter !== "highlights") return events
   const firstPlayback = events.find(e=>e.name === "playback.started")
@@ -76,6 +153,8 @@ export function filterMoments(events,filter) {
 }
 
 function momentTitle(e) {
+  if (e.name === "first_reply_audio") return "Model audio arrived"
+  if (transcript(e)) return (e.name === "output_transcript" ? "Model · " : "Mic · ") + e.label
   if (e.name !== e.label || !e.name || !/[._]/.test(e.name)) return e.label
   const words = e.name.replace(/[._]/g," ")
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -309,6 +388,14 @@ export const ConversationTimeline = {
     this.zoom = 1
     this.muted = new Set()
     this.waveforms = new WeakMap()
+    this.reader = new ReplyReader(globalThis.speechSynthesis,globalThis.SpeechSynthesisUtterance,()=>{
+      this.reader.stop()
+      this.readAloud = false
+      this.updateVoice()
+      this.voiceHelp.textContent = "Browser speech stopped. Try another local voice or follow the transcript."
+    })
+    this.voicesChanged = () => this.updateVoice()
+    this.reader.synth?.addEventListener?.("voiceschanged",this.voicesChanged)
     this.el.classList.add("ct-player")
     this.readTrace()
     this.resize = new ResizeObserver(() => this.layout())
@@ -327,13 +414,17 @@ export const ConversationTimeline = {
     const trace = traceData(JSON.parse(this.raw))
     this.duration = trace.duration
     this.events = trace.events
+    this.voice = voiceTracks(this.events)
+    if (!this.voice.missing.length) this.readAloud = false
     this.clips = this.events.filter(e => e.audio_url && e.duration_ms)
     this.device = trace.truncated ? [] : deviceClips(this.events)
+    if (!this.device.length) this.deviceMode = false
     const previous = this.events.find(e => e.id === this.selected?.id)
     const interrupts = filterMoments(this.events,"interruptions")
     const highlights = filterMoments(this.events,"highlights")
     const focus = this.filter || this.el.dataset.focus
-    this.filter = focus === "interruptions" && interrupts.length ? "interruptions" :
+    this.filter = focus === "transcript" && this.voice.captions.length ? "transcript" :
+      focus === "interruptions" && interrupts.length ? "interruptions" :
       focus === "highlights" && highlights.length ? "highlights" : "all"
     this.selected = previous || filterMoments(this.events,this.filter)[0]
     if (!previous && this.selected) this.position = this.selected.offset_ms
@@ -347,6 +438,7 @@ export const ConversationTimeline = {
     }
     this.muteButtons = []
     this.transport()
+    this.voiceBar()
     this.viewport = node("div","ct-viewport")
     this.paper = node("div","ct-paper")
     this.ruler = node("div","ct-ruler")
@@ -389,6 +481,7 @@ export const ConversationTimeline = {
           if (this.muted.has(key)) this.muted.delete(key)
           else this.muted.add(key)
           refresh()
+          this.updateMonitor()
           if (this.playing) this.play()
         })
         const refresh = () => {
@@ -428,7 +521,7 @@ export const ConversationTimeline = {
       if (this.playing) this.play()
     })
     this.monitor.classList.add("ct-monitor")
-    this.monitor.hidden = !this.clips.length && !this.events.some(event=>event.track === "playback")
+    this.monitor.hidden = !this.device.length
     this.notice = node("span","ct-notice")
     this.notice.setAttribute("role","status")
     this.note.append(this.monitor,this.notice,node("span","ct-help","Drag on the ruler or click a gap to inspect an interval."))
@@ -438,7 +531,7 @@ export const ConversationTimeline = {
     const tabs = node("div","ct-filters")
     this.list = node("div","ct-moments")
     this.filters = new Map()
-    for (const [key,label,items] of [["all","All",this.events],["highlights","Highlights",highlights],["interruptions","Interruptions",interrupts]]) {
+    for (const [key,label,items] of [["all","All",this.events],["transcript","Transcript",this.voice.captions],["highlights","Highlights",highlights],["interruptions","Interruptions",interrupts]]) {
       if (!items.length) continue
       const tab = button(label + " · " + items.length, () => {
         this.filter = key
@@ -475,7 +568,83 @@ export const ConversationTimeline = {
     this.list.replaceChildren(fragment)
   },
 
+  voiceBar() {
+    const {summary,missing,replies,captions} = this.voice
+    this.voicePanel = null
+    if (!summary && !captions.length) return
+    const panel = node("div","ct-voice")
+    this.voicePanel = panel
+    const bar = node("div","ct-voice-bar")
+    bar.append(node("strong","",summary || "Transcript"))
+    this.readButton = button("Read missing replies",()=>{
+      this.readAloud = !this.readAloud
+      this.updateMonitor()
+      if (this.playing) this.play()
+    })
+    this.readButton.classList.add("ct-read")
+    this.readButton.hidden = !missing.length
+    this.jump = button("Next reply",()=>{
+      const reply = replies.find(e=>e.offset_ms > this.position + 1) || replies[0]
+      if (!reply) return
+      this.select(reply)
+      this.play()
+    })
+    this.jump.textContent = "Next reply"
+    this.jump.append(icon("hero-forward"))
+    this.jump.hidden = !replies.length
+    bar.append(this.readButton,this.jump)
+    this.voiceHelp = node("span","ct-voice-help")
+    if (missing.length) {
+      const hint = node("div","ct-voice-hint")
+      hint.append(this.voiceHelp)
+      if (this.events.some(e=>e.attributes?.provider==="google" && e.attributes?.call_type==="realtime")) {
+        const link = node("a","","Record both sides next time")
+        link.href = "https://www.dodorouter.com/docs/api/gemini-live/#save-audio-for-playback"
+        hint.append(link)
+      }
+      panel.append(bar,hint)
+    } else panel.append(bar)
+    this.subtitle = node("div","ct-subtitle")
+    this.subtitle.hidden = !captions.length
+    this.caption = undefined
+    panel.append(this.subtitle)
+    this.el.append(panel)
+    this.updateVoice()
+  },
+
+  updateVoice() {
+    if (!this.voicePanel) return
+    this.voicePanel.hidden = Boolean(this.deviceMode)
+    if (!this.voice.missing.length) return
+    const available = this.reader.available()
+    if (!available) this.readAloud = false
+    const muted = this.muted.has("model")
+    this.readButton.disabled = !available || muted
+    this.readButton.setAttribute("aria-pressed",String(Boolean(this.readAloud)))
+    this.readButton.replaceChildren(icon(this.readAloud ? "hero-speaker-wave" : "hero-speaker-x-mark"),"Read missing replies")
+    this.voiceHelp.textContent = muted ? "Model muted." : !available ?
+      "No local browser voice available. Follow the transcript during playback." :
+      this.readAloud ? "Synthetic browser voice on · wording follows the transcript. Timing is approximate." :
+      "Turn on a synthetic browser voice to hear unrecorded replies."
+  },
+
+  paintCaption() {
+    if (!this.voicePanel || this.subtitle.hidden || this.deviceMode) return
+    const cue = this.voice.captions.findLast(e=>e.offset_ms <= this.position) || null
+    if (cue === this.caption) return
+    this.caption = cue
+    if (!cue) {
+      this.subtitle.replaceChildren(node("span","ct-upcoming","Transcript starts at " + timecode(this.voice.captions[0].offset_ms)))
+      return
+    }
+    const model = cue.name === "output_transcript"
+    const speaker = node("strong",model ? "ct-model" : "ct-microphone",model ? "Model" : "Mic")
+    this.subtitle.replaceChildren(speaker,node("span","",cue.label))
+    this.subtitle.scrollTop = 0
+  },
+
   updateMonitor() {
+    this.updateVoice()
     const enabled = Boolean(this.deviceMode)
     this.monitor.setAttribute("aria-pressed",String(enabled))
     this.monitor.replaceChildren(icon(enabled ? "hero-check-circle-solid" : "hero-speaker-wave"),"Device reconstruction")
@@ -485,9 +654,11 @@ export const ConversationTimeline = {
         ? "Device mix · acknowledged portions only, estimated at normal speed."
         : "Silent · no unambiguous playback segments linked to saved output in a complete trace."
     } else {
-      this.notice.textContent = this.clips.length
-        ? "Source mix · saved audio, including portions the device may have skipped."
-        : "Silent timeline · no saved audio."
+      this.notice.textContent = this.readAloud && !this.muted.has("model")
+        ? "Synthetic replies are excluded from device reconstruction."
+        : this.clips.length
+        ? "Saved recordings · device playback may differ."
+        : "No saved recordings."
     }
   },
 
@@ -708,6 +879,7 @@ export const ConversationTimeline = {
 
   paint() {
     const ratio = this.duration ? this.position/this.duration : 0
+    this.paintCaption()
     this.clock.textContent = timecode(this.position)
     this.scrubber.value = this.position
     this.scrubber.setAttribute("aria-valuetext",this.clock.textContent)
@@ -751,12 +923,14 @@ export const ConversationTimeline = {
       }
     }
     if (this.playing !== run) return
+    if (this.readAloud && !this.deviceMode && !this.muted.has("model")) this.reader.start(this.voice.cues,this.position)
     const origin = performance.now() - this.position
     const tick = () => {
       if (this.playing !== run) return
       this.position = clamp(this.audio?.position() ?? performance.now() - origin,0,this.duration)
       this.paint()
       if (this.position >= this.duration) return this.pause()
+      this.reader.tick(this.position)
       this.audio?.fill()
       this.frame = requestAnimationFrame(tick)
     }
@@ -765,6 +939,7 @@ export const ConversationTimeline = {
 
   pause() {
     if (!this.playing) return
+    this.reader.stop()
     this.playing = null
     this.audio?.stop()
     this.audio = null
@@ -778,6 +953,7 @@ export const ConversationTimeline = {
 
   destroyed() {
     this.pause()
+    this.reader.synth?.removeEventListener?.("voiceschanged",this.voicesChanged)
     this.context?.close()
     this.resize.disconnect()
     document.removeEventListener("visibilitychange", this.hide)
