@@ -13,8 +13,8 @@ defmodule DodoRouter.Traces.Tools do
   @voice_write ~w(logs:read logs:read_bodies logs:read_audio evals:write)
   @uuid %{"type" => "string", "format" => "uuid"}
   @tools [
-    {"replay_voice_turn", "Replay one Gemini Live question",
-     "Paid Gemini Live experiment. Use a Google connection and an original log_id with complete saved 16 kHz microphone input. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
+    {"replay_voice_turn", "Replay one recorded voice question",
+     "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI key and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
      @voice_write, ~w(session_id log_id provider_key_id model),
      %{
        "session_id" => @id,
@@ -24,6 +24,12 @@ defmodule DodoRouter.Traces.Tools do
        "system_prompt" => %{
          "type" => "string",
          "description" => "Replace system instructions. Empty clears."
+       },
+       "voice" => %{
+         "type" => "string",
+         "description" =>
+           "OpenAI Realtime only. Defaults to marin. Omit setup and thinking_level on OpenAI.",
+         "enum" => ~w(alloy ash ballad coral echo sage shimmer verse marin cedar)
        },
        "thinking_level" => %{
          "type" => "string",
@@ -42,10 +48,10 @@ defmodule DodoRouter.Traces.Tools do
            "CamelCase Gemini Live setup overrides including generationConfig, realtimeInputConfig, tools (functionDeclarations), toolConfig and proactivity. Nested objects merge. Audio and transcription enabled."
        }
      }},
-    {"get_voice_replay", "Read a Gemini voice experiment",
-     "Poll by replay_id. Returns status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+    {"get_voice_replay", "Read a voice experiment",
+     "Poll by replay_id. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
-    {"submit_voice_tool_results", "Respond to a live Gemini experiment",
+    {"submit_voice_tool_results", "Respond to a live voice experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",
      @voice_write, ~w(replay_id round_id results),
      %{
@@ -88,7 +94,7 @@ defmodule DodoRouter.Traces.Tools do
      @read, ["session_id", "other_session_id"],
      %{"session_id" => @id, "other_session_id" => @id}},
     {"replay_session", "Export recorded replay",
-     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for paid text experiments or replay_voice_turn for Gemini Live.",
+     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for paid text experiments or replay_voice_turn for a recorded Gemini question on Google or OpenAI.",
      ["logs:read", "logs:read_bodies"], ["session_id"], @base},
     {"list_experiments", "List saved experiments",
      "Newest saved text forks and application simulations available across the granted routers.",

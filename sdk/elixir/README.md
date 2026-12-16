@@ -94,6 +94,17 @@ case DodoVoiceReplay.run(args, mcp, handler) do
 end
 ```
 
+To compare the same saved Gemini question on OpenAI, use the same `mcp` and `handler`. The new destination receives audio, history, instructions and tool exchanges. This makes another paid call.
+
+```elixir
+openai_args =
+  args
+  |> Map.drop(["setup", "thinking_level"])
+  |> Map.merge(%{"provider_key_id" => openai_key_id, "model" => "gpt-realtime-2.1", "voice" => "marin"})
+
+DodoVoiceReplay.run(openai_args, mcp, handler)
+```
+
 The helper sets `tool_mode` to `live`. It polls every 250 ms, runs calls in order and submits one complete batch per round ID. Keep the entire batch within 64 KiB. Its 25-second round deadline includes the submission and leaves time for network delay within the server’s 30-second window. The helper stops after 120 seconds overall. To shorten these limits, pass `poll_ms`, `round_ms` or `timeout_ms` as keyword options to `run/4`.
 
 Model calls can change across experiments. Allow only intended actions and validate arguments before passing them to your backend. Disable automatic retries for paid starts and tool submissions. A local timeout cannot undo work already started remotely. Inspect the replay ID before starting a new experiment.

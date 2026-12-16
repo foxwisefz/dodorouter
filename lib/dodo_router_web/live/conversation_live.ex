@@ -25,8 +25,16 @@ defmodule DodoRouterWeb.ConversationLive do
           connections
           |> Enum.map(&{"#{&1.label} · #{&1.provider_slug}", &1.id})
 
+        turn_keys =
+          for provider <- ~w(google openai), key <- connections, key.provider_slug == provider do
+            label = if provider == "google", do: "Google", else: "OpenAI"
+            {"#{label} · #{key.label}", key.id}
+          end
+
         socket =
           assign(socket,
+            turn_keys: turn_keys,
+            openai_ids: for(key <- connections, key.provider_slug == "openai", do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
             directory: directory(params),
@@ -99,8 +107,21 @@ defmodule DodoRouterWeb.ConversationLive do
         socket.assigns.turn_form
       else
         case turns do
-          [] -> nil
-          [first | _] -> to_form(%{"log_id" => first.log_id, "model" => first.model}, as: :turn)
+          [] ->
+            nil
+
+          [first | _] ->
+            key =
+              case socket.assigns.turn_keys do
+                [{_, id} | _] -> id
+                [] -> nil
+              end
+
+            model = if key in socket.assigns.openai_ids, do: "gpt-realtime-2.1", else: first.model
+
+            to_form(%{"log_id" => first.log_id, "model" => model, "provider_key_id" => key},
+              as: :turn
+            )
         end
       end
 
@@ -180,10 +201,22 @@ defmodule DodoRouterWeb.ConversationLive do
 
     with %{} = previous <- Enum.find(turns, &(&1.log_id == form[:log_id].value)),
          %{} = selected <- Enum.find(turns, &(&1.log_id == params["log_id"])) do
+      openai = socket.assigns.openai_ids
+
       params =
-        if previous != selected and params["model"] == previous.model,
-          do: Map.put(params, "model", selected.model),
-          else: params
+        cond do
+          params["provider_key_id"] in openai and form[:provider_key_id].value not in openai ->
+            params |> Map.drop(~w(thinking_level setup)) |> Map.put("model", "gpt-realtime-2.1")
+
+          params["provider_key_id"] not in openai and form[:provider_key_id].value in openai ->
+            params |> Map.delete("voice") |> Map.put("model", selected.model)
+
+          previous != selected and params["model"] == previous.model ->
+            Map.put(params, "model", selected.model)
+
+          true ->
+            params
+        end
 
       {:noreply,
        assign(socket,
@@ -212,7 +245,9 @@ defmodule DodoRouterWeb.ConversationLive do
          {:ok, setup} <- turn_setup(params["setup"]),
          args =
            params
-           |> Map.take(~w(log_id model provider_key_id thinking_level tool_mode system_prompt))
+           |> Map.take(
+             ~w(log_id model provider_key_id thinking_level tool_mode system_prompt voice)
+           )
            |> Map.reject(fn {_, v} -> v == "" end)
            |> Map.merge(%{"session_id" => session, "setup" => setup}),
          {:ok, %{replay_id: id}} <- VoiceReplay.start(scope, ids, args) do
@@ -623,7 +658,7 @@ defmodule DodoRouterWeb.ConversationLive do
           class="rounded-2xl bg-base-100 border border-base-300 p-5 open:border-primary/40"
         >
           <summary class="cursor-pointer font-semibold">
-            Replay one Gemini Live turn
+            Replay one voice turn
             <span class="ml-2 text-xs font-normal text-base-content/60">
               {length(@voice_turns)} available
             </span>
@@ -631,9 +666,9 @@ defmodule DodoRouterWeb.ConversationLive do
           <p class="mt-2 mb-4 text-sm text-base-content/70">
             Send one saved question with the preceding conversation reconstructed from available transcripts. Later turns stay out of the replay.
           </p>
-          <p :if={@voice_keys == []}>Connect a Google model key to replay a turn.</p>
+          <p :if={@turn_keys == []}>Connect a Google or OpenAI key to replay a turn.</p>
           <.form
-            :if={@voice_keys != []}
+            :if={@turn_keys != []}
             for={@turn_form}
             phx-change="configure_turn"
             phx-submit="replay_turn"
@@ -661,12 +696,20 @@ defmodule DodoRouterWeb.ConversationLive do
               <.input
                 field={@turn_form[:provider_key_id]}
                 type="select"
-                label="Google connection"
-                options={@voice_keys}
+                label="Replay destination"
+                options={@turn_keys}
                 required
               />
-              <.input field={@turn_form[:model]} label="Gemini Live model ID" required />
+              <.input field={@turn_form[:model]} label="Target model ID" required />
               <.input
+                :if={@turn_form[:provider_key_id].value in @openai_ids}
+                field={@turn_form[:voice]}
+                type="select"
+                label="OpenAI voice"
+                options={~w(marin cedar alloy ash ballad coral echo sage shimmer verse)}
+              />
+              <.input
+                :if={@turn_form[:provider_key_id].value not in @openai_ids}
                 field={@turn_form[:thinking_level]}
                 type="select"
                 label="Thinking level"
@@ -692,7 +735,11 @@ defmodule DodoRouterWeb.ConversationLive do
                   rows="2"
                   placeholder="Keep the recorded instructions"
                 />
-                <details class="mt-2 text-sm" open={@voice_error != nil}>
+                <details
+                  :if={@turn_form[:provider_key_id].value not in @openai_ids}
+                  class="mt-2 text-sm"
+                  open={@voice_error != nil}
+                >
                   <summary class="cursor-pointer font-medium">Advanced setup</summary>
                   <.input
                     type="textarea"
@@ -713,7 +760,13 @@ defmodule DodoRouterWeb.ConversationLive do
                   <span :if={@voice_run} class="loading loading-spinner loading-xs"></span>
                   {if @voice_run, do: "Replaying…", else: "Run paid replay"}
                 </button>
-                <span class="text-xs text-base-content/65">Google may charge for this turn.</span>
+                <span class="text-xs text-base-content/65">
+                  <%= if @turn_form[:provider_key_id].value in @openai_ids do %>
+                    Sends this recording, history, instructions and enabled functions to OpenAI. Gemini settings stay out of the request.
+                  <% else %>
+                    Google may charge for this turn.
+                  <% end %>
+                </span>
               </div>
             </fieldset>
           </.form>
@@ -727,7 +780,7 @@ defmodule DodoRouterWeb.ConversationLive do
             role="status"
           >
             <div class="flex flex-wrap items-center gap-3 tabular-nums">
-              <strong>Replay · {@voice_result.status}</strong>
+              <strong>Replay · {@voice_result.model} · {@voice_result.status}</strong>
               <span :if={@voice_result[:ttfb_ms]}>
                 First audio · {seconds(@voice_result.ttfb_ms)}
               </span>

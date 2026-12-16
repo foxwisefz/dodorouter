@@ -26,7 +26,7 @@ defmodule DodoRouterWeb.OAuthConsentControllerTest do
       get(conn, ~p"/oauth/consent", %{"client_id" => "c", "scope" => "logs:read logs:read_audio"})
       |> html_response(200)
 
-    assert html =~ "Listen to Gemini Live recordings"
+    assert html =~ "Listen to voice recordings, replays and synthesized speech"
     assert html =~ ~s(value="logs:read_audio")
     refute html =~ ~r/<input[^>]*value="logs:read_audio"[^>]*checked/
     assert html =~ ~s(value="logs:read" checked)
