@@ -35,7 +35,9 @@ defmodule DodoRouter.Proxy do
   end
 
   defp dispatch_idempotent(router, request, key, request_id, opts) do
-    case Idempotency.begin(router.id, key, request, request_id) do
+    identity = if opts[:native_request], do: {:responses, opts[:native_request]}, else: request
+
+    case Idempotency.begin(router.id, key, identity, request_id) do
       {:proceed, :reserved} ->
         result =
           try do
@@ -56,7 +58,14 @@ defmodule DodoRouter.Proxy do
         result
 
       {:replay, response, original} ->
-        log_idempotent_replay(router, request, original, request_id, opts, key)
+        log_idempotent_replay(
+          router,
+          opts[:native_request] || request,
+          original,
+          request_id,
+          opts,
+          key
+        )
 
         {:ok, response,
          %{
@@ -64,6 +73,7 @@ defmodule DodoRouter.Proxy do
            log: nil,
            response_headers: nil,
            response_passthrough: nil,
+           native_responses: original.final_provider == "xai" and is_map(opts[:native_request]),
            idempotent_replay: true
          }}
 
@@ -166,6 +176,7 @@ defmodule DodoRouter.Proxy do
           status when status in [:success, :fallback] ->
             {:ok, result.final_response,
              %{
+               native_responses: result.native_responses,
                provider_ms: provider_ms,
                log: log,
                response_headers: result.response_headers,
@@ -233,8 +244,13 @@ defmodule DodoRouter.Proxy do
     # Calculate cost using model pricing if available
     %{estimated: estimated_cost, list: list_cost} = calculate_costs(last_step, usage)
 
-    # Encode request/response for storage (truncate large payloads)
-    {truncated_req, req_flags} = truncate_body(request)
+    # Preserve the native envelope when this step actually sent it.
+    log_request =
+      if result.native_responses,
+        do: last_step[:request_body],
+        else: request
+
+    {truncated_req, req_flags} = truncate_body(log_request)
     request_body = Jason.encode!(truncated_req)
 
     {truncated_resp, resp_flags} =
@@ -404,6 +420,29 @@ defmodule DodoRouter.Proxy do
 
   def truncate_body(nil), do: {nil, []}
 
+  def truncate_body(%{"input" => input} = body) when is_binary(input) do
+    {text, _, flag} = smart_truncate(input)
+    {Map.put(body, "input", text), List.wrap(flag)}
+  end
+
+  def truncate_body(%{"input" => input} = body) when is_list(input) do
+    {items, flags} =
+      Enum.map_reduce(input, [], fn
+        %{"content" => content} = item, acc when is_list(content) ->
+          {parts, flags} = truncate_content_parts(content)
+          {Map.put(item, "content", parts), flags ++ acc}
+
+        %{"content" => content} = item, acc when is_binary(content) ->
+          {text, _, flag} = smart_truncate(content)
+          {Map.put(item, "content", text), List.wrap(flag) ++ acc}
+
+        item, acc ->
+          {item, acc}
+      end)
+
+    {Map.put(body, "input", items), flags}
+  end
+
   def truncate_body(body) when is_map(body) do
     case get_in(body, ["messages"]) do
       messages when is_list(messages) ->
@@ -447,6 +486,11 @@ defmodule DodoRouter.Proxy do
     {truncated, flags} =
       Enum.reduce(parts, {[], []}, fn part, {acc_parts, acc_flags} ->
         case part do
+          %{"type" => "input_image", "image_url" => "data:" <> _ = url}
+          when byte_size(url) > 1000 ->
+            {[Map.put(part, "image_url", base64_placeholder(url)) | acc_parts],
+             ["request_base64_truncated" | acc_flags]}
+
           %{"type" => "input_audio", "input_audio" => %{"data" => data}}
           when is_binary(data) and byte_size(data) > 1000 ->
             new_part = put_in(part, ["input_audio", "data"], base64_placeholder(data))
@@ -463,7 +507,8 @@ defmodule DodoRouter.Proxy do
             new_part = put_in(part, ["source", "data"], placeholder)
             {[new_part | acc_parts], ["request_base64_truncated" | acc_flags]}
 
-          %{"type" => "text", "text" => text} when is_binary(text) ->
+          %{"type" => type, "text" => text}
+          when type in ["text", "input_text", "output_text"] and is_binary(text) ->
             {truncated_text, was_truncated, flag} = smart_truncate(text)
 
             if was_truncated do

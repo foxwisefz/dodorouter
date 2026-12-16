@@ -155,6 +155,8 @@ Use `get_experiment` with the saved `id` for recorded versus simulated measureme
 
 [Run the external Elixir example](/docs/elixir-replay/).
 
+For [native xAI search](/docs/api/responses/#native-xai-search), read `x_posts_fetched` and `x_users_fetched` on timeline request attributes. With `logs:read_bodies`, inspect calls, tool definitions, tool choice and cited URLs. Use `get_log` to inspect the original output, usage and saved stream events. Timeline previews omit xAI request bodies over 64 KiB and responses over 512 KiB.
+
 ## Seeing what an agent did
 
 Open **Agent Activity** in the sidebar. Under **Connected agents**, each client shows its call count, when it was last seen and how often it read prompt or response text. **What agents did** lists recent calls and their outcomes. Select **Denied** to investigate a missing permission.

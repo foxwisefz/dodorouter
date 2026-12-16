@@ -673,6 +673,9 @@ export const ConversationTimeline = {
       ["Reason", attrs.reason], ["Generated", Number.isFinite(attrs.generated_words) ? attrs.generated_words + " words" : null],
       ["Delivered", Number.isFinite(attrs.delivered_words) ? attrs.delivered_words + " words" : null],
       ["Discarded",Number.isFinite(attrs.discarded_words) ? attrs.discarded_words + " words" : null],
+      ["X posts fetched", Number.isFinite(attrs.x_posts_fetched) ? String(attrs.x_posts_fetched) : null],
+      ["X users fetched", Number.isFinite(attrs.x_users_fetched) ? String(attrs.x_users_fetched) : null],
+      ["Sources", Array.isArray(attrs.citations) && attrs.citations.length ? String(attrs.citations.length) : null],
       ["First audio", Number.isFinite(attrs.first_audio_ms) ? attrs.first_audio_ms + " ms" : null],
       ["First byte", Number.isFinite(attrs.ttfb_ms) ? attrs.ttfb_ms + " ms" : null],
       ["Cost", Number.isFinite(attrs.cost_usd) ? "$" + Number(attrs.cost_usd.toPrecision(4)) : null]

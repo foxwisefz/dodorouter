@@ -71,6 +71,8 @@ For a voice turn that used tools, open **Trace → You sent** for tool definitio
 
 For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. In the session view, expand **System prompt** before the first turn or where the prompt changes. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
 
+For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation** for the answer and linked sources. **Trace** shows declared tools, tool choice, calls, URL citations, fetch counts and saved stream events. The conversation timeline places tool calls at response completion when individual execution times are unknown.
+
 ## Sessions & Recordings
 
 Use **Sessions** or **Recordings** to search across your routers by ID, name or router. The same session ID on two routers has separate histories.

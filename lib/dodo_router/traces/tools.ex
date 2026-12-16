@@ -19,7 +19,7 @@ defmodule DodoRouter.Traces.Tools do
        "filter" => %{"type" => "string", "enum" => Conversations.filters()}
      })},
     {"get_session_timeline", "Inspect conversation timeline",
-     "All visible routers on one clock. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
+     "All visible routers on one clock. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
      @read, ["session_id"], @base},
     {"get_application_events", "Read application events",
      "Application events including OTLP spans and playback acknowledgements. Attributes require logs:read_bodies.",

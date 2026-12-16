@@ -24,6 +24,10 @@ Check that the model and the routing step support the input your client sends. F
 
 The dashboard offers a cost-basis switch when list pricing is recorded. A missing usage or price can make an estimate unavailable. Treat an unknown cost as missing data. [Dashboard spending](/docs/dashboard/#dashboard) · [Compare candidate models](/docs/evaluations/#read-the-results).
 
+## xAI search usage
+
+[Native xAI Responses](/docs/api/responses/#native-xai-search) report input, output and cached tokens alongside separate search counters. The dashboard token estimate excludes standalone search charges. Inspect **Reported usage** for the provider’s full usage object, including `cost_in_usd_ticks` when present.
+
 ## Speech pricing
 
 [ElevenLabs synthesis](/docs/api/speech/) uses a separate character-based list estimate on completed calls. The [ElevenLabs API rates](https://elevenlabs.io/pricing/api) used here are $0.04 per 1,000 input characters for Flash and Turbo v2 and v2.5, and $0.08 for Multilingual v2, Eleven v3 and Eleven v4. Other model IDs have no estimate. See [synthesis usage](/docs/api/speech/#inspect-a-synthesis) for provider-reported character costs, including interrupted calls. DodoRouter counts input graphemes, so provider normalization, account credits and negotiated rates may change the amount billed.

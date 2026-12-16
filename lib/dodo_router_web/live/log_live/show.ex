@@ -5,6 +5,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouter.Logs
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Logs.Provenance
+  alias DodoRouter.Logs.XAIResponses
   alias DodoRouter.Proxy.Adapter.Registry
   alias DodoRouter.Proxy.Fidelity
   alias DodoRouter.Usage
@@ -62,6 +63,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       socket
       |> assign(:page_title, "Request #{String.slice(log.request_id, 0, 8)}...")
       |> assign(:log, log)
+      |> assign(:xai, XAIResponses.read(log))
       |> assign(:comparison_index, 0)
       |> assign(:editable?, not is_nil(Logs.PlaygroundDraft.from_log(log)))
       |> assign(:req_messages, req_messages)
@@ -909,8 +911,9 @@ defmodule DodoRouterWeb.LogLive.Show do
                       </div>
                     </dl>
                   </div>
+                  <.xai_evidence :if={@xai} data={@xai} conversation={true} />
                   <.conversation
-                    :if={is_nil(@voice_transcript)}
+                    :if={is_nil(@voice_transcript) and is_nil(@xai)}
                     messages={@req_messages}
                     response={@resp_message}
                     model={@log.final_model}
@@ -980,6 +983,7 @@ defmodule DodoRouterWeb.LogLive.Show do
               <%= if @active_tab == "trace" do %>
                 <div class="p-4">
                   <div class="text-sm text-base-content/60 mb-4">{trace_summary(@log)}</div>
+                  <.xai_evidence :if={@xai} data={@xai} conversation={false} />
                   <RequestEvidence.waterfall :if={@log.attempted_steps not in [nil, []]} log={@log} />
                   <div>
                     <%= for hop <- @trace do %>
@@ -1045,6 +1049,76 @@ defmodule DodoRouterWeb.LogLive.Show do
         </.modal>
       </div>
     </Layouts.app>
+    """
+  end
+
+  defp xai_evidence(assigns) do
+    ~H"""
+    <section id="xai-evidence" class="space-y-3 rounded-xl border border-base-300 p-4 mb-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <h3 class="font-semibold">xAI Responses</h3>
+        <span :for={{key, value} <- @data.counters} class="text-xs text-base-content/70" title={key}>
+          <strong class="tabular-nums text-base-content">{value}</strong>
+          {key |> String.replace("_", " ") |> String.capitalize()}
+        </span>
+      </div>
+      <div
+        :if={@conversation && @data.input}
+        class="rounded-lg bg-base-200 px-3 py-2 text-sm whitespace-pre-wrap break-words"
+      >
+        {if is_binary(@data.input), do: @data.input, else: Jason.encode!(@data.input, pretty: true)}
+      </div>
+      <.trace_toggle
+        :if={map_size(@data.tools) > 0}
+        id="xai-tools"
+        label="Tools and tool choice"
+        meta={if is_binary(@data.tools["tool_choice"]), do: @data.tools["tool_choice"]}
+      >
+        <pre class="text-xs overflow-auto max-h-72">{Jason.encode!(@data.tools, pretty: true)}</pre>
+      </.trace_toggle>
+      <.trace_toggle
+        :for={{call, index} <- Enum.with_index(@data.calls)}
+        id={"xai-call-#{index}"}
+        label={XAIResponses.label(call)}
+        meta={if is_binary(call["status"]), do: call["status"]}
+      >
+        <pre class="text-xs overflow-auto max-h-72">{Jason.encode!(call, pretty: true)}</pre>
+      </.trace_toggle>
+      <div
+        :if={@conversation && @data.answer != []}
+        id="xai-answer"
+        class="whitespace-pre-wrap text-sm break-words"
+      >
+        {Enum.join(@data.answer, "\n")}
+      </div>
+      <div :if={@data.citations != []} class="space-y-1">
+        <h4 class="font-medium text-xs text-base-content/70">Sources</h4>
+        <a
+          :for={source <- @data.citations}
+          href={source.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="block text-sm text-primary hover:underline break-all"
+        >
+          {source.title} <span class="text-xs text-base-content/60">{source.url}</span>
+        </a>
+      </div>
+      <.trace_toggle :if={@data.usage != %{}} id="xai-usage" label="Reported usage">
+        <pre class="text-xs overflow-auto max-h-72">{Jason.encode!(@data.usage, pretty: true)}</pre>
+      </.trace_toggle>
+      <.trace_toggle
+        :if={@data.events != [] or @data.events_truncated}
+        id="xai-events"
+        label="Stream events"
+        meta={
+          if @data.events_truncated,
+            do: "#{length(@data.events)} saved · truncated",
+            else: to_string(length(@data.events))
+        }
+      >
+        <pre class="text-xs overflow-auto max-h-72">{Jason.encode!(@data.events, pretty: true)}</pre>
+      </.trace_toggle>
+    </section>
     """
   end
 

@@ -118,6 +118,15 @@ one MCP audio block (base64 WAV) and metadata. A `partial` clip may end early.
 If your client cannot process audio, say so. A transcript cannot establish
 pronunciation or voice quality.
 
+For native xAI Responses, check `get_session_timeline` for search counts and
+`get_log` with body access for `request_body.tools`, `tool_choice`, native
+`response_body.output`, URL annotations and stored `dodo_stream_events`.
+Check `dodo_stream_events_truncated` before assuming an event was absent.
+X Search can appear as a named `custom_tool_call`. Read `x_posts_fetched`
+and `x_users_fetched` in `usage.server_side_tool_usage_details`. Keep zero
+distinct from missing. Tool times on the timeline reflect response completion.
+Native requests with `input` are outside chat replay.
+
 For speech, use the `speech` request with provider `elevenlabs`.
 `response_body` reports voice, first_audio_ms, generated duration_ms, bytes,
 chunks and status. Read request_body.voice_settings and response_body.provider_request_id

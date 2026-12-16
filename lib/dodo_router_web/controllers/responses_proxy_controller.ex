@@ -6,13 +6,14 @@ defmodule DodoRouterWeb.ResponsesProxyController do
   alias DodoRouter.Proxy
   alias DodoRouterWeb.ResponsesFormat
 
-  def create(conn, params) do
+  def create(conn, _params) do
     router = conn.assigns.current_router
     request_id = Ecto.UUID.generate()
     session = extract_session(conn)
     recording_id = extract_active_recording_id(router)
     client_headers = conn.req_headers
 
+    params = conn.body_params
     openai_params = ResponsesFormat.to_openai_params(params)
 
     Logger.info(
@@ -20,7 +21,7 @@ defmodule DodoRouterWeb.ResponsesProxyController do
         "model=#{params["model"]}"
     )
 
-    dropped_fields = warn_dropped_fields(params, request_id, router)
+    dropped_fields = ResponsesFormat.passthrough_fields(params)
     idempotency_key = get_req_header(conn, "idempotency-key") |> List.first()
 
     cond do
@@ -102,6 +103,7 @@ defmodule DodoRouterWeb.ResponsesProxyController do
 
     dispatch_opts =
       [
+        native_request: conn.body_params,
         request_id: request_id,
         session: session,
         end_user_id: conn.assigns[:end_user_id],
@@ -116,11 +118,15 @@ defmodule DodoRouterWeb.ResponsesProxyController do
         provider_ms = timing[:provider_ms] || 0
 
         responses_response =
-          ResponsesFormat.from_openai_response(
-            openai_response,
-            request_id,
-            timing[:response_passthrough] || %{}
-          )
+          if timing[:native_responses] do
+            Map.delete(openai_response, "_meta")
+          else
+            ResponsesFormat.from_openai_response(
+              openai_response,
+              request_id,
+              timing[:response_passthrough] || %{}
+            )
+          end
 
         conn
         |> put_resp_header("x-request-id", request_id)
@@ -273,24 +279,47 @@ defmodule DodoRouterWeb.ResponsesProxyController do
         "response" => initial_response
       }
 
-      send_chunk.("event: response.created\ndata: #{Jason.encode!(created_event)}\n\n")
+      # A chat fallback needs a synthetic lifecycle. A native stream owns
+      # its entire wire, including its response ID and terminal event.
+      wire = make_ref()
+      opening = "event: response.created\ndata: #{Jason.encode!(created_event)}\n\n"
 
-      responses_send_chunk = fn openai_sse_data ->
-        case ResponsesFormat.convert_sse_chunk(openai_sse_data, request_id) do
-          {:ok, events} ->
-            Enum.each(events, &send_chunk.(&1))
-
-          :skip ->
-            :ok
+      start_chat = fn ->
+        if is_nil(Process.put(wire, :chat)) do
+          send_chunk.(opening)
         end
+      end
 
-        :ok
+      responses_send_chunk = fn
+        {:native_responses, bytes} ->
+          current = Process.get(wire, conn)
+
+          case chunk(current, bytes) do
+            {:ok, next} ->
+              Process.put(wire, next)
+              :ok
+
+            {:error, _} = error ->
+              Process.put(wire, current)
+              error
+          end
+
+        openai_sse_data ->
+          start_chat.()
+
+          case ResponsesFormat.convert_sse_chunk(openai_sse_data, request_id) do
+            {:ok, events} -> Enum.each(events, &send_chunk.(&1))
+            :skip -> :ok
+          end
+
+          :ok
       end
 
       dispatch_opts =
         [
           # The same id already went back as x-request-id; without it here the
           # log row gets a fresh one and the header names nothing.
+          native_request: conn.body_params,
           request_id: request_id,
           session: session,
           end_user_id: conn.assigns[:end_user_id],
@@ -298,63 +327,79 @@ defmodule DodoRouterWeb.ResponsesProxyController do
           client_headers: client_headers
         ] ++ fidelity_opts(dropped_fields)
 
-      case Proxy.dispatch_streaming(router, openai_params, responses_send_chunk, dispatch_opts) do
-        {:ok, openai_response, timing} ->
-          Logger.info("[ResponsesProxy] request_id=#{request_id} streaming succeeded")
+      {result, mode} =
+        try do
+          result =
+            Proxy.dispatch_streaming(router, openai_params, responses_send_chunk, dispatch_opts)
 
-          # Convert the OpenAI response to Responses API format for response.completed
-          completed_response =
-            ResponsesFormat.from_openai_response(
-              openai_response,
-              request_id,
-              timing[:response_passthrough] || %{}
+          {result, Process.get(wire)}
+        after
+          Process.delete(wire)
+        end
+
+      if match?(%Plug.Conn{}, mode) do
+        mode
+      else
+        if is_nil(mode), do: send_chunk.(opening)
+
+        case result do
+          {:ok, openai_response, timing} ->
+            Logger.info("[ResponsesProxy] request_id=#{request_id} streaming succeeded")
+
+            # Convert the OpenAI response to Responses API format for response.completed
+            completed_response =
+              ResponsesFormat.from_openai_response(
+                openai_response,
+                request_id,
+                timing[:response_passthrough] || %{}
+              )
+
+            completed_response =
+              completed_response
+              |> Map.put("status", "completed")
+              |> Map.put("created_at", created_at)
+
+            completed_event = %{
+              "type" => "response.completed",
+              "response" => completed_response
+            }
+
+            send_chunk.("event: response.completed\ndata: #{Jason.encode!(completed_event)}\n\n")
+            conn
+
+          {:error, :all_providers_failed, attempts} ->
+            last_attempt = List.last(attempts)
+            last_error = if last_attempt, do: last_attempt[:error], else: "unknown"
+
+            Logger.error(
+              "[ResponsesProxy] request_id=#{request_id} all providers failed: #{last_error}"
             )
 
-          completed_response =
-            completed_response
-            |> Map.put("status", "completed")
-            |> Map.put("created_at", created_at)
-
-          completed_event = %{
-            "type" => "response.completed",
-            "response" => completed_response
-          }
-
-          send_chunk.("event: response.completed\ndata: #{Jason.encode!(completed_event)}\n\n")
-          conn
-
-        {:error, :all_providers_failed, attempts} ->
-          last_attempt = List.last(attempts)
-          last_error = if last_attempt, do: last_attempt[:error], else: "unknown"
-
-          Logger.error(
-            "[ResponsesProxy] request_id=#{request_id} all providers failed: #{last_error}"
-          )
-
-          # Send error as SSE event since we've already started chunked mode
-          error_payload =
-            if last_attempt && last_attempt[:error] == "context_overflow" do
-              %{
-                "error" => %{
-                  "message" => "Input exceeds context window of this model",
-                  "type" => "invalid_request_error",
-                  "code" => "context_length_exceeded"
+            # Send error as SSE event since we've already started chunked mode
+            error_payload =
+              if last_attempt && last_attempt[:error] == "context_overflow" do
+                %{
+                  "error" => %{
+                    "message" => "Input exceeds context window of this model",
+                    "type" => "invalid_request_error",
+                    "code" => "context_length_exceeded"
+                  }
                 }
-              }
-            else
-              %{
-                "error" => %{
-                  "message" => "All providers failed: #{last_error}",
-                  "type" => "provider_error"
+              else
+                %{
+                  "error" => %{
+                    "message" => "All providers failed: #{last_error}",
+                    "type" => "provider_error"
+                  }
                 }
-              }
-            end
+              end
 
-          error_event =
-            "event: error\ndata: " <> Jason.encode!(error_payload) <> "\n\n"
+            error_event =
+              "event: error\ndata: " <> Jason.encode!(error_payload) <> "\n\n"
 
-          send_chunk.(error_event)
-          conn
+            send_chunk.(error_event)
+            conn
+        end
       end
     end
   end
@@ -379,29 +424,6 @@ defmodule DodoRouterWeb.ResponsesProxyController do
     case Recordings.get_active_recording(router) do
       nil -> nil
       recording -> recording.id
-    end
-  end
-
-  # See AnthropicProxyController: the conversion is a whitelist, so anything it
-  # doesn't carry is dropped in silence. Logging it turns that into a work
-  # queue rather than a bug report from a confused client.
-  # The warning stays even though Responses-format steps now receive these
-  # fields: a translation we haven't written is still a gap the moment the
-  # request falls back to any other provider.
-  defp warn_dropped_fields(params, request_id, router) do
-    case ResponsesFormat.passthrough_fields(params) do
-      untranslated when map_size(untranslated) == 0 ->
-        %{}
-
-      untranslated ->
-        Logger.warning(
-          "[ResponsesProxy] dropped_fields=#{untranslated |> Map.keys() |> Enum.join(",")} " <>
-            "request_id=#{request_id} router=#{router.slug} model=#{params["model"]}"
-        )
-
-        # The values travel with the names: we never store the client's body,
-        # so the log row is the only surviving record of what was asked for.
-        untranslated
     end
   end
 end
