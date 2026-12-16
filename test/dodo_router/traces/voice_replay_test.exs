@@ -177,6 +177,15 @@ defmodule DodoRouter.Traces.VoiceReplayTest do
     assert poll(p, id, "completed").usage["totalTokenCount"] == 12
   end
 
+  test "rejects unsupported thinking levels before a paid call", %{args: args, p: p} do
+    for model <- ["gemini-3.8-live", "gemini-3.8-live-extended-thinking"] do
+      assert {:error, reason} = Tools.call(p, "replay_voice_turn", Map.put(args, "model", model))
+      assert reason =~ "thinking"
+    end
+
+    refute_received {:started, _, _, _}
+  end
+
   test "guards scope, source and overrides before dispatch", %{args: args, p: p} do
     for scope <- @scopes do
       assert {:denied, _} =
@@ -239,5 +248,36 @@ defmodule DodoRouter.Traces.VoiceReplayTest do
 
     assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_turn", args)
     assert poll(p, id, "completed").cost_usd == 0.000014
+  end
+
+  test "tool-only usage contributes to cost and flags unitemized tokens", %{args: args, p: p} do
+    model = "gemini-3.8-live"
+
+    Repo.insert!(%DodoRouter.Models.Model{
+      provider_slug: "google",
+      model_id: model,
+      display_name: "Live",
+      audio_input_price_per_million: Decimal.new(1),
+      audio_output_price_per_million: Decimal.new(2),
+      output_price_per_million: Decimal.new(3)
+    })
+
+    driver = Application.fetch_env!(:dodo_router, :voice_replay_driver)
+
+    Application.put_env(:dodo_router, :voice_replay_driver, fn a, b, c, d, e, f ->
+      {:ok, result} = driver.(a, b, c, d, e, f)
+
+      tool =
+        result.usage |> Map.delete("responseTokensDetails") |> Map.put("thoughtsTokenCount", 5)
+
+      {:ok, Map.put(result, :usage_segments, [tool, result.usage])}
+    end)
+
+    args = args |> Map.delete("thinking_level") |> Map.put("model", model)
+    assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_turn", args)
+    result = poll(p, id, "completed")
+    assert result.cost_usd == 0.000039
+    assert hd(result.usage_segments)["responseTokenCount"] == 2
+    assert Enum.any?(result.warnings, &String.contains?(&1, "2 tool output tokens"))
   end
 end

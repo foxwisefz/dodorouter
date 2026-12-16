@@ -31,9 +31,23 @@ defmodule DodoRouter.Traces.VoiceConfig do
 
       {_, flags} = GeminiLiveSetup.capture(setup)
 
-      if flags == [],
-        do: {:ok, setup, mode},
-        else: {:error, "Replay setup exceeds capture limits."}
+      thinking = get_in(setup, ["generationConfig", "thinkingConfig", "thinkingLevel"])
+
+      cond do
+        flags != [] ->
+          {:error, "Replay setup exceeds capture limits."}
+
+        args["model"] == "gemini-3.8-live" and not is_nil(thinking) ->
+          {:error,
+           "Gemini 3.8 Live does not accept a thinking level. Omit the level or choose a model with configurable thinking."}
+
+        args["model"] == "gemini-3.8-live-extended-thinking" and
+            thinking in ["MINIMAL", "minimal"] ->
+          {:error, "Choose low, medium or high thinking for Gemini 3.8 Live Extended Thinking."}
+
+        true ->
+          {:ok, setup, mode}
+      end
     else
       _ ->
         {:error,

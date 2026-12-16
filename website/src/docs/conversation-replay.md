@@ -63,6 +63,10 @@ DodoRouter opens a fresh connection and sends only the selected microphone clip.
 
 Omit overrides to reuse captured settings. The camelCase `setup` object merges recursively with [saved fields](/docs/api/gemini-live/#routing-and-logs). Lists replace the original list. Replay requests audio and both transcripts. Explicit `system_prompt` wins over setup and an empty string clears instructions. `thinking_level` replaces a recorded budget and accepts `minimal`, `low`, `medium` or `high`. Choose settings supported by the target model.
 
+Omit `thinking_level` for `gemini-3.8-live`. For `gemini-3.8-live-extended-thinking`, choose `low`, `medium` or `high`. [Google’s thinking options](https://aistudio.google.com/docs/live-api/capabilities#native-audio-output-thinking) vary by model.
+
+Gemini 3.8 can finish a tool call before speaking. The replay waits for the reply and combines usage across those completions. Inspect `usage_segments` for the individual reports. Check `warnings` for tool output tokens excluded from estimated cost because Google omitted their modality. Missing prices or incomplete usage can leave cost unknown.
+
 ### Choose how functions run
 
 - **recorded** uses each saved result from this question once, matching function name and arguments. A changed call fails the run. This is the default.

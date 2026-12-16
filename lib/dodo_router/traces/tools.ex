@@ -25,7 +25,12 @@ defmodule DodoRouter.Traces.Tools do
          "type" => "string",
          "description" => "Replace system instructions. Empty clears."
        },
-       "thinking_level" => %{"type" => "string", "enum" => ~w(minimal low medium high)},
+       "thinking_level" => %{
+         "type" => "string",
+         "enum" => ~w(minimal low medium high),
+         "description" =>
+           "Omit on gemini-3.8-live. Extended Thinking supports low, medium and high."
+       },
        "tool_mode" => %{
          "type" => "string",
          "enum" => ~w(recorded live disabled),
@@ -38,7 +43,7 @@ defmodule DodoRouter.Traces.Tools do
        }
      }},
     {"get_voice_replay", "Read a Gemini voice experiment",
-     "Poll by replay_id. Returns status, warnings and outstanding calls, or generated log_id, transcript, usage, timing and estimated cost_usd. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     "Poll by replay_id. Returns status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
     {"submit_voice_tool_results", "Respond to a live Gemini experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",

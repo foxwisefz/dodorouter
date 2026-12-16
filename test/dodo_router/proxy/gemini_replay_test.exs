@@ -81,6 +81,16 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
     refute_received %{"toolResponse" => _}
   end
 
+  test "3.8 emits a separate completion for the function call before audio" do
+    assert {:ok, result} =
+             GeminiReplay.run("example", "gemini-3.8-live", %{}, [], <<1, 2>>, fn [@call] ->
+               {:ok, [@answer]}
+             end)
+
+    assert result.transcript["output"] == "answer"
+    assert result.usage["totalTokenCount"] == 26
+  end
+
   @impl true
   def init(parent), do: {:ok, parent}
   @impl true
@@ -89,6 +99,10 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
     send(parent, msg)
 
     case msg do
+      %{"setup" => %{"model" => "models/gemini-3.8-live"}} ->
+        Process.put(:split_turn, true)
+        reply(parent, %{setupComplete: %{}})
+
       %{"setup" => _} ->
         reply(parent, %{setupComplete: %{}})
 
@@ -106,24 +120,38 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
         reply(parent, %{toolCall: %{functionCalls: [@call]}})
 
       %{"toolResponse" => _} ->
-        reply(parent, %{
-          usageMetadata: %{totalTokenCount: 12},
-          serverContent: %{
-            inputTranscription: %{text: "question"},
-            outputTranscription: %{text: "answer"},
-            modelTurn: %{
-              parts: [%{inlineData: %{data: "AQI=", mimeType: "audio/pcm;rate=24000"}}]
-            },
-            turnComplete: true
-          }
-        })
+        if Process.get(:split_turn) do
+          send(self(), :answer)
+
+          reply(parent, %{
+            serverContent: %{turnComplete: true},
+            usageMetadata: %{totalTokenCount: 14}
+          })
+        else
+          answer(parent)
+        end
 
       _ ->
         {:ok, parent}
     end
   end
 
+  defp answer(parent) do
+    reply(parent, %{
+      usageMetadata: %{totalTokenCount: 12},
+      serverContent: %{
+        inputTranscription: %{text: "question"},
+        outputTranscription: %{text: "answer"},
+        modelTurn: %{
+          parts: [%{inlineData: %{data: "AQI=", mimeType: "audio/pcm;rate=24000"}}]
+        },
+        turnComplete: true
+      }
+    })
+  end
+
   defp reply(parent, data), do: {:push, {:binary, Jason.encode!(data)}, parent}
   @impl true
+  def handle_info(:answer, parent), do: answer(parent)
   def handle_info(_, parent), do: {:ok, parent}
 end

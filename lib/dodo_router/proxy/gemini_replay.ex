@@ -41,6 +41,9 @@ defmodule DodoRouter.Proxy.GeminiReplay do
             sent: 0,
             manual: manual,
             on_calls: on_calls,
+            split_tools: model in ~w(gemini-3.8-live gemini-3.8-live-extended-thinking),
+            pending_tool: false,
+            prior_usage: [],
             usage: %{},
             transcript: %{},
             audio: GeminiAudio.new("output"),
@@ -177,7 +180,11 @@ defmodule DodoRouter.Proxy.GeminiReplay do
         with {:ok, results} <- state.on_calls.(calls),
              reply = %{"toolResponse" => %{"functionResponses" => results}},
              {:ok, next} <- write(conn, reply) do
-          frames(next, rest, %{state | timeline: GeminiLiveTimeline.forwarded(timeline, reply)})
+          frames(next, rest, %{
+            state
+            | pending_tool: state.split_tools,
+              timeline: GeminiLiveTimeline.forwarded(timeline, reply)
+          })
         end
 
       # A completed acknowledgement can precede background reasoning and
@@ -185,13 +192,26 @@ defmodule DodoRouter.Proxy.GeminiReplay do
       (content["interactionStatus"] || content["interaction_status"]) == "IN_PROGRESS" ->
         frames(conn, rest, state)
 
+      # Gemini 3.8 closes a function-only turn before generating the spoken answer.
+      state.pending_tool && (content["turnComplete"] || content["turn_complete"]) &&
+        !timeline.audio? && !transcript["output"] && state.status != "interrupted" ->
+        frames(conn, rest, %{
+          state
+          | pending_tool: false,
+            prior_usage: [state.usage | state.prior_usage],
+            usage: %{}
+        })
+
       content["turnComplete"] || content["turn_complete"] ->
         {events, flags} = GeminiLiveTimeline.finish(timeline, at)
         {transcript, more} = VoiceTranscript.finish(transcript)
 
+        segments = Enum.reverse([state.usage | state.prior_usage]) |> normalize()
+
         {:ok,
          %{
-           usage: normalize(state.usage),
+           usage: Enum.reduce(segments, &sum_usage/2),
+           usage_segments: segments,
            transcript: transcript,
            timeline: events,
            capture: GeminiAudio.finish(state.audio),
@@ -204,6 +224,16 @@ defmodule DodoRouter.Proxy.GeminiReplay do
       true ->
         frames(conn, rest, state)
     end
+  end
+
+  # Each completed tool turn has its own usage. Keep the original snapshots
+  # as well as the totals so an incomplete breakdown remains visible.
+  defp sum_usage(next, acc) do
+    Map.merge(acc, next, fn
+      _, a, b when is_integer(a) and is_integer(b) -> a + b
+      _, a, b when is_list(a) and is_list(b) -> a ++ b
+      _, _, b -> b
+    end)
   end
 
   defp normalize(map) when is_map(map),

@@ -109,6 +109,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
                  log_id: log.id,
                  transcript: body["transcript"],
                  usage: body["usageMetadata"],
+                 usage_segments: body["usageSegments"],
+                 warnings: run.warnings ++ (body["pricingWarnings"] || []),
                  audio: get_in(body, ["audio_capture", "output"]),
                  turn_status: body["status"],
                  latency_ms: log.latency_ms,
@@ -271,13 +273,48 @@ defmodule DodoRouter.Traces.VoiceReplay do
     {:error, message}
   end
 
+  # Function-only Gemini 3.8 completions may omit the output modality.
+  # Price just the reported prompt and thoughts in that segment.
+  defp price(model, segments) do
+    {tools, [answer]} = Enum.split(segments, -1)
+
+    {tools, omitted} =
+      Enum.map_reduce(tools, 0, fn usage, count ->
+        n = usage["responseTokenCount"]
+
+        if is_integer(n) and n > 0 and usage["responseTokensDetails"] in [nil, []] do
+          {Map.put(usage, "responseTokenCount", 0), count + n}
+        else
+          {usage, count}
+        end
+      end)
+
+    cost =
+      Enum.reduce_while([answer | tools], Decimal.new(0), fn usage, acc ->
+        case AudioCost.estimate(model, :gemini_live, usage) do
+          nil -> {:halt, nil}
+          amount -> {:cont, Decimal.add(acc, amount)}
+        end
+      end)
+
+    warnings =
+      if omitted > 0,
+        do: ["Google did not itemize #{omitted} tool output tokens. The estimate excludes them."],
+        else: []
+
+    {cost, warnings}
+  end
+
   defp save(run, source, setup, key_id, result) do
     usage = result.usage
-    cost = Models.get_model_by_id("google", run.model) |> AudioCost.estimate(:gemini_live, usage)
+    segments = Map.get(result, :usage_segments, [usage])
+    {cost, warnings} = price(Models.get_model_by_id("google", run.model), segments)
 
     summary = %{
       status: result.status,
       usageMetadata: usage,
+      usageSegments: segments,
+      pricingWarnings: warnings,
       transcript: result.transcript,
       timeline: result.timeline
     }
