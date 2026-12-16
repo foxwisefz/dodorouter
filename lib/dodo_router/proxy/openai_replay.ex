@@ -128,7 +128,7 @@ defmodule DodoRouter.Proxy.OpenAIReplay do
 
   # Linear PCM16 16 -> 24 kHz. Output samples fall at 0, 2/3 and 4/3
   # in each pair of input samples. Hold the final value at the boundary.
-  defp resample(<<a::little-signed-16, b::little-signed-16, tail::binary>>, rest, acc) do
+  def resample(<<a::little-signed-16, b::little-signed-16, tail::binary>>, rest, acc) do
     c =
       case if(tail == "", do: rest, else: tail) do
         <<c::little-signed-16, _::binary>> -> c
@@ -143,8 +143,8 @@ defmodule DodoRouter.Proxy.OpenAIReplay do
     )
   end
 
-  defp resample(<<x::binary-size(2)>>, _, acc), do: <<acc::binary, x::binary, x::binary>>
-  defp resample("", _, acc), do: acc
+  def resample(<<x::binary-size(2)>>, _, acc), do: <<acc::binary, x::binary, x::binary>>
+  def resample("", _, acc), do: acc
 
   defp event("session.updated", _, conn, rest, %{started: nil} = s) do
     with {:ok, conn} <- items(conn, s.history) do
@@ -241,15 +241,15 @@ defmodule DodoRouter.Proxy.OpenAIReplay do
     %{s | timeline: timeline, transcript: transcript}
   end
 
-  defp call(%{"name" => name, "call_id" => id, "arguments" => json})
-       when is_binary(name) and is_binary(id) and is_binary(json) do
+  def call(%{"name" => name, "call_id" => id, "arguments" => json})
+      when is_binary(name) and is_binary(id) and is_binary(json) do
     case Jason.decode(json) do
       {:ok, args} when is_map(args) -> %{"id" => id, "name" => name, "args" => args}
       _ -> :invalid
     end
   end
 
-  defp call(_), do: :invalid
+  def call(_), do: :invalid
 
   defp tools(conn, rest, s, calls) do
     timeline =

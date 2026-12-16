@@ -1,0 +1,151 @@
+defmodule DodoRouter.Traces.VoiceSessionSourceTest do
+  use DodoRouter.DataCase, async: true
+
+  alias DodoRouter.{
+    Accounts.Scope,
+    AccountsFixtures,
+    Logs.VoiceClip,
+    LogsFixtures,
+    RoutersFixtures,
+    Traces.VoiceSource
+  }
+
+  setup do
+    user = AccountsFixtures.user_fixture()
+    {router, _} = RoutersFixtures.router_fixture(user)
+    %{scope: Scope.for_user(user), router: router}
+  end
+
+  defp clip(router, at, opts \\ []) do
+    log =
+      LogsFixtures.log_with_session(router, "kids", %{
+        call_type: "realtime",
+        final_provider: "google",
+        end_user_id: opts[:user],
+        request_body:
+          Jason.encode!(%{setup: %{tools: [%{functionDeclarations: [%{name: "search"}]}]}}),
+        response_body:
+          Jason.encode!(%{
+            audio_capture: %{input: opts[:status] || "saved"},
+            transcript: %{output: "Original answer"}
+          })
+      })
+
+    duration = opts[:duration] || 200
+    size = duration * 32
+    data = :binary.copy(<<0, 1>>, duration * 16)
+
+    wav =
+      <<"RIFF", size + 36::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,
+        16000::little-32, 32000::little-32, 2::little-16, 16::little-16, "data", size::little-32,
+        data::binary>>
+
+    Repo.insert!(%VoiceClip{
+      log_id: log.id,
+      side: "input",
+      duration_ms: duration,
+      started_at_ms: at,
+      wav: wav
+    })
+
+    log.id
+  end
+
+  test "uses first microphone timestamps, preserves gaps and starts with empty context", %{
+    scope: s,
+    router: r
+  } do
+    last = clip(r, 2_530)
+    first = clip(r, 1_000)
+
+    LogsFixtures.log_with_session(r, "kids", %{
+      call_type: "realtime",
+      final_provider: "google",
+      response_body: Jason.encode!(%{timeline: [%{type: "tool_response"}]})
+    })
+
+    assert {:ok,
+            %{
+              history: [],
+              tools: [],
+              log: %{id: ^first},
+              setup: %{"tools" => [_]},
+              pcm: [
+                %{log_id: ^first, offset_ms: 0, pcm: pcm},
+                %{log_id: ^last, offset_ms: 1530}
+              ]
+            }} = VoiceSource.load_session(s, "kids", [r.id])
+
+    assert byte_size(pcm) == 6400
+  end
+
+  test "refuses unavailable, partial and unowned sources", %{scope: s, router: r} do
+    clip(r, 1000)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [])
+
+    assert {:error, _} =
+             VoiceSource.load_session(Scope.for_user(AccountsFixtures.user_fixture()), "kids", [
+               r.id
+             ])
+
+    clip(r, 2000, status: "partial")
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
+  test "rejects mixed listeners", %{scope: s, router: r} do
+    clip(r, 1000)
+    clip(r, 2000, user: "other")
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
+  test "rejects mixed voice routers", %{scope: s, router: r} do
+    {other, _} = RoutersFixtures.router_fixture(s.user)
+    clip(r, 1000)
+    clip(other, 2000)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id, other.id])
+  end
+
+  test "rejects missing timing and missing WAVs", %{scope: s, router: r} do
+    id = clip(r, nil)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+    Repo.delete_all(from c in VoiceClip, where: c.log_id == ^id)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
+  test "rejects excessive span", %{scope: s, router: r} do
+    clip(r, 1000)
+    clip(r, 601_000)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
+  test "retains all samples at a 212 ms overlap and reports actual scheduling", %{
+    scope: s,
+    router: r
+  } do
+    clip(r, 1000, duration: 6290)
+    clip(r, 7578, duration: 2195)
+    clip(r, 9561, duration: 8210)
+
+    assert {:ok, %{warnings: [warning], pcm: [_, _, last]}} =
+             VoiceSource.load_session(s, "kids", [r.id])
+
+    assert warning =~ "212 ms"
+    assert last.offset_ms == 8773
+    assert last.recorded_offset_ms == 8561
+    assert byte_size(last.pcm) == 8210 * 32
+  end
+
+  test "allows small timestamp jitter with warning but rejects ambiguous overlap", %{
+    scope: s,
+    router: r
+  } do
+    clip(r, 1000)
+    clip(r, 1190)
+
+    assert {:ok, %{warnings: [_ | _], pcm: [_, %{offset_ms: 200}]}} =
+             VoiceSource.load_session(s, "kids", [r.id])
+
+    clip(r, 1200)
+    assert {:error, _} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+end

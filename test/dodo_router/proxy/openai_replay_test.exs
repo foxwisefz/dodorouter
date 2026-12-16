@@ -89,6 +89,168 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
     replay_through_socket("openai-codex", "codex-access")
   end
 
+  defp continuous_fixture do
+    user = AccountsFixtures.user_fixture()
+    {router, _} = RoutersFixtures.router_fixture(user)
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+
+    p =
+      Principal.from_oauth(
+        %{scope: ~w(logs:read logs:read_bodies logs:read_audio evals:write)},
+        user
+      )
+
+    args = %{"session_id" => "continuous", "model" => @model, "provider_key_id" => key.id}
+
+    for missing <- p.scopes do
+      assert {:denied, _} =
+               Tools.call(
+                 %{p | scopes: Enum.reject(p.scopes, &(&1 == missing))},
+                 "replay_voice_session",
+                 args
+               )
+    end
+
+    ids =
+      for offset <- [0, 600] do
+        log =
+          LogsFixtures.log_with_session(router, "continuous", %{
+            call_type: "realtime",
+            final_provider: "google",
+            final_model: "gemini-4-live",
+            request_body:
+              Jason.encode!(%{setup: %{tools: [%{functionDeclarations: [%{name: "lookup"}]}]}}),
+            response_body: Jason.encode!(%{audio_capture: %{input: "saved"}})
+          })
+
+        size = byte_size(@pcm)
+
+        wav =
+          <<"RIFF", size + 36::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,
+            16000::little-32, 32000::little-32, 2::little-16, 16::little-16, "data",
+            size::little-32, @pcm::binary>>
+
+        Repo.insert!(%VoiceClip{
+          log_id: log.id,
+          side: "input",
+          duration_ms: 100,
+          started_at_ms: 1_700_000_000_000 + offset,
+          wav: wav
+        })
+
+        log.id
+      end
+
+    {p, args, ids}
+  end
+
+  test "counterfactual selects silence or a repeat from actual response timing" do
+    {p, args, [first, repeat]} = continuous_fixture()
+
+    args =
+      Map.merge(args, %{
+        "mode" => "counterfactual",
+        "system_prompt" => "simulate",
+        "tool_mode" => "disabled"
+      })
+
+    step = %{"patience_ms" => 600, "if_waiting" => repeat}
+
+    for listener <- [
+          %{"steps" => [Map.put(step, "after_tool", "missing")]},
+          nil,
+          %{"steps" => []},
+          %{"steps" => [%{step | "if_waiting" => Ecto.UUID.generate()}]},
+          %{"steps" => [step], "delay" => 1}
+        ] do
+      assert {:error, _} =
+               Tools.call(p, "replay_voice_session", Map.put(args, "listener", listener))
+    end
+
+    refute_received {:key, _, _}
+
+    for {delay, branch, expected} <- [
+          {0, "if_answered", [first]},
+          {800, "if_waiting", [first, repeat]}
+        ] do
+      listener = %{"steps" => [step], "playback_delay_ms" => delay, "minimum_audio_ms" => 100}
+
+      assert {:ok, %{replay_id: id}, _} =
+               Tools.call(p, "replay_voice_session", Map.put(args, "listener", listener))
+
+      result = wait_for(p, id, &(&1.status == "completed"))
+      assert result.mode == "counterfactual"
+      assert result.listener == listener
+
+      assert for(%{"type" => "microphone", "log_id" => log} <- result.timeline, do: log) ==
+               expected
+
+      assert [%{"branch" => ^branch, "offset_ms" => 700, "evidence" => "simulated"}] =
+               Enum.filter(result.timeline, &(&1["type"] == "listener_decision"))
+
+      assert_received :input
+      if delay == 0, do: refute_received(:input), else: assert_received(:input)
+    end
+  end
+
+  test "continuous replay keeps streaming through a pending search and discards an interrupted round" do
+    {p, args, _} = continuous_fixture()
+    assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_session", args)
+    first = wait_for(p, id, fn r -> r.status == "waiting_for_tools" end)
+    assert [%{"id" => "stale"}] = first.calls
+
+    second =
+      wait_for(p, id, fn r -> r.status == "waiting_for_tools" and r.round_id != first.round_id end)
+
+    submit = fn r, call ->
+      Tools.call(p, "submit_voice_tool_results", %{
+        "replay_id" => id,
+        "round_id" => r.round_id,
+        "results" => [%{"id" => call, "response" => %{"ok" => true}}]
+      })
+    end
+
+    assert {:error, _} = submit.(first, "stale")
+    assert {:ok, _, _} = submit.(second, "fresh")
+    result = wait_for(p, id, &(&1.status == "completed"))
+    assert result.transcript["output"] == "answer"
+    assert result.audio == "saved"
+    assert result.usage["total_tokens"] == 24
+
+    assert_received %{
+      "type" => "conversation.item.truncate",
+      "item_id" => "saying",
+      "audio_end_ms" => ms
+    }
+
+    assert ms >= 0 and ms < 1000
+    assert Enum.any?(result.timeline, &(&1["type"] == "interrupted"))
+    assert Enum.any?(result.timeline, &(&1["type"] == "tool_cancelled"))
+    assert_received %{"type" => "conversation.item.create", "item" => %{"call_id" => "fresh"}}
+    refute_received %{"type" => "conversation.item.create", "item" => %{"call_id" => "stale"}}
+    refute_received %{"type" => "input_audio_buffer.commit"}
+
+    refute_received %{
+      "type" => "session.update",
+      "session" => %{"audio" => %{"input" => %{"turn_detection" => nil}}}
+    }
+  end
+
+  defp wait_for(p, id, check) do
+    Enum.find_value(1..300, fn _ ->
+      {:ok, r, _} = Tools.call(p, "get_voice_replay", %{"replay_id" => id})
+      refute r.status == "failed", inspect(r.error)
+
+      if check.(r),
+        do: r,
+        else:
+          (
+            Process.sleep(20)
+            nil
+          )
+    end) || flunk("timed out")
+  end
+
   defp replay_through_socket(slug, bearer) do
     user = AccountsFixtures.user_fixture()
     {router, _} = RoutersFixtures.router_fixture(user)
@@ -234,6 +396,60 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
       %{"type" => "session.update", "session" => %{"instructions" => "reject"}} ->
         push(parent, [%{type: "error", error: %{message: "secret"}}])
 
+      %{"type" => "session.update", "session" => %{"instructions" => "simulate"}} ->
+        Process.put(:simulate, true)
+        push(parent, [%{type: "session.updated"}])
+
+      %{
+        "type" => "session.update",
+        "session" => %{"audio" => %{"input" => %{"turn_detection" => %{}}}}
+      } ->
+        Process.put(:continuous, true)
+        Process.put(:called, true)
+        push(parent, [%{type: "session.updated"}])
+
+      %{"type" => "input_audio_buffer.append", "audio" => audio} ->
+        if Process.get(:simulate) && :binary.match(Base.decode64!(audio), <<200, 0>>) != :nomatch do
+          n = Process.get(:speech, 0) + 1
+          Process.put(:speech, n)
+
+          if n in [1, 4] do
+            send(parent, :input)
+            Process.send_after(self(), :simulate_reply, 160)
+          end
+        end
+
+        if Process.get(:continuous) &&
+             :binary.match(Base.decode64!(audio), <<200, 0>>) != :nomatch do
+          n = Process.get(:speech, 0) + 1
+          Process.put(:speech, n)
+
+          call = fn id ->
+            done([%{type: "function_call", call_id: id, name: "lookup", arguments: "{}"}])
+          end
+
+          case n do
+            1 ->
+              push(parent, [call.("stale")])
+
+            4 ->
+              push(parent, [
+                %{
+                  type: "response.output_audio.delta",
+                  item_id: "saying",
+                  delta: Base.encode64(:binary.copy(<<0>>, 48000))
+                },
+                %{type: "input_audio_buffer.speech_started"},
+                call.("fresh")
+              ])
+
+            _ ->
+              {:ok, parent}
+          end
+        else
+          {:ok, parent}
+        end
+
       %{"type" => "session.update"} ->
         push(parent, [%{type: "session.updated"}])
 
@@ -280,5 +496,12 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
 
   defp push(parent, events), do: {:push, Enum.map(events, &{:text, Jason.encode!(&1)}), parent}
   @impl true
+  def handle_info(:simulate_reply, parent),
+    do:
+      push(parent, [
+        %{type: "response.output_audio.delta", delta: Base.encode64(:binary.copy(<<0>>, 9600))},
+        done([])
+      ])
+
   def handle_info(_, parent), do: {:ok, parent}
 end

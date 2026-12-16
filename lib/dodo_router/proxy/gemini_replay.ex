@@ -204,7 +204,7 @@ defmodule DodoRouter.Proxy.GeminiReplay do
         {events, flags} = GeminiLiveTimeline.finish(timeline, at)
         {transcript, more} = VoiceTranscript.finish(transcript)
 
-        segments = Enum.reverse([state.usage | state.prior_usage]) |> normalize()
+        segments = Enum.reverse([state.usage | state.prior_usage]) |> normalize_usage()
 
         {:ok,
          %{
@@ -234,14 +234,15 @@ defmodule DodoRouter.Proxy.GeminiReplay do
     end)
   end
 
-  defp normalize(map) when is_map(map),
+  def normalize_usage(map) when is_map(map),
     do:
       Map.new(map, fn {k, v} ->
-        {Regex.replace(~r/_([a-z])/, k, fn _, char -> String.upcase(char) end), normalize(v)}
+        {Regex.replace(~r/_([a-z])/, k, fn _, char -> String.upcase(char) end),
+         normalize_usage(v)}
       end)
 
-  defp normalize(list) when is_list(list), do: Enum.map(list, &normalize/1)
-  defp normalize(v), do: v
+  def normalize_usage(list) when is_list(list), do: Enum.map(list, &normalize_usage/1)
+  def normalize_usage(v), do: v
   defp text(%{"text" => text}), do: text
   defp text(_), do: nil
   defp now, do: System.monotonic_time(:millisecond)
