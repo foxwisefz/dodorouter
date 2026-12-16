@@ -143,7 +143,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
             navigate={~p"/routers/#{@router.id}/sessions/#{id}"}
             class="flex items-center justify-between gap-4 border-t border-base-300 p-4 hover:bg-primary/5"
           >
-            <span class="font-mono text-sm break-all">{id}</span>
+            <.session_id id={id} />
             <span class="badge badge-info badge-soft">In flight · {@active_counts[id]}</span>
           </.link>
           <div id="session-rows" phx-update="stream">
@@ -199,20 +199,19 @@ defmodule DodoRouterWeb.SessionLive.Index do
                       <span :if={session.regressed?} class="text-warning">Cache stopped hitting</span>
                     </div>
                   </div>
-                  <div class="mt-1 flex min-w-0 items-center gap-2 text-xs text-base-content/60">
+                  <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
+                    <.session_id id={session.session_id} />
                     <span
-                      :if={session.caller && (session.session_name || session.preview)}
-                      class="max-w-[30%] truncate"
+                      :if={session.caller}
+                      data-user-id
+                      class="inline-flex items-baseline gap-1"
                       title={session.caller}
                     >
-                      {session.caller}
+                      User <code class="text-base-content/80">{compact_id(session.caller)}</code>
                     </span>
-                    <span :if={session.caller && (session.session_name || session.preview)}>·</span>
-                    <span :if={session.model} class="max-w-[55%] truncate" title={session.model}>
+                    <span :if={session.model} class="min-w-0 truncate" title={session.model}>
                       {session.model}
                     </span>
-                    <span :if={session.model}>·</span>
-                    <code class="truncate" title={session.session_id}>{session.session_id}</code>
                   </div>
                 </div>
               </div>
@@ -372,11 +371,29 @@ defmodule DodoRouterWeb.SessionLive.Index do
     voice? = detail.type == "realtime"
     fallback = if voice?, do: "Voice conversation", else: call_type_name(detail.type)
 
-    title =
-      session.session_name || detail.preview ||
-        (detail.caller && "#{fallback} · #{detail.caller}") || fallback
+    title = session.session_name || detail.preview || fallback
 
     session |> Map.merge(detail) |> Map.merge(%{title: title, voice?: voice?})
+  end
+
+  attr :id, :string, required: true
+
+  defp session_id(assigns) do
+    ~H"""
+    <span
+      data-session-id
+      title={@id}
+      class="inline-flex shrink-0 items-baseline gap-1 text-xs text-base-content/60"
+    >
+      Session <code class="font-medium text-base-content/80">{compact_id(@id)}</code>
+    </span>
+    """
+  end
+
+  defp compact_id(id) do
+    if String.length(id) <= 16,
+      do: id,
+      else: String.slice(id, 0, 6) <> "…" <> String.slice(id, -6, 6)
   end
 
   defp elapsed(seconds) when seconds >= 3600,
