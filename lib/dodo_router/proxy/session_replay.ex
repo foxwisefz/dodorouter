@@ -4,14 +4,14 @@ defmodule DodoRouter.Proxy.SessionReplay do
   the application's tool rounds. The socket owner polls for results between
   frames so a slow search cannot pause the recorded listener.
   """
-  alias DodoRouter.Proxy.{RealtimeConnection, SessionProtocol, VoiceTranscript}
+  alias DodoRouter.Proxy.{RealtimeConnection, SessionProtocol, VoiceListener, VoiceTranscript}
   require Mint.HTTP
 
   @closed "Voice session disconnected before replay finished."
   @google "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   @openai "wss://api.openai.com/v1/realtime"
 
-  def run(provider, key, model, setup, clips, tools) do
+  def run(provider, key, model, setup, clips, tools, policy \\ nil) do
     {url, headers} =
       case provider do
         "google" ->
@@ -26,7 +26,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
     case RealtimeConnection.connect(url, headers) do
       {:ok, conn} ->
         try do
-          state = initial(provider, clips, tools)
+          state = initial(provider, clips, tools, policy)
 
           case provider do
             "openai" ->
@@ -49,7 +49,12 @@ defmodule DodoRouter.Proxy.SessionReplay do
     end
   end
 
-  defp initial(provider, clips, tools) do
+  defp input(clips, policy) when is_map(policy) do
+    {pcm, listener, marker} = VoiceListener.start(clips, policy)
+    {pcm, listener, [marker]}
+  end
+
+  defp input(clips, nil) do
     # Feed silence through gaps so server VAD can end a turn without a commit.
     {pieces, _} =
       Enum.map_reduce(clips, 0, fn clip, pos ->
@@ -69,7 +74,17 @@ defmodule DodoRouter.Proxy.SessionReplay do
             "duration_ms" => round(byte_size(clip.pcm) / 32)
           }
 
+    {pcm, nil, markers}
+  end
+
+  defp initial(provider, clips, tools, policy) do
+    {pcm, listener, markers} = input(clips, policy)
+
     %{
+      policy: policy,
+      listener: listener,
+      last_input_ms: if(listener, do: listener.from, else: nil),
+      delay: if(policy, do: policy["playback_delay_ms"], else: 0),
       provider: provider,
       tools: tools,
       pcm: pcm,
@@ -109,6 +124,24 @@ defmodule DodoRouter.Proxy.SessionReplay do
 
       at >= due ->
         case s.pcm do
+          "" when not is_nil(s.listener) ->
+            {pcm, listener, events} = VoiceListener.decide(s.listener)
+
+            last_input =
+              case events do
+                [marker, _] -> marker["offset_ms"] + marker["duration_ms"]
+                [_] -> s.last_input_ms
+              end
+
+            loop(conn, %{
+              s
+              | pcm: pcm,
+                listener: listener,
+                last_input_ms: last_input,
+                events: events ++ s.events,
+                deadline: s.started + div(s.sent + byte_size(pcm), 32) + 65_000
+            })
+
           "" ->
             conn = send_all(conn, SessionProtocol.finish(s.provider))
             loop(conn, %{s | pcm: nil, ended: at})
@@ -140,7 +173,9 @@ defmodule DodoRouter.Proxy.SessionReplay do
   # Allow a delayed final generation. A completion from an earlier question
   # is not evidence that the last question has been answered.
   defp finish_at(s) do
-    if s.last_done && s.last_done >= s.ended - 1000,
+    last_input = if s.last_input_ms, do: s.started + s.last_input_ms, else: s.ended - 1000
+
+    if s.last_done && s.last_done >= last_input,
       do: max(s.ended, s.last_done) + 1200,
       else: s.ended + 12_000
   end
@@ -176,7 +211,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
               | item: %{
                   id: id,
                   index: m["content_index"] || 0,
-                  start: max(elapsed(s), s.pending_ms)
+                  start: max(elapsed(s) + s.delay, s.pending_ms)
                 }
             }
 
@@ -232,14 +267,18 @@ defmodule DodoRouter.Proxy.SessionReplay do
         do: s,
         else: record(s, "first_reply_audio", %{"wav_offset_ms" => div(s.size, 48)})
 
+    start = max(s.pending_ms, at + s.delay)
+    stop = start + byte_size(pcm) / 48
+
     %{
       s
-      | audio: [pcm | s.audio],
+      | listener: VoiceListener.audio(s.listener, at, start, stop),
+        audio: [pcm | s.audio],
         size: s.size + byte_size(pcm),
         ttfb: s.ttfb || at,
         active: true,
         speaking: true,
-        pending_ms: max(s.pending_ms, at) + byte_size(pcm) / 48
+        pending_ms: stop
     }
   end
 
@@ -273,6 +312,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
       s
       | active: false,
         speaking: false,
+        listener: VoiceListener.interrupt(s.listener, at),
         pending_ms: 0,
         item: nil,
         outbound: outbound,
@@ -322,7 +362,13 @@ defmodule DodoRouter.Proxy.SessionReplay do
             record(acc, "tool_response", Map.take(reply, ~w(id name)))
           end)
 
-        loop(conn, %{s | round: nil, active: true, last_done: nil})
+        loop(conn, %{
+          s
+          | round: nil,
+            active: true,
+            last_done: nil,
+            listener: VoiceListener.results(s.listener, replies)
+        })
     end
   end
 

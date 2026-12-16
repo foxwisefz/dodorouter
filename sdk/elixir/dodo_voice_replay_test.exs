@@ -54,6 +54,37 @@ defmodule DodoVoiceReplayTest do
              })
   end
 
+  test "compare divergent reactions only for the same opening and listener rules" do
+    mic = %{"type" => "microphone", "log_id" => "opening"}
+    policy = %{"steps" => [%{"patience_ms" => 3000, "if_waiting" => "retry"}]}
+
+    a =
+      Map.merge(@done, %{
+        "mode" => "counterfactual",
+        "listener" => policy,
+        "timeline" => [mic, %{"type" => "listener_decision", "branch" => "if_answered"}]
+      })
+
+    b = %{
+      a
+      | "timeline" => [
+          mic,
+          %{"type" => "listener_decision", "branch" => "if_waiting", "log_id" => "retry"},
+          %{mic | "log_id" => "retry"}
+        ]
+    }
+
+    assert {:ok, %{left: left, right: right}} = DodoVoiceReplay.compare_sessions(a, b)
+    assert left.simulated_followups == 0 and right.simulated_followups == 1
+    assert right.first_playback_ms == nil
+
+    assert {:error, :different_inputs} =
+             DodoVoiceReplay.compare_sessions(a, %{a | "listener" => %{}})
+
+    assert {:error, :different_inputs} =
+             DodoVoiceReplay.compare_sessions(a, %{a | "mode" => "historical"})
+  end
+
   defp bridge(replies, submit_reply \\ {:ok, %{}}) do
     owner = self()
     {:ok, state} = Agent.start_link(fn -> replies end)

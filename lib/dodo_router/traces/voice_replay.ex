@@ -47,8 +47,25 @@ defmodule DodoRouter.Traces.VoiceReplay do
   defp load(:turn, scope, args, allowed),
     do: VoiceSource.load(scope, args["session_id"], args["log_id"], allowed)
 
-  defp load(:session, scope, args, allowed),
-    do: VoiceSource.load_session(scope, args["session_id"], allowed)
+  defp load(:session, scope, args, allowed) do
+    with {:ok, source} <- VoiceSource.load_session(scope, args["session_id"], allowed),
+         {:ok, policy} <- DodoRouter.Proxy.VoiceListener.validate(args, source.pcm) do
+      warnings =
+        if policy,
+          do: [
+            "Counterfactual listener choices simulate playback and are not observed behavior."
+            | source.warnings
+          ],
+          else: source.warnings
+
+      {:ok,
+       Map.merge(source, %{
+         listener: policy,
+         mode: if(policy, do: "counterfactual", else: "historical"),
+         warnings: warnings
+       })}
+    end
+  end
 
   defp launch(scope, allowed, args, kind) do
     model = args["model"]
@@ -66,7 +83,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
              do: DodoRouter.Proxy.SessionProtocol.setup(provider, setup),
              else: setup
            ),
-         :ok <- check_functions(kind, mode, setup),
+         :ok <- check_functions(kind, mode, setup, Map.get(source, :listener)),
          secret when is_binary(secret) and secret != "" <- bearer(key) do
       run =
         Repo.insert!(%__MODULE__{
@@ -94,17 +111,29 @@ defmodule DodoRouter.Traces.VoiceReplay do
     end
   end
 
-  defp check_functions(:session, "live", setup) do
-    if Enum.any?(setup["tools"] || [], fn tool ->
-         is_binary(tool["name"]) or match?([_ | _], tool["functionDeclarations"])
-       end),
-       do: :ok,
-       else:
-         {:error,
-          "Live replay needs saved function declarations. Supply Gemini setup.tools or choose disabled tools."}
+  defp check_functions(:session, mode, setup, listener) do
+    names =
+      for group <- setup["tools"] || [],
+          decl <- group["functionDeclarations"] || [group],
+          is_binary(decl["name"]),
+          do: decl["name"]
+
+    cond do
+      mode == "live" and names == [] ->
+        {:error,
+         "Live replay needs saved function declarations. Supply Gemini setup.tools or choose disabled tools."}
+
+      Enum.any?(listener["steps"] || [], fn step ->
+        step["after_tool"] && step["after_tool"] not in names
+      end) ->
+        {:error, "Each after_tool must name an enabled function on this candidate."}
+
+      true ->
+        :ok
+    end
   end
 
-  defp check_functions(_, _, _), do: :ok
+  defp check_functions(_, _, _, _), do: :ok
 
   # The Codex text adapter expects encoded credentials. Realtime takes only
   # the current bearer, including when the OAuth helper refreshes it.
@@ -179,6 +208,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
               {:ok,
                Map.merge(result, %{
                  log_id: log.id,
+                 mode: body["mode"],
+                 listener: body["listener"],
                  timeline: body["timeline"],
                  transcript: body["transcript"],
                  usage: body["usageMetadata"] || body["usage"],
@@ -279,7 +310,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
           run.model,
           setup,
           source.pcm,
-          &session_tools(run, &1)
+          &session_tools(run, &1),
+          source.listener
         )
       else
         driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1))
@@ -438,6 +470,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
     summary = %{
       if(openai?, do: :usage, else: :usageMetadata) => usage,
       status: result.status,
+      mode: Map.get(source, :mode, "turn"),
+      listener: Map.get(source, :listener),
       usageSegments: segments,
       pricingWarnings: warnings,
       transcript: result.transcript,
@@ -458,6 +492,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
       request_body:
         Jason.encode!(%{
           if(openai?, do: :session, else: :setup) => setup,
+          mode: Map.get(source, :mode, "turn"),
+          listener: Map.get(source, :listener),
           history_items: length(source.history),
           tool_mode: run.tool_mode
         }),

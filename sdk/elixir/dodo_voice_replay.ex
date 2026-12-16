@@ -33,7 +33,7 @@ defmodule DodoVoiceReplay do
 
   @doc """
   Summarize two completed session snapshots without making any provider calls.
-  Both must contain the same recorded clips on the same schedule.
+  Historical runs need matching input tracks. Counterfactual runs need the same opening and listener rules.
   """
   def compare_sessions(
         %{"status" => "completed", "timeline" => a} = left,
@@ -47,7 +47,20 @@ defmodule DodoVoiceReplay do
         {:error, :missing_inputs}
 
       clips ->
-        if clips == inputs.(b),
+        same =
+          case {left["mode"], right["mode"]} do
+            {"counterfactual", "counterfactual"} ->
+              is_map(left["listener"]) and left["listener"] == right["listener"] and
+                hd(clips) == List.first(inputs.(b))
+
+            {m, m} when m in [nil, "historical"] ->
+              clips == inputs.(b)
+
+            _ ->
+              false
+          end
+
+        if same,
           do: {:ok, %{left: summary(left), right: summary(right)}},
           else: {:error, :different_inputs}
     end
@@ -59,6 +72,10 @@ defmodule DodoVoiceReplay do
     events = run["timeline"]
 
     %{
+      mode: run["mode"] || "historical",
+      simulated_followups:
+        Enum.count(events, &(&1["type"] == "listener_decision" and is_binary(&1["log_id"]))),
+      listener_decisions: Enum.filter(events, &(&1["type"] == "listener_decision")),
       model: run["model"],
       provider: run["provider"],
       log_id: run["log_id"],

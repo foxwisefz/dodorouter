@@ -134,7 +134,38 @@ Each `run_session` starts `replay_voice_session` over MCP. The example runs sequ
 - **Timing.** Use one listener and microphone router with complete timed 16 kHz Gemini clips, up to 512 original turns and ten minutes. The first clip starts at zero. DodoRouter uses first-chunk arrival times and sample durations, pads gaps with silence, and preserves sample order across overlapping timestamps. Check the warning and compare `recorded_offset_ms` with the scheduled `offset_ms` on microphone events. Ambiguous ordering or shifts over 500 ms stop the run before inference. Each provider detects speech and interruptions. OpenAI receives resampled 24 kHz audio.
 - **Searches.** The helper polls `get_voice_replay` and submits results with `submit_voice_tool_results`. A round can contain multiple calls. Only one round may be pending, with up to 128 rounds per run. The handler has 25 seconds by default. The server allows 30 seconds and 64 KiB per batch. Interruption can cancel the local handler and invalidate late results. Work already started outside that task may continue. Use isolated, read-only searches where possible.
 - **Results.** Compare calls by function name, cancelled calls, interruptions, time to first generated audio and list cost. Retrieve the full snapshot with `get_voice_replay` by `replay_id`. Download the combined generated WAV with `get_audio` using the returned router, log ID and side `output`. Each `first_reply_audio` marker includes a session `offset_ms` and a `wav_offset_ms` into the concatenated output. The WAV includes generated audio interrupted before it could play. The output limit is 32 MiB.
-- **Interpretation.** Listener speech stays fixed even when a faster model might have changed the next question. OpenAI history is trimmed on interruption using estimated real-time playback. Actual device playback remains unknown. Use [application events](/docs/api/events/) in a live trial to measure what people heard.
+- **Interpretation.** In historical mode, listener speech stays fixed even when a faster model might have changed the next question. OpenAI history is trimmed on interruption using estimated real-time playback. Actual device playback remains unknown. Use [application events](/docs/api/events/) in a live trial to measure what people heard.
+
+### Counterfactual listener
+
+Would the listener still say “Just do it!” if speech started sooner? Use the same opening recording and listener rules for both candidates. The listener can repeat the request, ask a different recorded question or stay silent. Each decision happens while the candidate connection is open, so a repeat can interrupt a search or a spoken reply.
+
+Use `get_session_timeline` to find the microphone log IDs. Listen to the clips first. A capture boundary can include trailing silence or more than one utterance. Pass these extra arguments to `DodoVoiceReplay.run_session` or `replay_voice_session` with the same session, model and connection fields as above.
+
+```json
+{
+  "mode": "counterfactual",
+  "listener": {
+    "playback_delay_ms": 100,
+    "minimum_audio_ms": 250,
+    "steps": [
+      {
+        "patience_ms": 3000,
+        "if_waiting": "<repeat microphone log UUID>"
+      }
+    ]
+  }
+}
+```
+
+The first microphone clip plays at zero. Three seconds after that clip ends, the listener checks how much new candidate speech could have played. In the example, less than 250 ms triggers the repeat. Otherwise the listener stays silent because `if_answered` was omitted. Only selected clips play. Each step uses a fresh count. A missing selected branch ends listener input, including any later steps.
+
+- Add `if_answered` with another saved microphone log ID to ask a follow-up at the decision time, even if the model is still speaking. Add further steps to react to that reply. A clip can be reused.
+- Set `after_tool` on a step to a declared function such as `search` to ignore acknowledgements before that tool returns. The result must be sent during that step. The rule checks timing, not whether the answer was correct.
+- The simulated player queues generated audio at normal speed after the configured delay. It excludes unplayed audio discarded on interruption. Only new model audio generated after the input clip ends counts. Separate app narration and real device playback are outside this simulation.
+- Use 1–32 steps. Each requires at least one branch and `patience_ms` from 100 to 60,000. Playback delay defaults to 100 ms (0–5,000). The speech threshold defaults to 250 ms (1–10,000). The longest possible path must fit ten minutes.
+
+Inspect `listener_decision` events in the completed timeline. Each shows the chosen branch, simulated audio milliseconds, tool condition and selected log ID or null. `DodoVoiceReplay.compare_sessions` accepts different follow-ups when the opening and rules match. Compare outcomes at several patience settings. A simulated repeat is a hypothesis to check with users.
 
 ## Replay a voice conversation
 

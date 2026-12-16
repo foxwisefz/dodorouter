@@ -57,6 +57,57 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
            ) == [0, 80]
   end
 
+  test "a simulated follow-up enters the same Google session and tools still run" do
+    alias DodoRouter.Proxy.{SessionProtocol, SessionReplay, VoiceListener}
+
+    clips =
+      for {id, sample} <- [{"one", 1}, {"repeat", 2}],
+          do: %{log_id: id, recorded_offset_ms: 0, pcm: :binary.copy(<<sample, 0>>, 1600)}
+
+    {:ok, policy} =
+      VoiceListener.validate(
+        %{
+          "mode" => "counterfactual",
+          "listener" => %{"steps" => [%{"if_waiting" => "repeat", "patience_ms" => 200}]}
+        },
+        clips
+      )
+
+    tools = fn
+      {:start, [@call]} -> {:ok, "round"}
+      {:poll, "round"} -> [@answer]
+      :clear -> :ok
+    end
+
+    assert {:ok, result} =
+             SessionReplay.run(
+               "google",
+               "example",
+               @model,
+               SessionProtocol.setup("google", %{}),
+               clips,
+               tools,
+               policy
+             )
+
+    assert_received %{"setup" => _}
+    refute_received %{"setup" => _}
+    assert_received %{"toolResponse" => %{"functionResponses" => [@answer]}}
+
+    assert Enum.any?(
+             result.timeline,
+             &match?(
+               %{
+                 "type" => "microphone",
+                 "log_id" => "repeat",
+                 "offset_ms" => 300,
+                 "evidence" => "simulated"
+               },
+               &1
+             )
+           )
+  end
+
   test "initial history, explicit activity, tool roundtrip and terminal measurements" do
     setup = %{
       "generationConfig" => %{"thinkingConfig" => %{"thinkingLevel" => "LOW"}},
