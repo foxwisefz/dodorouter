@@ -19,6 +19,7 @@ defmodule DodoRouterWeb.PlaygroundVoiceLiveTest do
 
     for {key, model, protocol} <- [
           {google, "gemini-3.8-live", "gemini"},
+          {google, "gemini-4-live", "gemini"},
           {openai, "gpt-realtime-2.1", "openai"}
         ] do
       pick(view, key, model)

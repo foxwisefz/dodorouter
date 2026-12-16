@@ -135,7 +135,7 @@ Attach up to four images to a turn to try a model's image support. The picker sh
 
 ### Try a live voice model
 
-Choose a **Google Gemini** key with `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
+Choose a **Google Gemini** key with `gemini-4-live` or `gemini-3.8-live` or an **OpenAI** key with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
 
 The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Audio is not saved by default.
 

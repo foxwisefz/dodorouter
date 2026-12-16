@@ -138,6 +138,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     "tool_call",
     "usageMetadata",
     "usage_metadata",
+    "interactionStatus",
+    "interaction_status",
     "turnComplete",
     "turn_complete",
     "interrupted",
@@ -191,7 +193,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     usage = if is_map(usage), do: usage, else: state.usage
     content = message["serverContent"] || message["server_content"]
     content = if is_map(content), do: content, else: %{}
-    complete? = (content["turnComplete"] || content["turn_complete"]) == true
+    output = transcript_text(content["outputTranscription"] || content["output_transcription"])
+
+    {timeline, complete?, output} =
+      GeminiLiveTimeline.interaction(timeline(state), content, output)
 
     state =
       if !complete? and
@@ -201,7 +206,6 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
     interrupted = state.interrupted or content["interrupted"] == true
     input = transcript_text(content["inputTranscription"] || content["input_transcription"])
-    output = transcript_text(content["outputTranscription"] || content["output_transcription"])
 
     transcript =
       Map.get(state, :transcript, %{})
@@ -209,7 +213,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       |> VoiceTranscript.append("output", output)
 
     timeline =
-      timeline(state)
+      timeline
       |> GeminiLiveTimeline.received_tools(message, at)
       |> GeminiLiveTimeline.received(content, input, output, at)
 

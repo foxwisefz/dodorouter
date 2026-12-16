@@ -156,6 +156,8 @@ Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_to
 
 On completion compare transcript, first audio (`ttfb_ms`), latency, usage and estimated cost. Null cost means unknown. For generated audio call `get_audio` with the returned router, new log ID as `id` and `side: "output"`. Check for partial audio. Device playback still requires application evidence.
 
+For `gemini-4-live`, use `minimal` for fast replies or `low`, `medium` or `high` for background reasoning. An initial acknowledgement can arrive before the answer. First audio measures that acknowledgement. Total latency includes the rest of the interaction.
+
 Omit `thinking_level` for `gemini-3.8-live`. For `gemini-3.8-live-extended-thinking`, choose `low`, `medium` or `high`. [Google’s thinking options](https://aistudio.google.com/docs/live-api/capabilities#native-audio-output-thinking) vary by model.
 
 Gemini 3.8 can finish a tool call before speaking. The replay waits for the reply and combines usage across those completions. Inspect `usage_segments` for the individual reports. Check `warnings` for tool output tokens excluded from estimated cost because Google omitted their modality. Missing prices or incomplete usage can leave cost unknown.

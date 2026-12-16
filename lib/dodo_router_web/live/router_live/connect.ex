@@ -185,7 +185,9 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           </a>
         </p>
         <p :if={@format == "gemini_live"}>
-          On a Google routing step, select an AI Studio key and a Live model such as <code>gemini-3.8-live</code>.
+          On a Google routing step, select an AI Studio key and a Live model such as
+          <code>gemini-4-live</code>
+          or <code>gemini-3.8-live</code>.
           <a class="link link-primary" href="https://www.dodorouter.com/docs/api/gemini-live/">
             Stream audio with Gemini Live
           </a>

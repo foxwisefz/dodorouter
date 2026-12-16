@@ -32,3 +32,20 @@ test("stop cancels setup and closes the session", async()=>{
   await assert.rejects(waiting,/Stopped/)
   assert.ok(socket.closed)
 })
+
+test("Gemini 4 waits through an intermediate utterance until idle", async () => {
+  const socket = {send(){}, close(){}}
+  const waiting = connectGemini(socket, {signal: new AbortController().signal})
+  socket.onopen()
+  socket.onmessage({data: JSON.stringify({setupComplete:{}})})
+  const transport = await waiting
+  let finished = false
+  const drain = transport.finish().then(() => { finished = true })
+  socket.onmessage({data: JSON.stringify({serverContent:{turnComplete:true,interactionStatus:"IN_PROGRESS"}})})
+  await Promise.resolve()
+  const early = finished
+  socket.onmessage({data: JSON.stringify({server_content:{interaction_status:"IDLE"}})})
+  await drain
+  transport.close()
+  assert.equal(early, false)
+})

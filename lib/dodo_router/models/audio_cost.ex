@@ -30,20 +30,21 @@ defmodule DodoRouter.Models.AudioCost do
     cached = usage["cachedContentTokenCount"] || 0
     thoughts = usage["thoughtsTokenCount"] || 0
 
-    # Gemini 3.8 Live can include unbilled formatting tokens in the prompt.
+    # Live 3.8 and 4 can report more prompt tokens than the itemized modalities.
     # Its modality counts and thoughts are the billing meters. The aggregate
     # total can include or exclude thoughts and is retained on the log.
-    gemini_38? = model.model_id in ["gemini-3.8-live", "gemini-3.8-live-extended-thinking"]
+    itemized_live? =
+      model.model_id in ~w(gemini-3.8-live gemini-3.8-live-extended-thinking gemini-4-live)
 
     with true <- is_integer(input) and is_integer(output),
          true <- is_integer(thoughts) and thoughts >= 0,
          true <-
-           gemini_38? or usage["totalTokenCount"] == input + output or
+           itemized_live? or usage["totalTokenCount"] == input + output or
              (thoughts == 0 and is_nil(usage["totalTokenCount"])),
          true <- usage["toolUsePromptTokenCount"] in [nil, 0],
          {:ok, text_in, audio_in} <- modality_counts(usage["promptTokensDetails"], input),
          itemized = text_in + audio_in,
-         true <- itemized == input or (gemini_38? and itemized > 0 and itemized < input),
+         true <- itemized == input or (itemized_live? and itemized > 0 and itemized < input),
          {:ok, text_out, audio_out} <- modality_counts(usage["responseTokensDetails"], output),
          true <- text_out + audio_out == output,
          {:ok, ^cached, 0} <- modality_counts(usage["cacheTokensDetails"], cached) do

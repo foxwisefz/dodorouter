@@ -29,7 +29,7 @@ defmodule DodoRouter.Traces.Tools do
          "type" => "string",
          "enum" => ~w(minimal low medium high),
          "description" =>
-           "Omit on gemini-3.8-live. Extended Thinking supports low, medium and high."
+           "gemini-4-live supports all four levels. Omit on gemini-3.8-live. Extended Thinking supports low, medium and high."
        },
        "tool_mode" => %{
          "type" => "string",

@@ -152,13 +152,16 @@ defmodule DodoRouter.Proxy.GeminiReplay do
     input = text(content["inputTranscription"] || content["input_transcription"])
     output = text(content["outputTranscription"] || content["output_transcription"])
 
+    {timeline, complete?, output} =
+      GeminiLiveTimeline.interaction(state.timeline, content, output)
+
     transcript =
       state.transcript
       |> VoiceTranscript.append("input", input)
       |> VoiceTranscript.append("output", output)
 
     timeline =
-      state.timeline
+      timeline
       |> GeminiLiveTimeline.received_tools(msg, at)
       |> GeminiLiveTimeline.received(content, input, output, at)
 
@@ -187,13 +190,8 @@ defmodule DodoRouter.Proxy.GeminiReplay do
           })
         end
 
-      # A completed acknowledgement can precede background reasoning and
-      # a later function call within the same interaction.
-      (content["interactionStatus"] || content["interaction_status"]) == "IN_PROGRESS" ->
-        frames(conn, rest, state)
-
       # Gemini 3.8 closes a function-only turn before generating the spoken answer.
-      state.pending_tool && (content["turnComplete"] || content["turn_complete"]) &&
+      state.pending_tool && complete? &&
         !timeline.audio? && !transcript["output"] && state.status != "interrupted" ->
         frames(conn, rest, %{
           state
@@ -202,7 +200,7 @@ defmodule DodoRouter.Proxy.GeminiReplay do
             usage: %{}
         })
 
-      content["turnComplete"] || content["turn_complete"] ->
+      complete? ->
         {events, flags} = GeminiLiveTimeline.finish(timeline, at)
         {transcript, more} = VoiceTranscript.finish(transcript)
 

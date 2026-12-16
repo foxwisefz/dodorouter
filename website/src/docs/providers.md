@@ -19,7 +19,7 @@ In **Provider connections**, add a credential for the service you want to use. T
 | Anthropic | `anthropic` | x-api-key | Claude models |
 | Anthropic (Claude Pro/Max) | `anthropic_oauth` | Bearer setup-token | Paste a token from `claude setup-token` (run the Claude Code CLI's own command); flat-rate, no per-token cost |
 | ElevenLabs | `elevenlabs` | xi-api-key | [Streaming speech, voice settings and interruption](/docs/api/speech/). Assign the connection under **Edit Router → Speech synthesis**. No chat step is needed. |
-| Google Gemini | `google` | Google API key | Gemini generation models and [Gemini Live audio through the Developer API](/docs/api/gemini-live/) using an AI Studio key |
+| Google Gemini | `google` | Google API key | Gemini generation models, `gemini-4-live` and [Gemini Live audio through the Developer API](/docs/api/gemini-live/) using an AI Studio key |
 | Groq | `groq` | Bearer | Fast inference on open models |
 | Mistral | `mistral` | Bearer | Mistral/Codestral family |
 | Cohere | `cohere` | Bearer | Command family, Cohere's v2 chat API |
