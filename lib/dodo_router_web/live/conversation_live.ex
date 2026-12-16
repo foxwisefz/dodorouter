@@ -26,15 +26,23 @@ defmodule DodoRouterWeb.ConversationLive do
           |> Enum.map(&{"#{&1.label} · #{&1.provider_slug}", &1.id})
 
         turn_keys =
-          for provider <- ~w(google openai), key <- connections, key.provider_slug == provider do
-            label = if provider == "google", do: "Google", else: "OpenAI"
+          for provider <- ~w(google openai openai-codex),
+              key <- connections,
+              key.provider_slug == provider do
+            label =
+              Map.fetch!(
+                %{"google" => "Google", "openai" => "OpenAI", "openai-codex" => "OpenAI Codex"},
+                provider
+              )
+
             {"#{label} · #{key.label}", key.id}
           end
 
         socket =
           assign(socket,
             turn_keys: turn_keys,
-            openai_ids: for(key <- connections, key.provider_slug == "openai", do: key.id),
+            openai_ids:
+              for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
             directory: directory(params),
@@ -666,7 +674,7 @@ defmodule DodoRouterWeb.ConversationLive do
           <p class="mt-2 mb-4 text-sm text-base-content/70">
             Send one saved question with the preceding conversation reconstructed from available transcripts. Later turns stay out of the replay.
           </p>
-          <p :if={@turn_keys == []}>Connect a Google or OpenAI key to replay a turn.</p>
+          <p :if={@turn_keys == []}>Connect Google, OpenAI or OpenAI Codex to replay a turn.</p>
           <.form
             :if={@turn_keys != []}
             for={@turn_form}
@@ -788,7 +796,13 @@ defmodule DodoRouterWeb.ConversationLive do
                 Total · {seconds(@voice_result.latency_ms)}
               </span>
               <span>
-                {if @voice_result[:cost_usd], do: price(@voice_result.cost_usd), else: "Cost unknown"}
+                <%= if @voice_result[:provider_key_slug] == "openai-codex" do %>
+                  Codex plan<span :if={@voice_result[:list_cost_usd]}> · {price(@voice_result.list_cost_usd)} at API rates</span>
+                <% else %>
+                  {if @voice_result[:cost_usd],
+                    do: price(@voice_result.cost_usd),
+                    else: "Cost unknown"}
+                <% end %>
               </span>
               <.link
                 :if={@voice_result[:log_id]}

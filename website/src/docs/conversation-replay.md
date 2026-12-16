@@ -41,7 +41,7 @@ Choose **Batch replay** and search by router, session ID or session name. Use th
 
 ## Replay one Gemini Live turn
 
-Would a lower thinking level get the first sentence out sooner? Open **Replay one voice turn** on the conversation timeline or call `replay_voice_turn` over [MCP](/docs/agent-access/). Choose an original Gemini Live request with a complete saved 16 kHz microphone clip. Use its log ID from `get_session_timeline` and a Google or OpenAI connection you own. Each start makes a **paid** provider call.
+Would a lower thinking level get the first sentence out sooner? Open **Replay one voice turn** on the conversation timeline or call `replay_voice_turn` over [MCP](/docs/agent-access/). Choose an original Gemini Live request with a complete saved 16 kHz microphone clip. Use its log ID from `get_session_timeline` and a Google, OpenAI API or OpenAI Codex connection you own. Each start uses provider quota and may incur charges.
 
 ```json
 {
@@ -69,7 +69,7 @@ Keep the session and log IDs fixed and run `replay_voice_turn` again. Check that
 {
   "session_id": "kids-bedtime",
   "log_id": "<same original turn UUID>",
-  "provider_key_id": "<OpenAI connection UUID>",
+  "provider_key_id": "<OpenAI API or Codex connection UUID>",
   "model": "gpt-realtime-2.1",
   "voice": "marin",
   "system_prompt": "Begin the story with a single short sentence.",
@@ -77,7 +77,7 @@ Keep the session and log IDs fixed and run `replay_voice_turn` again. Check that
 }
 ```
 
-The destination comes from the connection. DodoRouter converts 16 kHz microphone audio to 24 kHz, streams it at the original pace, then commits the clip as one question. It translates earlier transcripts, function exchanges, system instructions and function declarations. Gemini generation settings, built-in tools and tool policies do not transfer. Omit `setup` and `thinking_level`. The optional OpenAI `voice` defaults to `marin`.
+The destination comes from the connection. For OpenAI Codex, select the existing OAuth connection. DodoRouter refreshes its token when needed and uses the OpenAI Realtime endpoint. Account access can vary. For plan connections compare `list_cost_usd` at API rates instead of the zero marginal cost recorded by DodoRouter. DodoRouter converts 16 kHz microphone audio to 24 kHz, streams it at the original pace, then commits the clip as one question. It translates earlier transcripts, function exchanges, system instructions and function declarations. Gemini generation settings, built-in tools and tool policies do not transfer. Omit `setup` and `thinking_level`. The optional OpenAI `voice` defaults to `marin`.
 
 Use the same tool mode on both runs. Compare the reply WAV, transcript, time to first audio and estimated cost. OpenAI uses the clip boundary while Gemini can use voice activity detection, so timing includes differences in how each provider decides speech has ended. OpenAI input transcription is off. Use the source log for the original question text. The source must be a saved Gemini Live microphone turn. OpenAI Realtime proxy sessions do not save microphone clips.
 

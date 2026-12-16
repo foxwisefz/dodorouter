@@ -8,6 +8,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
     Logs.RequestLog,
     Models,
     Models.AudioCost,
+    OpenAICodexOAuth,
     Providers,
     Repo,
     Routers.Router
@@ -38,11 +39,12 @@ defmodule DodoRouter.Traces.VoiceReplay do
     with true <-
            is_binary(model) and byte_size(model) <= 255,
          {:ok, key_id} <- Ecto.UUID.cast(args["provider_key_id"]),
-         %{provider_slug: provider} = key <- Providers.get_provider_key(scope.user, key_id),
+         %{provider_slug: slug} = key <- Providers.get_provider_key(scope.user, key_id),
+         provider = if(slug == "openai-codex", do: "openai", else: slug),
          protocol when protocol in [:gemini, :openai] <- Realtime.protocol(provider, model),
          {:ok, source} <- VoiceSource.load(scope, args["session_id"], args["log_id"], allowed),
          {:ok, setup, mode, history, warnings} <- configure(protocol, source, args),
-         secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(key) do
+         secret when is_binary(secret) and secret != "" <- bearer(key) do
       run =
         Repo.insert!(%__MODULE__{
           source_log_id: source.log.id,
@@ -54,7 +56,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
         })
 
       case Task.Supervisor.start_child(DodoRouter.EvaluationTaskSupervisor, fn ->
-             execute(run, %{source | history: history}, setup, key.id, secret)
+             execute(run, %{source | history: history}, setup, {key.id, slug}, secret)
            end) do
         {:ok, _} -> {:ok, %{replay_id: run.id, status: "running", warnings: run.warnings}}
         _ -> fail(run, "Could not start replay.")
@@ -65,9 +67,26 @@ defmodule DodoRouter.Traces.VoiceReplay do
 
       _ ->
         {:error,
-         "Choose Gemini Live with a Google connection or GPT Realtime with an OpenAI connection you own."}
+         "Choose Gemini Live with a Google connection or GPT Realtime with an OpenAI or Codex connection you own."}
     end
   end
+
+  # The Codex text adapter expects encoded credentials. Realtime takes only
+  # the current bearer, including when the OAuth helper refreshes it.
+  defp bearer(%{provider_slug: "openai-codex"} = key) do
+    raw = Providers.get_raw_api_key(key)
+
+    with {:ok, %{"access" => access}} when is_binary(access) <-
+           OpenAICodexOAuth.decode_credentials(raw),
+         {:ok, token, _} when is_binary(token) and token != "" <-
+           OpenAICodexOAuth.ensure_access_token(key, raw) do
+      token
+    else
+      _ -> {:error, "Reconnect the Codex account before replaying voice."}
+    end
+  end
+
+  defp bearer(key), do: Providers.resolve_api_key(key)
 
   defp configure(:openai, source, args), do: OpenAIVoiceConfig.build(source, args)
 
@@ -133,6 +152,10 @@ defmodule DodoRouter.Traces.VoiceReplay do
                  turn_status: body["status"],
                  latency_ms: log.latency_ms,
                  ttfb_ms: log.ttfb_ms,
+                 list_cost_usd: log.list_cost_usd && Decimal.to_float(log.list_cost_usd),
+                 provider_key_slug:
+                   get_in(List.first(log.attempted_steps) || %{}, ["provider_key_slug"]) ||
+                     run.provider,
                  cost_usd: log.estimated_cost_usd && Decimal.to_float(log.estimated_cost_usd),
                  truncation_flags: log.truncation_flags
                })}
@@ -206,14 +229,14 @@ defmodule DodoRouter.Traces.VoiceReplay do
     end
   end
 
-  defp execute(run, source, setup, key_id, secret) do
+  defp execute(run, source, setup, connection, secret) do
     default = if run.provider == "openai", do: &OpenAIReplay.run/6, else: &GeminiReplay.run/6
     driver = Application.get_env(:dodo_router, :voice_replay_driver, default)
     # Per-run state for repeated calls with identical arguments.
     Process.put(:recorded_tools, source.tools)
 
     case driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1)) do
-      {:ok, result} -> save(run, source, setup, key_id, result)
+      {:ok, result} -> save(run, source, setup, connection, result)
       {:error, reason} when is_binary(reason) -> fail(run, reason)
       _ -> fail(run, "Voice replay failed.")
     end
@@ -329,7 +352,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
     end)
   end
 
-  defp save(run, source, setup, key_id, result) do
+  defp save(run, source, setup, {key_id, slug}, result) do
     usage = result.usage
     segments = Map.get(result, :usage_segments, [usage])
 
@@ -365,7 +388,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
           tool_mode: run.tool_mode
         }),
       response_body: Jason.encode!(summary),
-      estimated_cost_usd: cost,
+      estimated_cost_usd: if(slug == "openai-codex", do: Decimal.new(0), else: cost),
       list_cost_usd: cost,
       prompt_tokens: usage["promptTokenCount"] || usage["input_tokens"],
       completion_tokens: usage["responseTokenCount"] || usage["output_tokens"],
@@ -382,6 +405,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
         %{
           provider: run.provider,
           provider_key_id: key_id,
+          provider_key_slug: slug,
           model: run.model,
           position: 0,
           status: "success",

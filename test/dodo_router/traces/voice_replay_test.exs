@@ -339,4 +339,21 @@ defmodule DodoRouter.Traces.VoiceReplayTest do
     assert {:ok, {:audio, ^wav, _}, _} =
              Tools.call(p, "get_audio", %{"id" => result.log_id, "side" => "output"})
   end
+
+  test "invalid Codex credentials are never forwarded as bearer tokens", %{
+    args: args,
+    p: p,
+    user: user
+  } do
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai-codex"})
+
+    args =
+      args
+      |> Map.delete("thinking_level")
+      |> Map.merge(%{"provider_key_id" => key.id, "model" => "gpt-realtime-2.1"})
+
+    assert {:error, reason} = Tools.call(p, "replay_voice_turn", args)
+    assert reason =~ "Reconnect"
+    refute_received {:started, _, _, _}
+  end
 end

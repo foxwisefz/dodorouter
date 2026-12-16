@@ -33,6 +33,8 @@ In **Provider connections**, add a credential for the service you want to use. T
 
 ## Choose a provider for Responses clients
 
+For [single-turn voice replay](/docs/conversation-replay/#compare-the-same-question-on-openai-realtime), an OpenAI Codex connection can also target OpenAI Realtime when the account has access. This applies to replay only. The native Realtime proxy still uses an OpenAI API key.
+
 For Codex sessions that use native Responses input items such as `additional_tools`, choose a routing step that supports that format. The OpenAI Codex adapter preserves native tool history, the client's `reasoning` object and explicit `parallel_tool_calls` setting. It also collects arguments when the provider sends them in a completion event. Some native items require a Responses-format step. [Typed input items](/docs/api/responses/#typed-input-items).
 
 ## Context limits and usage

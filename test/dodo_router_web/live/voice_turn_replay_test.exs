@@ -176,8 +176,17 @@ defmodule DodoRouterWeb.VoiceTurnReplayTest do
     key =
       ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "openai", label: "Studio"})
 
+    codex =
+      ProvidersFixtures.provider_key_fixture(ctx.user, %{
+        provider_slug: "openai-codex",
+        label: "Codex Key 1"
+      })
+
     turn(ctx.router, "gemini-4-live", "saved")
     {:ok, view, _} = live(ctx.conn, ~p"/sessions/mic/timeline")
+    assert has_element?(view, "#voice-turn-form option[value='#{codex.id}']", "Codex Key 1")
+    view |> form("#voice-turn-form", turn: %{provider_key_id: codex.id}) |> render_change()
+    assert has_element?(view, "#voice-turn-form input[value='gpt-realtime-2.1']")
     assert has_element?(view, "#voice-turn-form option[value='#{key.id}']", "OpenAI")
     refute has_element?(view, "#live-trial-form option[value='#{key.id}']")
     view |> form("#voice-turn-form", turn: %{provider_key_id: key.id}) |> render_change()

@@ -82,9 +82,27 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
   end
 
   test "MCP replays an owned Gemini recording through the OpenAI socket and retrieves its WAV" do
+    replay_through_socket("openai", "test-api-key")
+  end
+
+  test "Codex OAuth sends only the access token to Realtime and keeps the connection identity" do
+    replay_through_socket("openai-codex", "codex-access")
+  end
+
+  defp replay_through_socket(slug, bearer) do
     user = AccountsFixtures.user_fixture()
     {router, _} = RoutersFixtures.router_fixture(user)
-    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: slug})
+
+    if slug == "openai-codex" do
+      credentials =
+        DodoRouter.OpenAICodexOAuth.encode_credentials(%{
+          "access_token" => bearer,
+          "refresh_token" => "never-send-refresh"
+        })
+
+      ProvidersFixtures.seed_secrets_cache(user.id, key.key_ref, credentials)
+    end
 
     principal =
       Principal.from_oauth(
@@ -152,6 +170,8 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
              })
 
     assert_receive {:log_created, %{request_id: ^id, final_provider: "openai"}}, 3000
+    expected = "Bearer " <> bearer
+    assert_received {:key, "model=gpt-realtime", [^expected]}
     assert_received %{"type" => "conversation.item.create", "item" => @history}
 
     assert_received %{
@@ -172,6 +192,10 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
             )
       end)
 
+    saved = Repo.get!(DodoRouter.Logs.RequestLog, result.log_id)
+    assert hd(saved.attempted_steps)["provider_key_slug"] == slug
+    refute saved.request_body =~ "never-send-refresh"
+    if slug == "openai-codex", do: assert(result.cost_usd == 0)
     assert result.usage["total_tokens"] == 16
     assert result.transcript["output"] == "answer"
 
