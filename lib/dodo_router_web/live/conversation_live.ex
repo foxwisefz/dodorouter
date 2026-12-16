@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Providers, Routers}
-  alias DodoRouter.Traces.{Experiment, Timeline}
+  alias DodoRouter.Traces.{Experiment, Timeline, VoiceReplay}
 
   @impl true
   def mount(%{"session_id" => id} = params, _, socket) do
@@ -36,6 +36,11 @@ defmodule DodoRouterWeb.ConversationLive do
             keys: keys,
             voice_keys: for(k <- connections, k.provider_slug == "google", do: {k.label, k.id}),
             voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
+            turn_open: false,
+            voice_run: nil,
+            voice_result: nil,
+            voice_error: nil,
+            turn_form: nil,
             changed: false,
             running: false,
             focus: if(params["focus"] == "interruptions", do: "interruptions"),
@@ -86,7 +91,22 @@ defmodule DodoRouterWeb.ConversationLive do
 
     mic = Enum.find(t.events, &(&1.name == "audio.input" and &1[:audio_url]))
 
+    turns = voice_turns(t.events)
+    selected = socket.assigns.turn_form && socket.assigns.turn_form[:log_id].value
+
+    turn_form =
+      if Enum.any?(turns, &(&1.log_id == selected)) do
+        socket.assigns.turn_form
+      else
+        case turns do
+          [] -> nil
+          [first | _] -> to_form(%{"log_id" => first.log_id, "model" => first.model}, as: :turn)
+        end
+      end
+
     assign(socket,
+      voice_turns: turns,
+      turn_form: turn_form,
       trace: %{
         t
         | events: Enum.map(t.events, &Map.put(&1, :interruption, Timeline.interruption?(&1)))
@@ -98,7 +118,51 @@ defmodule DodoRouterWeb.ConversationLive do
     )
   end
 
+  defp voice_turns(events) do
+    models =
+      for %{
+            name: "request",
+            log_id: id,
+            attributes: %{"provider" => "google", "call_type" => "realtime"}
+          } = e <-
+            events,
+          not Map.has_key?(e, :event_id),
+          into: %{},
+          do: {id, e.label}
+
+    transcripts =
+      events
+      |> Enum.filter(&(&1.name == "input_transcript" and not Map.has_key?(&1, :event_id)))
+      |> Enum.group_by(& &1.log_id, & &1.label)
+
+    for %{name: "audio.input", status: "saved", audio_url: _, log_id: id} = e <- events,
+        model = models[id] do
+      prompt =
+        case Map.get(transcripts, id, []) do
+          [] -> "Microphone · #{seconds(e.duration_ms)}"
+          chunks -> chunks |> Enum.join("") |> String.slice(0, 96)
+        end
+
+      %{log_id: id, model: model, label: "#{timecode(e.offset_ms)} · #{prompt} · #{e.router}"}
+    end
+  end
+
   @impl true
+  def handle_info({:poll_voice, id}, %{assigns: %{voice_run: id}} = socket) when is_binary(id) do
+    case VoiceReplay.get(socket.assigns.current_scope, socket.assigns.router_ids, id) do
+      {:ok, %{status: status}} when status in ["running", "waiting_for_tools"] ->
+        Process.send_after(self(), {:poll_voice, id}, 1000)
+        {:noreply, socket}
+
+      {:ok, result} ->
+        {:noreply,
+         assign(socket, voice_run: nil, voice_result: result, voice_error: result[:error])}
+
+      {:error, reason} ->
+        {:noreply, assign(socket, voice_run: nil, voice_error: reason)}
+    end
+  end
+
   def handle_info({:trace_events, id}, socket), do: changed(socket, id)
   def handle_info({:log_created, %{session_id: id}}, socket), do: changed(socket, id)
   def handle_info(_, socket), do: {:noreply, socket}
@@ -110,6 +174,61 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   @impl true
+  def handle_event("configure_turn", %{"turn" => params}, %{assigns: %{voice_run: nil}} = socket)
+      when is_map(params) do
+    %{turn_form: form, voice_turns: turns} = socket.assigns
+
+    with %{} = previous <- Enum.find(turns, &(&1.log_id == form[:log_id].value)),
+         %{} = selected <- Enum.find(turns, &(&1.log_id == params["log_id"])) do
+      params =
+        if previous != selected and params["model"] == previous.model,
+          do: Map.put(params, "model", selected.model),
+          else: params
+
+      {:noreply,
+       assign(socket,
+         turn_form: to_form(params, as: :turn),
+         turn_open: true,
+         voice_error: nil,
+         voice_result: nil
+       )}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("configure_turn", _, socket), do: {:noreply, socket}
+
+  def handle_event("replay_turn", %{"turn" => params}, %{assigns: %{voice_run: nil}} = socket)
+      when is_map(params) do
+    %{current_scope: scope, session_id: session, router_ids: ids, voice_turns: turns} =
+      socket.assigns
+
+    socket =
+      assign(socket, turn_form: to_form(params, as: :turn), voice_result: nil, voice_error: nil)
+
+    with true <- Enum.any?(turns, &(&1.log_id == params["log_id"])),
+         true <- params["tool_mode"] in ["recorded", "disabled"],
+         {:ok, setup} <- turn_setup(params["setup"]),
+         args =
+           params
+           |> Map.take(~w(log_id model provider_key_id thinking_level tool_mode system_prompt))
+           |> Map.reject(fn {_, v} -> v == "" end)
+           |> Map.merge(%{"session_id" => session, "setup" => setup}),
+         {:ok, %{replay_id: id}} <- VoiceReplay.start(scope, ids, args) do
+      Process.send_after(self(), {:poll_voice, id}, 500)
+      {:noreply, assign(socket, voice_run: id)}
+    else
+      false ->
+        {:noreply, assign(socket, voice_error: "Choose a saved microphone turn and a tool mode.")}
+
+      {:error, message} ->
+        {:noreply, assign(socket, voice_error: message)}
+    end
+  end
+
+  def handle_event("replay_turn", _, socket), do: {:noreply, socket}
+
   def handle_event("fork_here", %{"ms" => ms}, %{assigns: %{running: false}} = socket)
       when is_integer(ms) and ms >= 0 do
     selected =
@@ -190,6 +309,15 @@ defmodule DodoRouterWeb.ConversationLive do
          "Fork stopped. Check Logs for any completed requests before retrying."
        )}
 
+  defp turn_setup(value) when value in [nil, ""], do: {:ok, %{}}
+
+  defp turn_setup(value) do
+    case is_binary(value) && Jason.decode(value) do
+      {:ok, map} when is_map(map) -> {:ok, map}
+      _ -> {:error, "Enter a JSON object for Gemini setup or leave it blank."}
+    end
+  end
+
   defp timecode(ms) do
     minutes = Integer.to_string(div(ms, 60_000)) |> String.pad_leading(2, "0")
     seconds = Integer.to_string(rem(div(ms, 1000), 60)) |> String.pad_leading(2, "0")
@@ -234,7 +362,7 @@ defmodule DodoRouterWeb.ConversationLive do
               <.local_time id="trace-start" datetime={@trace.started_at} format="datetime" />
               · {Enum.join(@trace.routers, " · ")}
               <span :if={@heading != @session_id} class="font-mono text-xs break-all">
-                 ·  {@session_id}
+                · {@session_id}
               </span>
             </p>
           </div>
@@ -488,6 +616,154 @@ defmodule DodoRouterWeb.ConversationLive do
             </div>
           </div>
         </section>
+        <details
+          :if={@turn_form}
+          id="voice-turn-panel"
+          open={@turn_open or @voice_run != nil or @voice_result != nil or @voice_error != nil}
+          class="rounded-2xl bg-base-100 border border-base-300 p-5 open:border-primary/40"
+        >
+          <summary class="cursor-pointer font-semibold">
+            Replay one Gemini Live turn
+            <span class="ml-2 text-xs font-normal text-base-content/60">
+              {length(@voice_turns)} available
+            </span>
+          </summary>
+          <p class="mt-2 mb-4 text-sm text-base-content/70">
+            Send one saved question with the preceding conversation reconstructed from available transcripts. Later turns stay out of the replay.
+          </p>
+          <p :if={@voice_keys == []}>Connect a Google model key to replay a turn.</p>
+          <.form
+            :if={@voice_keys != []}
+            for={@turn_form}
+            phx-change="configure_turn"
+            phx-submit="replay_turn"
+            id="voice-turn-form"
+          >
+            <fieldset disabled={@voice_run != nil} class="grid gap-x-4 gap-y-2 sm:grid-cols-2 min-w-0">
+              <div class="sm:col-span-2 min-w-0">
+                <.input
+                  field={@turn_form[:log_id]}
+                  type="select"
+                  label="Recorded question"
+                  options={Enum.map(@voice_turns, &{&1.label, &1.log_id})}
+                  required
+                />
+                <audio
+                  :if={Enum.any?(@voice_turns, &(&1.log_id == @turn_form[:log_id].value))}
+                  id={"voice-question-#{@turn_form[:log_id].value}"}
+                  aria-label="Recorded question"
+                  class="h-9 w-full mt-2"
+                  controls
+                  preload="none"
+                  src={~p"/logs/#{@turn_form[:log_id].value}/audio/input"}
+                />
+              </div>
+              <.input
+                field={@turn_form[:provider_key_id]}
+                type="select"
+                label="Google connection"
+                options={@voice_keys}
+                required
+              />
+              <.input field={@turn_form[:model]} label="Gemini Live model ID" required />
+              <.input
+                field={@turn_form[:thinking_level]}
+                type="select"
+                label="Thinking level"
+                options={[
+                  {"Keep setup", ""},
+                  {"Minimal", "minimal"},
+                  {"Low", "low"},
+                  {"Medium", "medium"},
+                  {"High", "high"}
+                ]}
+              />
+              <.input
+                field={@turn_form[:tool_mode]}
+                type="select"
+                label="Tools"
+                options={[{"Use recorded results", "recorded"}, {"Disable tools", "disabled"}]}
+              />
+              <div class="sm:col-span-2">
+                <.input
+                  type="textarea"
+                  field={@turn_form[:system_prompt]}
+                  label="System instructions"
+                  rows="2"
+                  placeholder="Keep the recorded instructions"
+                />
+                <details class="mt-2 text-sm" open={@voice_error != nil}>
+                  <summary class="cursor-pointer font-medium">Advanced setup</summary>
+                  <.input
+                    type="textarea"
+                    field={@turn_form[:setup]}
+                    label="Gemini setup overrides (JSON)"
+                    rows="3"
+                    placeholder={~s({"generationConfig":{"temperature":0.5}})}
+                  />
+                </details>
+              </div>
+              <div class="mt-2 flex flex-wrap items-center gap-3 sm:col-span-2">
+                <button
+                  class="btn btn-primary btn-sm"
+                  type="submit"
+                  id="run-voice-turn"
+                  phx-disable-with="Starting…"
+                >
+                  <span :if={@voice_run} class="loading loading-spinner loading-xs"></span>
+                  {if @voice_run, do: "Replaying…", else: "Run paid replay"}
+                </button>
+                <span class="text-xs text-base-content/65">Google may charge for this turn.</span>
+              </div>
+            </fieldset>
+          </.form>
+          <p :if={@voice_error} id="voice-turn-error" role="alert" class="mt-3 text-sm text-error">
+            {@voice_error}
+          </p>
+          <div
+            :if={@voice_result}
+            id="voice-turn-result"
+            class="mt-4 rounded-xl bg-base-200 p-4 space-y-2 text-sm"
+            role="status"
+          >
+            <div class="flex flex-wrap items-center gap-3 tabular-nums">
+              <strong>Replay · {@voice_result.status}</strong>
+              <span :if={@voice_result[:ttfb_ms]}>
+                First audio · {seconds(@voice_result.ttfb_ms)}
+              </span>
+              <span :if={@voice_result[:latency_ms]}>
+                Total · {seconds(@voice_result.latency_ms)}
+              </span>
+              <span>
+                {if @voice_result[:cost_usd], do: price(@voice_result.cost_usd), else: "Cost unknown"}
+              </span>
+              <.link
+                :if={@voice_result[:log_id]}
+                class="ml-auto link link-primary"
+                navigate={~p"/logs/#{@voice_result.log_id}"}
+              >
+                Open replay log
+              </.link>
+            </div>
+            <audio
+              :if={@voice_result[:log_id] && @voice_result[:audio] in ["saved", "partial"]}
+              aria-label="Replay answer"
+              class="h-9 w-full"
+              controls
+              preload="none"
+              src={~p"/logs/#{@voice_result.log_id}/audio/output"}
+            />
+            <p :if={@voice_result[:audio] == "partial"} class="text-xs">
+              Only part of the answer was recorded.
+            </p>
+            <p :for={warning <- @voice_result[:warnings] || []} class="text-base-content/70">
+              {warning}
+            </p>
+            <p class="break-words whitespace-pre-wrap">
+              {get_in(@voice_result, [:transcript, "output"])}
+            </p>
+          </div>
+        </details>
         <details
           :if={@microphone && !@trace.truncated}
           id="voice-trial"

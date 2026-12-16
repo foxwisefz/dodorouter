@@ -69,6 +69,8 @@ The log page also shows a **Context breakdown**: input tokens bucketed by what t
 
 For a voice turn that used tools, open **Trace → You sent** for tool definitions and calling options. Expand **Recorded turn summary** for the calls and results. In a Gemini Live session, expand a tool event in **Conversation** or **Event timeline** to see its details.
 
+To test one question, open the conversation timeline and expand **Replay one Gemini Live turn**. Preview the saved microphone clip, choose a Google connection and model, then edit thinking level, instructions or setup JSON. Use recorded tools or disable them. Each run makes a paid call. Listen to the new reply and check its transcript, timing, cost and linked log. [Replay setup and live tools via MCP](/docs/conversation-replay/#replay-one-gemini-live-turn).
+
 For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. In the session view, expand **System prompt** before the first turn or where the prompt changes. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
 
 For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation** for the answer and linked sources. **Trace** shows declared tools, tool choice, calls, URL citations, fetch counts and saved stream events. The conversation timeline places tool calls at response completion when individual execution times are unknown.
