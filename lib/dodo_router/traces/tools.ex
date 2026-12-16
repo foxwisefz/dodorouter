@@ -14,7 +14,7 @@ defmodule DodoRouter.Traces.Tools do
   @uuid %{"type" => "string", "format" => "uuid"}
   @tools [
     {"replay_voice_turn", "Replay one recorded voice question",
-     "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI key and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
+     "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
      @voice_write, ~w(session_id log_id provider_key_id model),
      %{
        "session_id" => @id,
@@ -49,7 +49,7 @@ defmodule DodoRouter.Traces.Tools do
        }
      }},
     {"get_voice_replay", "Read a voice experiment",
-     "Poll by replay_id. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     "Poll by replay_id. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
     {"submit_voice_tool_results", "Respond to a live voice experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",
