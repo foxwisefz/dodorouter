@@ -101,6 +101,9 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `replay_voice_turn` | Send one saved microphone turn to Gemini Live with earlier context and setup overrides. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
+| `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
@@ -142,6 +145,16 @@ For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `
 Use `offset` and `limit` for event lists. The default is 50 and the maximum is 100. Continue from `next_offset` until null. A `truncated` trace is incomplete. The timeline shows event names, IDs and times. To inspect transcripts, tool arguments or application attributes, also grant `logs:read_bodies`. Use an event’s router slug and log ID with `get_log` or `get_audio`.
 
 To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
+
+### Replay a Gemini Live question
+
+[Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
+
+With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, Google `provider_key_id` and Live `model`. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
+
+Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_tools` with an isolated backend. Validate each call, then send `submit_voice_tool_results` with `replay_id`, current `round_id` and `results` containing one `{id, response}` per call (object responses, 64 KiB total, 30 seconds). Never automatically retry a paid start or an application action.
+
+On completion compare transcript, first audio (`ttfb_ms`), latency, usage and estimated cost. Null cost means unknown. For generated audio call `get_audio` with the returned router, new log ID as `id` and `side: "output"`. Check for partial audio. Device playback still requires application evidence.
 
 ### Investigate an application policy
 

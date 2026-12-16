@@ -1,0 +1,333 @@
+defmodule DodoRouter.Traces.VoiceReplay do
+  @moduledoc "A single supervised Gemini turn. Only persisted results and outstanding tool rounds cross processes."
+  use Ecto.Schema
+  import Ecto.Query
+
+  alias DodoRouter.{
+    Logs,
+    Logs.RequestLog,
+    Models,
+    Models.AudioCost,
+    Providers,
+    Repo,
+    Routers.Router
+  }
+
+  alias DodoRouter.Proxy.{GeminiReplay, Realtime}
+  alias DodoRouter.Traces.{VoiceConfig, VoiceSource}
+
+  @tool_timeout_ms 30_000
+  @primary_key {:id, :binary_id, autogenerate: true}
+  schema "voice_replays" do
+    field :source_log_id, :binary_id
+    field :model, :string
+    field :status, :string
+    field :tool_mode, :string
+    field :warnings, {:array, :string}
+    field :error, :string
+    field :round_id, :binary_id
+    field :calls, {:array, :map}, redact: true
+    field :results, {:array, :map}, redact: true
+    timestamps(type: :utc_datetime_usec)
+  end
+
+  def start(scope, allowed, args) do
+    model = args["model"]
+
+    with true <-
+           is_binary(model) and byte_size(model) <= 255 and
+             Realtime.protocol("google", model) == :gemini,
+         {:ok, key_id} <- Ecto.UUID.cast(args["provider_key_id"]),
+         %{provider_slug: "google"} = key <- Providers.get_provider_key(scope.user, key_id),
+         {:ok, source} <- VoiceSource.load(scope, args["session_id"], args["log_id"], allowed),
+         {:ok, setup, mode} <- VoiceConfig.build(source, args),
+         secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(key) do
+      run =
+        Repo.insert!(%__MODULE__{
+          source_log_id: source.log.id,
+          status: "running",
+          tool_mode: mode,
+          model: model,
+          warnings: source.warnings
+        })
+
+      case Task.Supervisor.start_child(DodoRouter.EvaluationTaskSupervisor, fn ->
+             execute(run, source, setup, key.id, secret)
+           end) do
+        {:ok, _} -> {:ok, %{replay_id: run.id, status: "running", warnings: run.warnings}}
+        _ -> fail(run, "Could not start replay.")
+      end
+    else
+      {:error, message} when is_binary(message) -> {:error, message}
+      _ -> {:error, "Choose a Gemini Live model and a Google connection you own."}
+    end
+  end
+
+  defp visible(scope, allowed, id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         {run, slug} <-
+           Repo.one(
+             from v in __MODULE__,
+               join: l in RequestLog,
+               on: l.id == v.source_log_id,
+               join: r in Router,
+               on: r.id == l.router_id,
+               where: v.id == ^uuid and r.user_id == ^scope.user.id and r.id in ^allowed,
+               select: {v, r.slug}
+           ) do
+      {:ok, run, slug}
+    else
+      _ -> {:error, "Voice replay unavailable."}
+    end
+  end
+
+  def get(scope, allowed, id) do
+    with {:ok, run, slug} <- visible(scope, allowed, id) do
+      result = %{
+        replay_id: run.id,
+        router: slug,
+        source_log_id: run.source_log_id,
+        model: run.model,
+        tool_mode: run.tool_mode,
+        status: run.status,
+        warnings: run.warnings,
+        error: run.error,
+        log_id: nil,
+        transcript: %{},
+        latency_ms: nil,
+        cost_usd: nil
+      }
+
+      cond do
+        run.status == "completed" ->
+          case Logs.get_log_by_request_id(scope.user, run.id) do
+            %RequestLog{} = log ->
+              body = Jason.decode!(log.response_body)
+
+              {:ok,
+               Map.merge(result, %{
+                 log_id: log.id,
+                 transcript: body["transcript"],
+                 usage: body["usageMetadata"],
+                 audio: get_in(body, ["audio_capture", "output"]),
+                 turn_status: body["status"],
+                 latency_ms: log.latency_ms,
+                 ttfb_ms: log.ttfb_ms,
+                 cost_usd: log.estimated_cost_usd && Decimal.to_float(log.estimated_cost_usd),
+                 truncation_flags: log.truncation_flags
+               })}
+
+            _ ->
+              {:error, "Replay log unavailable."}
+          end
+
+        run.status == "failed" ->
+          {:ok, result}
+
+        DateTime.diff(DateTime.utc_now(), run.updated_at) > 240 ->
+          {:ok,
+           %{
+             result
+             | status: "failed",
+               error: "Replay worker expired. Check logs before retrying."
+           }}
+
+        run.status == "waiting_for_tools" and
+            DateTime.diff(DateTime.utc_now(), run.updated_at, :millisecond) >= @tool_timeout_ms ->
+          {:ok, %{result | status: "failed", error: "Timed out waiting for live tool results."}}
+
+        run.status == "waiting_for_tools" ->
+          {:ok, Map.merge(result, %{calls: run.calls, round_id: run.round_id})}
+
+        true ->
+          {:ok, result}
+      end
+    end
+  end
+
+  def submit(scope, allowed, args) do
+    results = args["results"]
+    cutoff = DateTime.add(DateTime.utc_now(), -@tool_timeout_ms, :millisecond)
+
+    with {:ok, %{status: "waiting_for_tools"} = run, _} <-
+           visible(scope, allowed, args["replay_id"]),
+         true <- is_binary(run.round_id) and args["round_id"] == run.round_id,
+         true <-
+           is_list(results) and length(results) == length(run.calls) and
+             byte_size(Jason.encode!(results)) <= 65_536,
+         by_id =
+           for(
+             %{"id" => id, "response" => response} <- results,
+             is_binary(id) and is_map(response),
+             into: %{},
+             do: {id, response}
+           ),
+         true <- Enum.all?(run.calls, &Map.has_key?(by_id, &1["id"])),
+         replies = Enum.map(run.calls, &reply(&1, Map.fetch!(by_id, &1["id"]))),
+         {1, _} <-
+           Repo.update_all(
+             from(v in __MODULE__,
+               where:
+                 v.id == ^run.id and v.round_id == ^run.round_id and
+                   v.status == "waiting_for_tools" and v.updated_at > ^cutoff
+             ),
+             set: [
+               status: "running",
+               results: replies,
+               calls: nil,
+               updated_at: DateTime.utc_now()
+             ]
+           ) do
+      {:ok, %{replay_id: run.id, status: "running"}}
+    else
+      _ ->
+        {:error,
+         "Supply exactly one result per pending call ID for the current tool round (64 KiB maximum)."}
+    end
+  end
+
+  defp execute(run, source, setup, key_id, secret) do
+    driver = Application.get_env(:dodo_router, :voice_replay_driver, &GeminiReplay.run/6)
+    # Per-run state for repeated calls with identical arguments.
+    Process.put(:recorded_tools, source.tools)
+
+    case driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1)) do
+      {:ok, result} -> save(run, source, setup, key_id, result)
+      {:error, reason} when is_binary(reason) -> fail(run, reason)
+      _ -> fail(run, "Gemini Live replay failed.")
+    end
+  rescue
+    _ -> fail(run, "Voice replay failed. Check the provider and recording before retrying.")
+  end
+
+  defp tools(%{tool_mode: "disabled"}, _), do: {:error, "The model requested a disabled tool."}
+
+  defp tools(%{tool_mode: "recorded"}, calls) do
+    Enum.reduce_while(calls, {:ok, []}, fn call, {:ok, acc} ->
+      tools = Process.get(:recorded_tools)
+
+      case Enum.find_index(
+             tools,
+             &(&1.name == call["name"] and &1.args == Map.get(call, "args", %{}))
+           ) do
+        nil ->
+          {:halt,
+           {:error,
+            "No unused recorded result matches the tool name and arguments. Try live tools."}}
+
+        index ->
+          {tool, rest} = List.pop_at(tools, index)
+          Process.put(:recorded_tools, rest)
+          {:cont, {:ok, acc ++ [reply(call, tool.response)]}}
+      end
+    end)
+  end
+
+  defp tools(run, calls) do
+    ids =
+      for %{"id" => id, "name" => name} <- calls,
+          is_binary(id) and id != "" and is_binary(name),
+          do: id
+
+    if length(Enum.uniq(ids)) == length(calls) and byte_size(Jason.encode!(calls)) <= 65_536 do
+      round_id = Ecto.UUID.generate()
+      set_state(run, status: "waiting_for_tools", round_id: round_id, calls: calls, results: nil)
+      await_results(run, round_id, System.monotonic_time(:millisecond) + @tool_timeout_ms)
+    else
+      {:error, "Gemini returned invalid or oversized tool calls."}
+    end
+  end
+
+  defp reply(call, response), do: Map.put(Map.take(call, ~w(id name)), "response", response)
+
+  defp await_results(run, round_id, deadline) do
+    case Repo.one(
+           from v in __MODULE__,
+             where: v.id == ^run.id and v.round_id == ^round_id,
+             select: v.results
+         ) do
+      replies when is_list(replies) ->
+        set_state(run, results: nil, round_id: nil)
+        {:ok, replies}
+
+      _ ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(150)
+          await_results(run, round_id, deadline)
+        else
+          {:error, "Timed out waiting for live tool results."}
+        end
+    end
+  end
+
+  defp set_state(run, attrs),
+    do:
+      Repo.update_all(from(v in __MODULE__, where: v.id == ^run.id),
+        set: Keyword.put(attrs, :updated_at, DateTime.utc_now())
+      )
+
+  defp fail(run, message) do
+    set_state(run, status: "failed", error: message, round_id: nil, calls: nil, results: nil)
+    {:error, message}
+  end
+
+  defp save(run, source, setup, key_id, result) do
+    usage = result.usage
+    cost = Models.get_model_by_id("google", run.model) |> AudioCost.estimate(:gemini_live, usage)
+
+    summary = %{
+      status: result.status,
+      usageMetadata: usage,
+      transcript: result.transcript,
+      timeline: result.timeline
+    }
+
+    attrs = %{
+      router_id: source.log.router_id,
+      request_id: run.id,
+      replayed_from_id: source.log.id,
+      status: "success",
+      http_status: 200,
+      traffic_type: "conversation_fork",
+      call_type: "realtime",
+      final_provider: "google",
+      final_model: run.model,
+      session_id: "voice-replay-" <> run.id,
+      request_body:
+        Jason.encode!(%{
+          setup: setup,
+          history_items: length(source.history),
+          tool_mode: run.tool_mode
+        }),
+      response_body: Jason.encode!(summary),
+      estimated_cost_usd: cost,
+      list_cost_usd: cost,
+      prompt_tokens: usage["promptTokenCount"],
+      completion_tokens: usage["responseTokenCount"],
+      total_tokens: usage["totalTokenCount"],
+      cache_read_tokens: usage["cachedContentTokenCount"],
+      latency_ms: result.latency_ms,
+      ttfb_ms: result.ttfb_ms,
+      truncation_flags: Map.get(result, :truncation_flags, []),
+      tools_invoked:
+        Enum.uniq(for %{"type" => "tool_call", "name" => name} <- result.timeline, do: name),
+      attempted_steps: [
+        %{
+          provider: "google",
+          provider_key_id: key_id,
+          model: run.model,
+          position: 0,
+          status: "success",
+          latency_ms: result.latency_ms
+        }
+      ]
+    }
+
+    {info, clips} = result.capture
+
+    case Logs.create_voice_log(attrs, info, clips) do
+      {:ok, _} -> set_state(run, status: "completed")
+      _ -> fail(run, "Could not save the replay log.")
+    end
+  end
+end

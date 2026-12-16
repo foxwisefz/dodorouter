@@ -305,7 +305,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "get_audio",
       title: "Get a voice recording",
       description:
-        "Retrieve one saved Gemini Live or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
+        "Retrieve one saved Gemini Live, voice replay or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
       scopes: ["logs:read", "logs:read_audio"],
       schema: %{
         "type" => "object",

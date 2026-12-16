@@ -39,6 +39,48 @@ Open **Conversations → Experiments**. The most recent 25 text experiments incl
 
 Choose **Batch replay** and search by router, session ID or session name. Use the checkboxes to select up to ten requests total. Each search returns the latest 100 matches and keeps your previous selections. Review the selected request and conversation counts before running. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
 
+## Replay one Gemini Live turn
+
+Would a lower thinking level get the first sentence out sooner? Open **Replay one Gemini Live turn** on the conversation timeline or call `replay_voice_turn` over [MCP](/docs/agent-access/). Choose an original Gemini Live request with a complete saved 16 kHz microphone clip. Use its log ID from `get_session_timeline` and a Google connection you own. Each start makes a **paid** provider call.
+
+```json
+{
+  "session_id": "kids-bedtime",
+  "log_id": "<original turn UUID>",
+  "provider_key_id": "<Google connection UUID>",
+  "model": "gemini-3.1-flash-live-preview",
+  "thinking_level": "minimal",
+  "system_prompt": "Begin the story with a single short sentence.",
+  "setup": {
+    "generationConfig": {"temperature": 0.5},
+    "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 350}}
+  },
+  "tool_mode": "recorded"
+}
+```
+
+DodoRouter opens a fresh connection and sends only the selected microphone clip. It reconstructs context from up to 100 earlier Gemini Live turns (512 KiB) with the same router, session and end user. This includes available transcripts and completed function exchanges. Check `warnings` for gaps. Private model state, earlier audio and changes to the listener’s behavior cannot be reproduced.
+
+Omit overrides to reuse captured settings. The camelCase `setup` object merges recursively with [saved fields](/docs/api/gemini-live/#routing-and-logs). Lists replace the original list. Replay requests audio and both transcripts. Explicit `system_prompt` wins over setup and an empty string clears instructions. `thinking_level` replaces a recorded budget and accepts `minimal`, `low`, `medium` or `high`. Choose settings supported by the target model.
+
+### Choose how functions run
+
+- **recorded** uses each saved result from this question once, matching function name and arguments. A changed call fails the run. This is the default.
+- **disabled** removes function declarations and calling options.
+- **live** lets your MCP client route calls to an experimental backend. Only function declarations are supported. DodoRouter does not reconnect original remote tools. [Download the standalone Elixir helper](/sdk/elixir/dodo_voice_replay.ex) and call `DodoVoiceReplay.run(args, mcp, handler)`. Supply an authenticated MCP function returning `{:ok, map}` with string keys and a handler returning `{:ok, response_map}` for each allowed call.
+
+Poll `get_voice_replay` with the returned `replay_id`. When the status is `waiting_for_tools`, validate each entry in `calls` before executing it. Send one batch to `submit_voice_tool_results` within 30 seconds (64 KiB maximum). Use the current round ID and one response per call.
+
+```json
+{
+  "replay_id": "<replay UUID>",
+  "round_id": "<round UUID>",
+  "results": [{"id": "<call ID>", "response": {"story": "A tiny owl woke up."}}]
+}
+```
+
+Continue polling until `completed` or `failed`. Compare `ttfb_ms` (first audio) and `latency_ms` from microphone start, excluding connection setup. Check `turn_status`, `transcript`, `usage`, `cost_usd` (null when unknown) and `audio` (partial clips are incomplete). Call `get_audio` with the returned `router`, the new `log_id` as `id` and `side: "output"`. Use `get_log` for the recorded event timeline. Generated audio alone cannot establish what played on the device.
+
 ## Replay a voice conversation
 
 Open a complete timeline with saved microphone input. Expand **Replay microphone with Gemini Live**. Choose a Google connection, live model, optional system instructions and end-of-speech silence in milliseconds. **Run paid voice replay** sends recorded inputs over a new Playground session on the first microphone router. The browser loads up to 64 MiB of saved audio. Approximate or partial input clips are rejected.

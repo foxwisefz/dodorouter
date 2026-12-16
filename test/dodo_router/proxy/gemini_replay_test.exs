@@ -1,0 +1,129 @@
+defmodule DodoRouter.Proxy.GeminiReplayTest do
+  use ExUnit.Case, async: false
+  @behaviour WebSock
+  alias DodoRouter.Proxy.GeminiReplay
+
+  setup do
+    parent = self()
+
+    plug = fn conn, _ ->
+      send(parent, {:key, Plug.Conn.get_req_header(conn, "x-goog-api-key")})
+      WebSockAdapter.upgrade(conn, __MODULE__, parent, [])
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    old = Application.get_env(:dodo_router, :gemini_live_url)
+    Application.put_env(:dodo_router, :gemini_live_url, "ws://127.0.0.1:#{port}/live")
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:dodo_router, :gemini_live_url, old),
+        else: Application.delete_env(:dodo_router, :gemini_live_url)
+    end)
+  end
+
+  @model "gemini-3.1-flash-live-preview"
+  @call %{"id" => "new", "name" => "lookup", "args" => %{"id" => 3}}
+  @answer %{"id" => "new", "name" => "lookup", "response" => %{"result" => "ok"}}
+  @history [%{"role" => "model", "parts" => [%{"text" => "earlier"}]}]
+
+  test "initial history, explicit activity, tool roundtrip and terminal measurements" do
+    setup = %{
+      "generationConfig" => %{"thinkingConfig" => %{"thinkingLevel" => "LOW"}},
+      "realtimeInputConfig" => %{"automaticActivityDetection" => %{"disabled" => true}}
+    }
+
+    assert {:ok, result} =
+             GeminiReplay.run("example", @model, setup, @history, <<1, 2>>, fn [@call] ->
+               {:ok, [@answer]}
+             end)
+
+    assert_received {:key, ["example"]}
+    assert_received %{"setup" => sent}
+    assert sent["generationConfig"] == setup["generationConfig"]
+    assert sent["model"] == "models/" <> @model
+    assert sent["historyConfig"]["initialHistoryInClientContent"]
+    assert_received %{"clientContent" => %{"turns" => @history, "turnComplete" => true}}
+    assert_received %{"realtimeInput" => %{"activityStart" => %{}}}
+
+    assert_received %{
+      "realtimeInput" => %{"audio" => %{"data" => "AQI=", "mimeType" => "audio/pcm;rate=16000"}}
+    }
+
+    assert_received %{"realtimeInput" => %{"activityEnd" => %{}}}
+    assert_received %{"toolResponse" => %{"functionResponses" => [@answer]}}
+    assert result.usage["totalTokenCount"] == 12
+    assert result.transcript == %{"input" => "question", "output" => "answer"}
+    assert result.status == "completed"
+
+    assert {%{"output" => "saved"}, [%{wav: <<"RIFF", _::binary-size(40), 1, 2>>}]} =
+             result.capture
+
+    assert result.ttfb_ms >= 0 and result.latency_ms >= result.ttfb_ms
+
+    assert Enum.map(result.timeline, & &1["type"]) ==
+             ~w(tool_call tool_response input_transcript first_reply_audio output_transcript turn_completed)
+  end
+
+  test "automatic detection flushes audio and handles tool calls after IN_PROGRESS" do
+    assert {:error, "not recorded"} =
+             GeminiReplay.run("example", @model, %{}, [], <<1, 2>>, fn [@call] ->
+               {:error, "not recorded"}
+             end)
+
+    assert_received %{"setup" => setup}
+    refute Map.has_key?(setup, "historyConfig")
+    refute_received %{"clientContent" => _}
+    assert_received %{"realtimeInput" => %{"audioStreamEnd" => true}}
+    refute_received %{"toolResponse" => _}
+  end
+
+  @impl true
+  def init(parent), do: {:ok, parent}
+  @impl true
+  def handle_in({raw, _}, parent) do
+    msg = Jason.decode!(raw)
+    send(parent, msg)
+
+    case msg do
+      %{"setup" => _} ->
+        reply(parent, %{setupComplete: %{}})
+
+      %{"realtimeInput" => %{"audioStreamEnd" => true}} ->
+        {:push,
+         [
+           {:binary,
+            Jason.encode!(%{
+              serverContent: %{turnComplete: true, interactionStatus: "IN_PROGRESS"}
+            })},
+           {:binary, Jason.encode!(%{toolCall: %{functionCalls: [@call]}})}
+         ], parent}
+
+      %{"realtimeInput" => %{"activityEnd" => _}} ->
+        reply(parent, %{toolCall: %{functionCalls: [@call]}})
+
+      %{"toolResponse" => _} ->
+        reply(parent, %{
+          usageMetadata: %{totalTokenCount: 12},
+          serverContent: %{
+            inputTranscription: %{text: "question"},
+            outputTranscription: %{text: "answer"},
+            modelTurn: %{
+              parts: [%{inlineData: %{data: "AQI=", mimeType: "audio/pcm;rate=24000"}}]
+            },
+            turnComplete: true
+          }
+        })
+
+      _ ->
+        {:ok, parent}
+    end
+  end
+
+  defp reply(parent, data), do: {:push, {:binary, Jason.encode!(data)}, parent}
+  @impl true
+  def handle_info(_, parent), do: {:ok, parent}
+end

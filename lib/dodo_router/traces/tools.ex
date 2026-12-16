@@ -10,7 +10,52 @@ defmodule DodoRouter.Traces.Tools do
   @id %{"type" => "string", "description" => "Exact shared session ID."}
   @base Map.put(@pages, "session_id", @id)
   @read ["logs:read"]
+  @voice_write ~w(logs:read logs:read_bodies logs:read_audio evals:write)
+  @uuid %{"type" => "string", "format" => "uuid"}
   @tools [
+    {"replay_voice_turn", "Replay one Gemini Live question",
+     "Paid Gemini Live experiment. Use a Google connection and an original log_id with complete saved 16 kHz microphone input. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
+     @voice_write, ~w(session_id log_id provider_key_id model),
+     %{
+       "session_id" => @id,
+       "log_id" => @uuid,
+       "provider_key_id" => @uuid,
+       "model" => %{"type" => "string"},
+       "system_prompt" => %{
+         "type" => "string",
+         "description" => "Replace system instructions. Empty clears."
+       },
+       "thinking_level" => %{"type" => "string", "enum" => ~w(minimal low medium high)},
+       "tool_mode" => %{
+         "type" => "string",
+         "enum" => ~w(recorded live disabled),
+         "default" => "recorded"
+       },
+       "setup" => %{
+         "type" => "object",
+         "description" =>
+           "CamelCase Gemini Live setup overrides including generationConfig, realtimeInputConfig, tools (functionDeclarations), toolConfig and proactivity. Nested objects merge. Audio and transcription enabled."
+       }
+     }},
+    {"get_voice_replay", "Read a Gemini voice experiment",
+     "Poll by replay_id. Returns status, warnings and outstanding calls, or generated log_id, transcript, usage, timing and estimated cost_usd. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
+    {"submit_voice_tool_results", "Respond to a live Gemini experiment",
+     "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",
+     @voice_write, ~w(replay_id round_id results),
+     %{
+       "replay_id" => @uuid,
+       "round_id" => @uuid,
+       "results" => %{
+         "type" => "array",
+         "minItems" => 1,
+         "items" => %{
+           "type" => "object",
+           "required" => ~w(id response),
+           "properties" => %{"id" => %{"type" => "string"}, "response" => %{"type" => "object"}}
+         }
+       }
+     }},
     {"list_conversations", "List conversations",
      "Find recent conversations across authorized routers, including app-only traces. Search q by name, session ID or router. Filter by router count, failed requests, app-reported interruptions/cancellations or playback starts. Returns timing, counts and known cost_usd. Check unpriced_requests. Use next_offset for more.",
      @read, [],
@@ -38,7 +83,7 @@ defmodule DodoRouter.Traces.Tools do
      @read, ["session_id", "other_session_id"],
      %{"session_id" => @id, "other_session_id" => @id}},
     {"replay_session", "Export recorded replay",
-     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for a paid model experiment.",
+     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for paid text experiments or replay_voice_turn for Gemini Live.",
      ["logs:read", "logs:read_bodies"], ["session_id"], @base},
     {"list_experiments", "List saved experiments",
      "Newest saved text forks and application simulations available across the granted routers.",
@@ -87,7 +132,7 @@ defmodule DodoRouter.Traces.Tools do
      @read, ~w(id other_id),
      %{"id" => %{"type" => "string"}, "other_id" => %{"type" => "string"}}},
     {"fork_session", "Run a paid model experiment",
-     "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. No application actions or voice turns.",
+     "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. For voice turns use replay_voice_turn. No application actions.",
      ["logs:read", "evals:write"], ~w(session_id log_ids provider_key_id model),
      %{
        "session_id" => @id,
@@ -136,6 +181,25 @@ defmodule DodoRouter.Traces.Tools do
 
       not is_binary(q) ->
         {:error, "q must be text."}
+
+      name in ~w(replay_voice_turn get_voice_replay submit_voice_tool_results) ->
+        alias DodoRouter.Traces.VoiceReplay
+
+        result =
+          case name do
+            "replay_voice_turn" -> VoiceReplay.start(scope, ids, args)
+            "get_voice_replay" -> VoiceReplay.get(scope, ids, args["replay_id"])
+            "submit_voice_tool_results" -> VoiceReplay.submit(scope, ids, args)
+          end
+
+        with {:ok, value} <- result do
+          {:ok, value,
+           %{
+             target_type: "voice_replay",
+             target_id: value.replay_id,
+             returned_bodies: name == "get_voice_replay"
+           }}
+        end
 
       name == "compare_experiments" ->
         ApplicationRun.compare_runs(scope, ids, args["id"], args["other_id"])
