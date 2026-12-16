@@ -3,6 +3,7 @@ defmodule DodoRouter.Traces.Timeline do
   import Ecto.Query
   alias DodoRouter.{Accounts.Scope, Logs.RequestLog, Logs.VoiceClip, Repo, Routers.Router}
   alias DodoRouter.Traces.{Event, Headers}
+  alias DodoRouter.Logs.XAIResponses
 
   @max_requests 500
   @max_events 2000
@@ -39,10 +40,27 @@ defmodule DodoRouter.Traces.Timeline do
             list_cost: l.list_cost_usd,
             flags: l.truncation_flags,
             request_headers: l.request_headers,
+            xai_truncated:
+              fragment(
+                "? = 'xai' AND ((? AND octet_length(?) > 65536) OR octet_length(?) > 524288)",
+                l.final_provider,
+                ^bodies,
+                l.request_body,
+                l.response_body
+              ),
+            request_body:
+              fragment(
+                "CASE WHEN ? = 'xai' AND ? AND octet_length(?) <= 65536 THEN ? END",
+                l.final_provider,
+                ^bodies,
+                l.request_body,
+                l.request_body
+              ),
             response_body:
               fragment(
-                "CASE WHEN ? IN ('realtime','speech') AND octet_length(?) <= 524288 THEN ? END",
+                "CASE WHEN (? IN ('realtime','speech') OR ? = 'xai') AND octet_length(?) <= 524288 THEN ? END",
                 l.call_type,
+                l.final_provider,
                 l.response_body,
                 l.response_body
               )
@@ -63,7 +81,7 @@ defmodule DodoRouter.Traces.Timeline do
       truncated =
         length(logs) > @max_requests or length(app) > @max_events or
           Enum.any?(logs, fn log ->
-            "timeline_truncated" in (log.flags || []) or
+            log.xai_truncated == true or "timeline_truncated" in (log.flags || []) or
               (log.call_type == "realtime" and is_nil(log.response_body) and log.status != "error")
           end)
 
@@ -127,7 +145,7 @@ defmodule DodoRouter.Traces.Timeline do
     headers = Headers.read(l.request_headers)
 
     body =
-      case Jason.decode(l.response_body || "") do
+      case l.call_type in ["realtime", "speech"] && Jason.decode(l.response_body || "") do
         {:ok, obj} when is_map(obj) -> obj
         _ -> %{}
       end
@@ -241,7 +259,51 @@ defmodule DodoRouter.Traces.Timeline do
       end)
 
     start = Enum.reduce(timed ++ audio, base.offset_ms, fn e, acc -> min(acc, e.offset_ms) end)
-    [%{base | offset_ms: start, duration_ms: finish - start} | timed ++ audio]
+    request = %{base | offset_ms: start, duration_ms: finish - start}
+
+    case XAIResponses.read(l) do
+      nil -> [request | timed ++ audio]
+      data -> xai_events(request, data, bodies, finish)
+    end
+  end
+
+  # Output order is observable. Per-call timestamps generally are not.
+  defp xai_events(request, data, bodies, finish) do
+    evidence =
+      if bodies do
+        Map.merge(data.tools, %{
+          "citations" => Enum.map(data.citations, & &1.url),
+          "saved_stream_events" => length(data.events),
+          "stream_events_truncated" => data.events_truncated
+        })
+      else
+        %{}
+      end
+
+    attrs = request.attributes |> Map.merge(data.counters) |> Map.merge(evidence)
+
+    calls =
+      for {call, index} <- Enum.with_index(data.calls), bodies do
+        id = "#{request.id}:tool:#{index}"
+
+        %{
+          request
+          | id: id,
+            track: "tools",
+            name: call["type"],
+            label: XAIResponses.label(call),
+            parent_span_id: request.span_id,
+            span_id: id,
+            cause_id: nil,
+            offset_ms: finish,
+            duration_ms: 0,
+            status: "observed",
+            attributes:
+              Map.put(call, "timing", "observed in response, individual call time unknown")
+        }
+      end
+
+    [%{request | attributes: attrs} | calls]
   end
 
   defp timestamp(value, default) when is_binary(value) do

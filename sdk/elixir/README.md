@@ -54,3 +54,46 @@ Supply a fixture per provider invocation, including cancelled calls. The driver 
 ```
 
 Attach that array as `fixtures` in counterfactual mode. At 2,700 ms the new response arrives before the simulated interruption. Deterministic mode still delivers the original speech at 3,000 ms and needs a second pair of fixtures for the next request.
+
+## Replay one Gemini Live question with your experimental backend
+
+Copy `dodo_voice_replay.ex` into your Elixir application. This helper uses your authenticated MCP client with `logs:read`, `logs:read_bodies`, `logs:read_audio` and `evals:write`. It starts a **paid** replay with the saved microphone turn and earlier context. Run the included offline tests with `elixir sdk/elixir/dodo_voice_replay_test.exs`.
+
+Supply two functions. The MCP callback takes a tool name and a string-keyed argument map and returns the decoded result as `{:ok, map}` or `{:error, reason}`. The handler receives one model call and returns `{:ok, response_object}` or `{:error, reason}`. Both run in tasks, so pass an explicit client and an isolated experiment context. Replace the example client and backend functions with your own.
+
+```elixir
+mcp = fn tool, args -> MyMCP.call(client, tool, args) end
+
+handler = fn
+  %{"name" => "tell_story", "args" => args, "id" => id} ->
+    MyExperiment.tell_story(experiment, args, id)
+  _ ->
+    {:error, :tool_not_enabled}
+end
+
+args = %{
+  "session_id" => session_id,
+  "log_id" => question_log_id,
+  "provider_key_id" => google_connection_id,
+  "model" => live_model,
+  "thinking_level" => "low",
+  "system_prompt" => "Answer in one short sentence.",
+  "setup" => %{"generationConfig" => %{"temperature" => 0.5}}
+}
+
+case DodoVoiceReplay.run(args, mcp, handler) do
+  {:ok, result} ->
+    audio = mcp.("get_audio", %{"router" => result["router"], "id" => result["log_id"], "side" => "output"})
+    {result, audio}
+
+  {:error, {replay_id, reason}} ->
+    {reason, mcp.("get_voice_replay", %{"replay_id" => replay_id})}
+
+  {:error, reason} ->
+    {:error, reason}
+end
+```
+
+The helper sets `tool_mode` to `live`. It polls every 250 ms, runs calls in order and submits one complete batch per round ID. Keep the entire batch within 64 KiB. Its 25-second round deadline includes the submission and leaves time for network delay within the server’s 30-second window. The helper stops after 120 seconds overall. To shorten these limits, pass `poll_ms`, `round_ms` or `timeout_ms` as keyword options to `run/4`.
+
+Model calls can change across experiments. Allow only intended actions and validate arguments before passing them to your backend. Disable automatic retries for paid starts and tool submissions. A local timeout cannot undo work already started remotely. Inspect the replay ID before starting a new experiment.

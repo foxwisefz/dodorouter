@@ -8,6 +8,7 @@ defmodule DodoRouter.Proxy.FallbackChain do
 
   alias DodoRouter.Proxy.Adapter
   alias DodoRouter.Proxy.Adapter.Registry
+  alias DodoRouter.Proxy.Adapters.XAIResponses
   alias DodoRouter.Proxy.Fidelity
   alias DodoRouter.Providers
   alias DodoRouter.Routers.RoutingStep
@@ -25,7 +26,9 @@ defmodule DodoRouter.Proxy.FallbackChain do
     :client_headers,
     :fail_on_context_overflow,
     :client_format,
+    :native_request,
     :passthrough_detail,
+    native_responses: false,
     passthrough_fields: %{},
     response_passthrough: %{},
     attempted_steps: [],
@@ -78,6 +81,7 @@ defmodule DodoRouter.Proxy.FallbackChain do
       client_headers: client_headers,
       fail_on_context_overflow: fail_on_context_overflow,
       client_format: Keyword.get(opts, :client_format),
+      native_request: Keyword.get(opts, :native_request),
       passthrough_fields: Keyword.get(opts, :passthrough_request_fields, %{}),
       passthrough_detail: Keyword.get(opts, :passthrough_detail)
     }
@@ -97,7 +101,14 @@ defmodule DodoRouter.Proxy.FallbackChain do
     started_at_ms = System.system_time(:millisecond)
     {primary_count, fallback_count} = DodoRouter.Activity.get_router_counts(state.router_id)
     other_in_flight = max(0, primary_count + fallback_count - 1)
-    endpoint = endpoint_for(step)
+    # Decide once, before the first byte changes the wire state.
+    native? =
+      step.provider == "xai" and state.client_format == :responses and
+        is_map(state.native_request) and Process.get(:__chain_wire_touched__) != true
+
+    state = %{state | native_responses: native?}
+    endpoint = if native?, do: XAIResponses.endpoint(), else: endpoint_for(step)
+    request_body = if native?, do: state.native_request, else: state.request
 
     require Logger
 
@@ -138,7 +149,7 @@ defmodule DodoRouter.Proxy.FallbackChain do
           fidelity_changes: attribute(fidelity, step),
           outbound_headers: meta[:outbound_headers] || fidelity.outbound_headers,
           outbound_body: meta[:outbound_body] || outbound_body,
-          request_body: state.request,
+          request_body: request_body,
           response_body: response,
           response_headers: meta[:headers]
         }
@@ -208,8 +219,9 @@ defmodule DodoRouter.Proxy.FallbackChain do
           fidelity_changes: attribute(fidelity, step),
           outbound_headers: details[:outbound_headers] || fidelity.outbound_headers,
           outbound_body: details[:outbound_body] || outbound_body,
-          request_body: state.request,
-          response_headers: details[:headers]
+          request_body: request_body,
+          response_headers: details[:headers],
+          response_body: details[:native_response]
         }
 
         state = %{state | attempted_steps: state.attempted_steps ++ [attempt]}
@@ -225,7 +237,7 @@ defmodule DodoRouter.Proxy.FallbackChain do
 
         should_fallback =
           should_fallback?(reason, length(rest), state.fail_on_context_overflow) and
-            not audio_started?
+            not audio_started? and details[:native_responses_started] != true
 
         if should_fallback do
           broadcast_step_completed(state.router_id, step, :fallback, latency(start_time))
@@ -244,7 +256,13 @@ defmodule DodoRouter.Proxy.FallbackChain do
           end
 
           broadcast_step_completed(state.router_id, step, :error, latency(start_time))
-          %{state | status: :error, response_headers: details[:headers]}
+
+          %{
+            state
+            | status: :error,
+              response_headers: details[:headers],
+              final_response: details[:native_response]
+          }
         end
     end
   end
@@ -339,22 +357,37 @@ defmodule DodoRouter.Proxy.FallbackChain do
     # Anthropic `message_start` carries it, and there is no revising it later.
     state.on_step_start.(%{provider: step.provider, model: step.model, position: step.position})
 
-    if is_nil(api_key) do
-      {:error, :auth_error, %{status: nil, body: "Missing API key for #{step.provider}"}}
-    else
-      request =
-        state
-        |> apply_passthrough(adapter)
-        |> apply_stream_passthrough(state, adapter)
+    cond do
+      is_nil(api_key) ->
+        {:error, :auth_error, %{status: nil, body: "Missing API key for #{step.provider}"}}
 
-      with {:ok, request} <- prepare_request(request, state, adapter, step) do
+      state.native_responses ->
         if state.stream do
-          adapter.stream(request, step, api_key, state.send_chunk, state.client_headers)
+          XAIResponses.stream(
+            state.native_request,
+            step,
+            api_key,
+            state.send_chunk,
+            state.client_headers
+          )
         else
-          adapter.call(request, step, api_key, state.client_headers)
+          XAIResponses.call(state.native_request, step, api_key, state.client_headers)
         end
-        |> split_response_passthrough(state, adapter)
-      end
+
+      true ->
+        request =
+          state
+          |> apply_passthrough(adapter)
+          |> apply_stream_passthrough(state, adapter)
+
+        with {:ok, request} <- prepare_request(request, state, adapter, step) do
+          if state.stream do
+            adapter.stream(request, step, api_key, state.send_chunk, state.client_headers)
+          else
+            adapter.call(request, step, api_key, state.client_headers)
+          end
+          |> split_response_passthrough(state, adapter)
+        end
     end
   end
 

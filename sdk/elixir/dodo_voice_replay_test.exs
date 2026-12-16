@@ -1,0 +1,107 @@
+ExUnit.start()
+Code.require_file("dodo_voice_replay.ex", __DIR__)
+
+defmodule DodoVoiceReplayTest do
+  use ExUnit.Case, async: true
+
+  @args %{
+    "session_id" => "session",
+    "log_id" => "turn",
+    "provider_key_id" => "key",
+    "model" => "gemini-live",
+    "thinking_level" => "low",
+    "system_prompt" => "Be brief",
+    "setup" => %{"generationConfig" => %{"temperature" => 0.5}}
+  }
+  @call %{"name" => "tell_story", "args" => %{"topic" => "owl"}, "id" => "first"}
+  @waiting %{"status" => "waiting_for_tools", "round_id" => "one", "calls" => [@call]}
+  @done %{
+    "status" => "completed",
+    "log_id" => "candidate",
+    "transcript" => %{"output" => "Hello"}
+  }
+
+  defp bridge(replies, submit_reply \\ {:ok, %{}}) do
+    owner = self()
+    {:ok, state} = Agent.start_link(fn -> replies end)
+
+    fn
+      "replay_voice_turn", args ->
+        send(owner, {:start, args})
+        {:ok, %{"replay_id" => "run"}}
+
+      "get_voice_replay", %{"replay_id" => "run"} ->
+        Agent.get_and_update(state, fn [next | rest] -> {{:ok, next}, rest} end)
+
+      "submit_voice_tool_results", args ->
+        send(owner, {:submit, args})
+        submit_reply
+    end
+  end
+
+  test "one paid start, ordered batches, duplicate poll and a second tool round" do
+    owner = self()
+    batch = %{@waiting | "calls" => [@call, %{@call | "id" => "second"}]}
+
+    mcp =
+      bridge([
+        %{"status" => "running"},
+        batch,
+        batch,
+        %{@waiting | "round_id" => "two", "calls" => [%{@call | "id" => "third"}]},
+        @done
+      ])
+
+    handler = fn call ->
+      send(owner, {:called, call["id"]})
+      {:ok, %{"text" => call["args"]["topic"]}}
+    end
+
+    assert {:ok, @done} = DodoVoiceReplay.run(@args, mcp, handler, poll_ms: 1)
+    assert_received {:start, args}
+    assert args == Map.put(@args, "tool_mode", "live")
+
+    assert_received {:submit,
+                     %{
+                       "replay_id" => "run",
+                       "round_id" => "one",
+                       "results" => [
+                         %{"id" => "first", "response" => %{"text" => "owl"}},
+                         %{"id" => "second", "response" => %{"text" => "owl"}}
+                       ]
+                     }}
+
+    assert_received {:submit, %{"round_id" => "two", "results" => [%{"id" => "third"}]}}
+    for id <- ~w(first second third), do: assert_received({:called, ^id})
+    refute_received {:called, _}
+    refute_received {:start, _}
+    refute_received {:submit, _}
+  end
+
+  test "ambiguous submission is returned with replay ID and no retries" do
+    mcp = bridge([@waiting], {:error, :network})
+    assert {:error, {"run", :network}} = DodoVoiceReplay.run(@args, mcp, fn _ -> {:ok, %{}} end)
+    assert_received {:submit, _}
+    refute_received {:submit, _}
+  end
+
+  test "duplicate IDs are rejected before executing any tools" do
+    mcp = bridge([%{@waiting | "calls" => [@call, @call]}])
+    owner = self()
+
+    assert {:error, {"run", :invalid_round}} =
+             DodoVoiceReplay.run(@args, mcp, fn _ -> send(owner, :called) end)
+
+    refute_received :called
+    refute_received {:submit, _}
+  end
+
+  test "a stalled backend times out before submission" do
+    assert {:error, {"run", :timeout}} =
+             DodoVoiceReplay.run(@args, bridge([@waiting]), fn _ -> Process.sleep(:infinity) end,
+               round_ms: 50
+             )
+
+    refute_received {:submit, _}
+  end
+end

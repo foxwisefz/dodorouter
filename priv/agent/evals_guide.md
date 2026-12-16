@@ -66,8 +66,19 @@ all pages before running the SDK. `fork_session` sends up to ten original
 text `log_ids` to a `provider_key_id` and
 `model` with optional `system_prompt`. It bills real calls. Use only when
 authorized. Compare latency and cost against the original, keeping in mind
-the non-streaming alternative. Default `mode: "independent"` preserves recorded history and start offsets within 20 seconds. Use `mode: "stateful"` only for consecutive plain text turns. Each history must extend the preceding one with its exact assistant reply and one new user message. The candidate reply replaces the recorded one going forward. Turns run sequentially, skipping the rest after failure or the 45-second deadline. User inputs remain fixed. Give the experiment a short `name` (120 bytes maximum). Use `get_experiment` with `id` set to the returned `experiment_id` to check results without paying again. `list_experiments` supports offset and limit. Application policy and
-live voice behavior require application-side replay.
+the non-streaming alternative. Default `mode: "independent"` preserves recorded history and start offsets within 20 seconds. Use `mode: "stateful"` only for consecutive plain text turns. Each history must extend the preceding one with its exact assistant reply and one new user message. The candidate reply replaces the recorded one going forward. Turns run sequentially, skipping the rest after failure or the 45-second deadline. User inputs remain fixed. Give the experiment a short `name` (120 bytes maximum). Use `get_experiment` with `id` set to the returned `experiment_id` to check results without paying again. `list_experiments` supports offset and limit. Use application-side replay to test application policy or simulate listener reactions.
+
+### Replay a Gemini Live question
+
+With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, Google `provider_key_id` and Live `model`. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
+
+Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_tools` with an isolated backend. Validate each call, then send `submit_voice_tool_results` with `replay_id`, current `round_id` and `results` containing one `{id, response}` per call (object responses, 64 KiB total, 30 seconds). Never automatically retry a paid start or an application action.
+
+On completion compare transcript, first audio (`ttfb_ms`), latency, usage and estimated cost. Null cost means unknown. For generated audio call `get_audio` with the returned router, new log ID as `id` and `side: "output"`. Check for partial audio. Device playback still requires application evidence.
+
+Omit `thinking_level` for `gemini-3.8-live`. For `gemini-3.8-live-extended-thinking`, choose `low`, `medium` or `high`. [Google’s thinking options](https://aistudio.google.com/docs/live-api/capabilities#native-audio-output-thinking) vary by model.
+
+Gemini 3.8 can finish a tool call before speaking. The replay waits for the reply and combines usage across those completions. Inspect `usage_segments` for the individual reports. Check `warnings` for tool output tokens excluded from estimated cost because Google omitted their modality. Missing prices or incomplete usage can leave cost unknown.
 
 ### Investigate an application policy
 
@@ -117,6 +128,15 @@ the client. Only request recordings needed for the task. The result contains
 one MCP audio block (base64 WAV) and metadata. A `partial` clip may end early.
 If your client cannot process audio, say so. A transcript cannot establish
 pronunciation or voice quality.
+
+For native xAI Responses, check `get_session_timeline` for search counts and
+`get_log` with body access for `request_body.tools`, `tool_choice`, native
+`response_body.output`, URL annotations and stored `dodo_stream_events`.
+Check `dodo_stream_events_truncated` before assuming an event was absent.
+X Search can appear as a named `custom_tool_call`. Read `x_posts_fetched`
+and `x_users_fetched` in `usage.server_side_tool_usage_details`. Keep zero
+distinct from missing. Tool times on the timeline reflect response completion.
+Native requests with `input` are outside chat replay.
 
 For speech, use the `speech` request with provider `elevenlabs`.
 `response_body` reports voice, first_audio_ms, generated duration_ms, bytes,
@@ -532,6 +552,9 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `replay_voice_turn` | Send one saved microphone turn to Gemini Live with earlier context and setup overrides. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
+| `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost/tokens/latency | `logs:read` |
 | `get_session` | One session's aggregates ("this question cost $1.40") | `logs:read` |

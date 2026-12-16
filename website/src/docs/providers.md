@@ -27,7 +27,7 @@ In **Provider connections**, add a credential for the service you want to use. T
 | Moonshot / Kimi | `moonshot` | Bearer | Pay-as-you-go API |
 | Moonshot / Kimi Code | `moonshot_coding` | Bearer | Flat-rate coding subscription plan, $0 marginal cost |
 | Wafer | `wafer` | Bearer | Open models (GLM, Kimi, MiniMax, Qwen) on Wafer's serverless API; OpenAI-compatible |
-| xAI (Grok) | `xai` | Bearer | Grok family |
+| xAI (Grok) | `xai` | Bearer | Grok Chat Completions and [native Responses with X and web search](/docs/api/responses/#native-xai-search) |
 | z.ai (GLM) | `zai_standard` | Bearer | Pay-as-you-go API |
 | z.ai Coding Plan | `zai_coding` | Bearer | Flat-rate coding subscription plan, $0 marginal cost |
 

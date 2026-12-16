@@ -101,6 +101,9 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `replay_voice_turn` | Send one saved microphone turn to Gemini Live with earlier context and setup overrides. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
+| `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
@@ -143,6 +146,20 @@ Use `offset` and `limit` for event lists. The default is 50 and the maximum is 1
 
 To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
 
+### Replay a Gemini Live question
+
+[Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
+
+With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, Google `provider_key_id` and Live `model`. Vary one of `thinking_level`, `system_prompt` or camelCase `setup` at a time. Check warnings about incomplete earlier transcript or function history. The default `tool_mode` of `recorded` consumes exact name and argument matches once. Use `disabled` to remove functions.
+
+Poll `get_voice_replay` with `replay_id`. In `live` mode, handle `waiting_for_tools` with an isolated backend. Validate each call, then send `submit_voice_tool_results` with `replay_id`, current `round_id` and `results` containing one `{id, response}` per call (object responses, 64 KiB total, 30 seconds). Never automatically retry a paid start or an application action.
+
+On completion compare transcript, first audio (`ttfb_ms`), latency, usage and estimated cost. Null cost means unknown. For generated audio call `get_audio` with the returned router, new log ID as `id` and `side: "output"`. Check for partial audio. Device playback still requires application evidence.
+
+Omit `thinking_level` for `gemini-3.8-live`. For `gemini-3.8-live-extended-thinking`, choose `low`, `medium` or `high`. [Google’s thinking options](https://aistudio.google.com/docs/live-api/capabilities#native-audio-output-thinking) vary by model.
+
+Gemini 3.8 can finish a tool call before speaking. The replay waits for the reply and combines usage across those completions. Inspect `usage_segments` for the individual reports. Check `warnings` for tool output tokens excluded from estimated cost because Google omitted their modality. Missing prices or incomplete usage can leave cost unknown.
+
 ### Investigate an application policy
 
 Use `get_application_events` and `get_playback_history` to identify a failure. Check playback positions and explicit `user.repeated` markers before attributing a repeat to silence. Fetch all pages of `replay_session` with the same `source_digest`. Restart on a digest change. Reject truncated data. Coverage follows the client's router grants.
@@ -154,6 +171,8 @@ Submit `session_id`, `source_digest`, a descriptive `name`, `adapter` revision a
 Use `get_experiment` with the saved `id` for recorded versus simulated measurements. Use `compare_experiments` with `id` and `other_id` for the same source and mode. Delta is the second simulation minus the first. Report lost playback separately from timed pairs. Rank improvements alongside regressions and present simulated listener behavior as a hypothesis for real-world testing.
 
 [Run the external Elixir example](/docs/elixir-replay/).
+
+For [native xAI search](/docs/api/responses/#native-xai-search), read `x_posts_fetched` and `x_users_fetched` on timeline request attributes. With `logs:read_bodies`, inspect calls, tool definitions, tool choice and cited URLs. Use `get_log` to inspect the original output, usage and saved stream events. Timeline previews omit xAI request bodies over 64 KiB and responses over 512 KiB.
 
 ## Seeing what an agent did
 

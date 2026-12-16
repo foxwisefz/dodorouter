@@ -189,10 +189,10 @@ defmodule DodoRouter.Proxy.Adapter do
   - Google: usageMetadata.cachedContentTokenCount
   - DeepSeek: usage.prompt_cache_hit_tokens
   """
-  def extract_usage(%{"usage" => usage}) do
+  def extract_usage(%{"usage" => usage}) when is_map(usage) do
     %{
-      prompt_tokens: usage["prompt_tokens"],
-      completion_tokens: usage["completion_tokens"],
+      prompt_tokens: usage["prompt_tokens"] || usage["input_tokens"],
+      completion_tokens: usage["completion_tokens"] || usage["output_tokens"],
       total_tokens: usage["total_tokens"],
       cache_read_tokens: extract_cache_read_tokens(usage),
       cache_write_tokens: extract_cache_write_tokens(usage)
@@ -215,6 +215,7 @@ defmodule DodoRouter.Proxy.Adapter do
     # Already-normalized by adapter (cache_read_tokens)
     usage["cache_read_input_tokens"] ||
       get_in(usage, ["prompt_tokens_details", "cached_tokens"]) ||
+      get_in(usage, ["input_tokens_details", "cached_tokens"]) ||
       usage["prompt_cache_hit_tokens"] ||
       usage["cache_read_tokens"]
   end
@@ -235,6 +236,22 @@ defmodule DodoRouter.Proxy.Adapter do
 
     used_tools =
       case response do
+        %{"output" => items} when is_list(items) ->
+          Enum.flat_map(items, fn
+            %{"type" => "x_search_call"} ->
+              ["x_search"]
+
+            %{"type" => "web_search_call"} ->
+              ["web_search"]
+
+            %{"type" => type, "name" => name}
+            when type in ["function_call", "custom_tool_call"] and is_binary(name) ->
+              [name]
+
+            _ ->
+              []
+          end)
+
         %{"choices" => [%{"message" => %{"tool_calls" => calls}} | _]} when is_list(calls) ->
           Enum.map(calls, fn call -> get_in(call, ["function", "name"]) end)
           |> Enum.reject(&is_nil/1)

@@ -21,7 +21,11 @@ defmodule DodoRouter.Proxy.Idempotency do
     response the log truncated for storage, executes fresh rather than
     re-serving something broken.
 
-  Replay happens at the IR level: the stored `response_body` is the
+  Native Responses can contain tool history and fields absent from the chat
+  representation. Their identity uses the complete Responses envelope, and
+  an xAI response replays in its original shape.
+
+  For chat and Messages, replay happens at the IR level: the stored `response_body` is the
   OpenAI-shaped intermediate representation, and each endpoint's own
   egress conversion renders it — so a key retried against `/v1/messages`
   gets a correctly Anthropic-shaped body even though one stored value

@@ -4,6 +4,47 @@ defmodule DodoRouter.Proxy.GeminiLiveSetup do
   @max_bytes 64 * 1024
   @max_parts 128
 
+  # Keep only replayable fields. Never copy arbitrary transport settings,
+  # connection handles, or remote backend credentials into a new connection.
+  @settings %{
+    "generationConfig" => %{
+      "temperature" => :scalar,
+      "topP" => :scalar,
+      "topK" => :scalar,
+      "maxOutputTokens" => :scalar,
+      "responseModalities" => :strings,
+      "seed" => :scalar,
+      "enableAffectiveDialog" => :scalar,
+      "thinkingConfig" => %{
+        "thinkingLevel" => :scalar,
+        "thinkingBudget" => :scalar,
+        "includeThoughts" => :scalar
+      },
+      "speechConfig" => %{
+        "languageCode" => :scalar,
+        "voiceConfig" => %{"prebuiltVoiceConfig" => %{"voiceName" => :scalar}}
+      }
+    },
+    "realtimeInputConfig" => %{
+      "automaticActivityDetection" => %{
+        "disabled" => :scalar,
+        "startOfSpeechSensitivity" => :scalar,
+        "endOfSpeechSensitivity" => :scalar,
+        "prefixPaddingMs" => :scalar,
+        "silenceDurationMs" => :scalar
+      },
+      "activityHandling" => :scalar,
+      "turnCoverage" => :scalar
+    },
+    "inputAudioTranscription" => %{},
+    "outputAudioTranscription" => %{},
+    "proactivity" => %{"proactiveAudio" => :scalar},
+    "contextWindowCompression" => %{
+      "triggerTokens" => :scalar,
+      "slidingWindow" => %{"targetTokens" => :scalar}
+    }
+  }
+
   def capture(setup) do
     instruction = setup["systemInstruction"] || setup["system_instruction"]
 
@@ -23,8 +64,31 @@ defmodule DodoRouter.Proxy.GeminiLiveSetup do
       end
 
     {tool_fields, tool_flags} = capture_tools(setup)
-    {Jason.encode!(%{"setup" => Map.merge(captured_setup, tool_fields)}), flags ++ tool_flags}
+    captured = Map.merge(captured_setup, tool_fields)
+    settings = select(setup, @settings)
+
+    if encoded_size(settings) <= @max_bytes do
+      {Jason.encode!(%{"setup" => Map.merge(captured, settings)}), flags ++ tool_flags}
+    else
+      {Jason.encode!(%{"setup" => captured}), ["gemini_settings_truncated" | flags ++ tool_flags]}
+    end
   end
+
+  defp select(value, schema) when is_map(value) and is_map(schema) do
+    for {key, type} <- schema,
+        selected <- [select(Map.get(value, key, value[Macro.underscore(key)]), type)],
+        not is_nil(selected),
+        into: %{},
+        do: {key, selected}
+  end
+
+  defp select(value, :scalar) when is_boolean(value) or is_number(value) or is_binary(value),
+    do: value
+
+  defp select(value, :strings) when is_list(value),
+    do: if(Enum.all?(value, &is_binary/1), do: value)
+
+  defp select(_, _), do: nil
 
   defp capture_tools(setup) do
     config = setup["toolConfig"] || setup["tool_config"]

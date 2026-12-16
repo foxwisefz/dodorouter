@@ -2,7 +2,7 @@ defmodule DodoRouter.Proxy.Adapters.XAI do
   @moduledoc """
   Adapter for xAI (Grok) API.
 
-  Supports Grok 3 and Grok 3 Mini models.
+  Chat Completions for Grok. Native Responses requests use XAIResponses.
 
   Transformations applied:
   - Strip `name` from all messages
@@ -19,7 +19,7 @@ defmodule DodoRouter.Proxy.Adapters.XAI do
       "xai" => "https://api.x.ai/v1"
     },
     color: "slate",
-    short_description: "Grok 3 models"
+    short_description: "Grok chat and native Responses with X and web search"
 
   alias DodoRouter.Proxy.Adapter
   alias DodoRouter.Proxy.Adapters.OpenAICompatible
