@@ -152,4 +152,21 @@ defmodule DodoRouter.Proxy.GeminiLiveLoggingTest do
     assert Enum.sort(Enum.map(logs, & &1.total_tokens)) == [1_000, 1_045]
     assert Enum.all?(logs, &Decimal.equal?(&1.estimated_cost_usd, "0.007013"))
   end
+
+  test "Gemini 4 Live uses reported modalities and charges thoughts once", ctx do
+    usage = %{
+      "promptTokenCount" => 3746,
+      "responseTokenCount" => 105,
+      "thoughtsTokenCount" => 123,
+      "totalTokenCount" => 3974,
+      "promptTokensDetails" => [
+        %{"modality" => "TEXT", "tokenCount" => 3455},
+        %{"modality" => "AUDIO", "tokenCount" => 187}
+      ],
+      "responseTokensDetails" => [%{"modality" => "AUDIO", "tokenCount" => 105}]
+    }
+
+    model = %{ctx.model | model_id: "gemini-4-live"}
+    assert Decimal.equal?(AudioCost.estimate(model, :gemini_live, usage), "0.011175")
+  end
 end

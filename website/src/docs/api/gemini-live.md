@@ -7,7 +7,7 @@ order: 8.3
 
 # Gemini Live audio
 
-Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Routing Chain**, select that key and a Live model such as `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
+Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Routing Chain**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
 
 ## Send speech and save the reply
 
@@ -86,6 +86,10 @@ New turns retain selected setup fields for replay alongside system instructions 
 DodoRouter groups audio between Gemini’s `turnComplete` events. Input includes silence and background sound sent in `realtimeInput.audio` or `mediaChunks`. Output includes audio received even if the client interrupted playback. Clips may not line up exactly with speech. Disconnecting before the turn completes discards its pending audio.
 
 Capture supports mono 16-bit little-endian PCM with a declared sample rate of 8–48 kHz (for example, `audio/pcm;rate=16000`). Limits are 2 MiB or 4,096 chunks per side per turn and 32 MiB across both sides per connection. If a limit is reached, the rate changes or a chunk cannot be decoded, the stream continues. The dashboard marks affected recordings as partial or unavailable.
+
+## Gemini 4 Live
+
+Choose `gemini-4-live` on a Google step. In the client setup, set `generationConfig.thinkingConfig.thinkingLevel` to `MINIMAL`, `LOW`, `MEDIUM` or `HIGH`. Google can send a short acknowledgement while it continues reasoning. During `IN_PROGRESS`, DodoRouter keeps audio, tool calls and transcripts together until `IDLE`. Clients receive the original events. See [Google’s interaction lifecycle](https://aistudio.google.com/docs/live-api/thinking) and [single-turn replay](/docs/conversation-replay/#replay-one-gemini-live-turn).
 
 ## Routing and logs
 

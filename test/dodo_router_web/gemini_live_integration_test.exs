@@ -307,6 +307,43 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     end
   end
 
+  test "Gemini 4 Live keeps intermediate speech and background reasoning in one log", ctx do
+    add_step(ctx, "gemini-4-live", "provider-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    headers = [
+      {"x-goog-api-key", ctx.router_key},
+      {"x-trace-id", "abc"},
+      {"x-dodo-span-id", "live-span"},
+      {"x-dodo-capture-audio", "both"}
+    ]
+
+    {:ok, client} = RealtimeConnection.connect(ctx.url, headers)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, ~s({"setup":{}})})
+    provider = assert_provider_setup(%{}, "gemini-4-live", "provider-secret", ctx.router_key)
+    send(provider, {:reply, {:text, @setup_complete}})
+    {client, _} = receive_frames(client, :setup)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:binary, @input})
+    assert_receive {:upstream_frame, ^provider, :binary, @input}, 2_000
+
+    frames = [
+      {:binary, @output},
+      {:text,
+       ~s({"serverContent":{"turnComplete":true,"interactionStatus":"IN_PROGRESS","outputTranscription":{"text":"Checking."}}})},
+      {:binary, @output},
+      {:text, ~s({"server_content":{"output_transcription":{"text":"Done."}}})},
+      {:text, ~s({"server_content":{"interaction_status":"IDLE"}})}
+    ]
+
+    send(provider, {:finish, frames})
+    {client, received} = receive_frames(client, :close)
+    assert received == frames ++ [{:close, 1000, "finished"}]
+    RealtimeConnection.close(client)
+    assert_receive {:log_created, log}, 1000
+    assert Jason.decode!(log.response_body)["transcript"]["output"] == "Checking. Done."
+    assert Repo.aggregate(RequestLog, :count) == 1
+  end
+
   test "explicit capture saves both PCM streams only on the matching turn, outside MCP and the upstream handshake",
        ctx do
     add_step(ctx, @primary, "provider-secret")

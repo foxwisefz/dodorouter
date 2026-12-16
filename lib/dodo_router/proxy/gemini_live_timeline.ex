@@ -3,7 +3,14 @@ defmodule DodoRouter.Proxy.GeminiLiveTimeline do
 
   @max_text_bytes 64 * 1024
   @max_text_events 128
-  defstruct events: [], start_ms: nil, bytes: 0, text_events: 0, truncated?: false, audio?: false
+  defstruct events: [],
+            start_ms: nil,
+            bytes: 0,
+            text_events: 0,
+            truncated?: false,
+            audio?: false,
+            reasoning?: false,
+            separate_output?: false
 
   def clock, do: {System.monotonic_time(:millisecond), System.system_time(:millisecond)}
 
@@ -95,6 +102,25 @@ defmodule DodoRouter.Proxy.GeminiLiveTimeline do
     else
       %{timeline | truncated?: true}
     end
+  end
+
+  # With Gemini 4 background reasoning, an utterance can end while the
+  # interaction continues. Older models only send turnComplete.
+  def interaction(timeline, content, output) do
+    status = content["interactionStatus"] || content["interaction_status"]
+    ended = (content["turnComplete"] || content["turn_complete"]) == true
+    active = status == "IN_PROGRESS" or (is_nil(status) and Map.get(timeline, :reasoning?, false))
+    complete = !active and (ended or (status == "IDLE" and Map.get(timeline, :reasoning?, false)))
+    separate = Map.get(timeline, :separate_output?, false)
+    spoken = is_binary(output) and output != ""
+
+    output =
+      if separate and spoken and String.trim_leading(output) == output,
+        do: " " <> output,
+        else: output
+
+    gap = (separate and not spoken) or (active and ended and (spoken or timeline.audio?))
+    {Map.merge(timeline, %{reasoning?: active, separate_output?: gap}), complete, output}
   end
 
   def received(timeline, content, input, output, at) do

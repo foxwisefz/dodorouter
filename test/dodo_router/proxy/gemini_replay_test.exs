@@ -81,9 +81,21 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
     refute_received %{"toolResponse" => _}
   end
 
-  test "3.8 emits a separate completion for the function call before audio" do
+  test "Gemini 4 waits for idle after background tool use" do
     assert {:ok, result} =
-             GeminiReplay.run("example", "gemini-3.8-live", %{}, [], <<1, 2>>, fn [@call] ->
+             GeminiReplay.run("example", "gemini-4-live", %{}, [], <<1, 2>>, fn [@call] ->
+               {:ok, [@answer]}
+             end)
+
+    assert result.transcript["output"] == "answer"
+    assert result.usage["totalTokenCount"] == 12
+  end
+
+  test "3.8 emits a separate completion for the function call before audio" do
+    setup = %{"realtimeInputConfig" => %{"automaticActivityDetection" => %{"disabled" => true}}}
+
+    assert {:ok, result} =
+             GeminiReplay.run("example", "gemini-3.8-live", setup, [], <<1, 2>>, fn [@call] ->
                {:ok, [@answer]}
              end)
 
@@ -107,6 +119,8 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
         reply(parent, %{setupComplete: %{}})
 
       %{"realtimeInput" => %{"audioStreamEnd" => true}} ->
+        Process.put(:reasoning, true)
+
         {:push,
          [
            {:binary,
@@ -145,7 +159,8 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
         modelTurn: %{
           parts: [%{inlineData: %{data: "AQI=", mimeType: "audio/pcm;rate=24000"}}]
         },
-        turnComplete: true
+        interactionStatus: if(Process.get(:reasoning), do: "IDLE"),
+        turnComplete: !Process.get(:reasoning)
       }
     })
   end

@@ -4,7 +4,7 @@ import {traceData} from "./conversation_timeline.js"
 // Only the server selects credentials. The same-origin Playground verifies both IDs.
 export function connectGemini(socket, {audio, instructions, silence, signal}) {
   return new Promise((resolve,reject) => {
-    let ready = false, done, failDrain, failure, ended = false
+    let reasoning = false, ready = false, done, failDrain, failure, ended = false
     const timeout = setTimeout(() => fail("No response from the live model."),15000)
     function close() {
       ended = true
@@ -66,7 +66,12 @@ export function connectGemini(socket, {audio, instructions, silence, signal}) {
             audio(Uint8Array.from(atob(chunk.data),c=>c.charCodeAt(0)),Number(/rate=(\d+)/.exec(type)?.[1] || 24000))
           }
         }
-        if (event.turnComplete || event.turn_complete) done?.()
+        const status = event.interactionStatus || event.interaction_status
+        if (status === "IN_PROGRESS") reasoning = true
+        else if (status === "IDLE" || (!reasoning && (event.turnComplete || event.turn_complete))) {
+          reasoning = false
+          done?.()
+        }
       } catch { fail("Could not process the live voice response.") }
     }
   })
