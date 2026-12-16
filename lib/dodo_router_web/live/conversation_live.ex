@@ -865,11 +865,42 @@ defmodule DodoRouterWeb.ConversationLive do
                 max="2000"
                 label="End-of-speech silence in ms (optional)"
               />
-              <div class="flex gap-3">
-                <button class="btn btn-primary btn-sm" type="submit">Run paid voice replay</button>
-                <button type="button" class="btn btn-sm" data-stop disabled>Stop</button>
+              <div class="sm:col-span-2 space-y-3">
+                <div class="flex flex-wrap items-center gap-3">
+                  <button
+                    id="review-voice-trial"
+                    class="btn btn-primary btn-sm"
+                    type="submit"
+                    disabled
+                  >
+                    Run paid voice replay
+                  </button>
+                  <button type="button" class="btn btn-sm" data-stop hidden disabled>Stop</button>
+                </div>
+                <progress
+                  data-progress
+                  hidden
+                  class="progress progress-primary w-full"
+                  aria-label="Voice replay"
+                >
+                </progress>
+                <p role="status" class="text-sm text-base-content/80 tabular-nums" data-status>
+                  Connecting replay controls… If this persists, reload the page.
+                </p>
+                <div data-review hidden>
+                  <div class="flex flex-wrap items-center gap-3">
+                    <button
+                      id="start-voice-trial"
+                      class="btn btn-primary btn-sm"
+                      type="button"
+                      data-start
+                    >
+                      Confirm paid replay
+                    </button>
+                    <button type="button" data-cancel class="btn btn-sm btn-ghost">Cancel</button>
+                  </div>
+                </div>
               </div>
-              <p role="status" class="text-sm" data-status></p>
             </.form>
           </div>
           <div id="voice-pair" hidden><DodoRouterWeb.ExperimentCompare.viewer /></div>

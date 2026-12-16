@@ -152,6 +152,15 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     {:ok, v, _} = live(ctx.conn, ~p"/sessions/mic/timeline")
     assert has_element?(v, "#voice-replay[data-router='#{ctx.voice.id}']")
     assert has_element?(v, "#live-trial-form option[value='#{key.id}']")
+    assert has_element?(v, "#live-trial-form #review-voice-trial[disabled]")
+
+    assert has_element?(
+             v,
+             "#live-trial-form [data-review][hidden] #start-voice-trial[type=button]"
+           )
+
+    assert has_element?(v, "#live-trial-form [data-status][role=status]")
+    assert has_element?(v, "#live-trial-form input[name='voice[model]'][value='gemini-3.8-live']")
     assert has_element?(v, "#voice-pair #experiment-compare")
   end
 end

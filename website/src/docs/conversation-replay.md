@@ -111,7 +111,9 @@ Continue polling until `completed` or `failed`. Compare `ttfb_ms` (first audio) 
 
 ## Replay a voice conversation
 
-Open a complete timeline with saved microphone input. Expand **Replay microphone with Gemini Live**. Choose a Google connection, live model, optional system instructions and end-of-speech silence in milliseconds. **Run paid voice replay** sends recorded inputs over a new Playground session on the first microphone router. The browser loads up to 64 MiB of saved audio. Approximate or partial input clips are rejected.
+Open a complete timeline with saved microphone input. Expand **Replay microphone with Gemini Live**. Choose a Google connection, live model, optional system instructions and end-of-speech silence in milliseconds. Choose **Run paid voice replay** to review the model, microphone clip count and estimated duration. You can cancel here without sending audio.
+
+**Confirm paid replay** loads up to 64 MiB of saved audio and sends the microphone clips to Google through a new Playground session on the first microphone router. Approximate or partial input clips are rejected. Watch the progress bar as recordings load and replay in real time. The browser stays silent until the comparison is ready. Once the final reply arrives, select **B** and press **Play** to hear it.
 
 Use A and B to listen on the same clock. B contains the new model's generated audio. The browser does not run your tools or reproduce device playback. Stop closes the connection and completed calls may still be billed. The comparison is temporary. Use the [application SDK](/docs/application-replay/) to test your own decision logic, simulate a listener, save files and [compare them later](/docs/comparison/).
 
