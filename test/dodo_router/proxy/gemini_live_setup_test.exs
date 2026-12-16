@@ -8,6 +8,31 @@ defmodule DodoRouter.Proxy.GeminiLiveSetupTest do
     {Jason.decode!(json), flags}
   end
 
+  test "replay config retains thinking and VAD but drops credentials and connection handles" do
+    {body, []} =
+      capture(%{
+        "generation_config" => %{
+          "thinking_config" => %{"thinking_level" => "HIGH"},
+          "temperature" => 0,
+          "private" => "secret"
+        },
+        "realtimeInputConfig" => %{
+          "automaticActivityDetection" => %{"disabled" => false, "silenceDurationMs" => 350}
+        },
+        "sessionResumption" => %{"handle" => "secret"}
+      })
+
+    assert body["setup"] == %{
+             "generationConfig" => %{
+               "thinkingConfig" => %{"thinkingLevel" => "HIGH"},
+               "temperature" => 0
+             },
+             "realtimeInputConfig" => %{
+               "automaticActivityDetection" => %{"disabled" => false, "silenceDurationMs" => 350}
+             }
+           }
+  end
+
   test "retains ordered text parts, including whitespace, and retains configured tools" do
     setup = %{
       "systemInstruction" => %{

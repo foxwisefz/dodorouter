@@ -213,6 +213,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
       assert detail.request_body == %{
                "setup" => %{
+                 "generationConfig" => setup["generationConfig"],
                  "systemInstruction" => setup["system_instruction"],
                  "tools" => setup["tools"],
                  "toolConfig" => setup["tool_config"]
