@@ -1,5 +1,5 @@
 defmodule DodoRouter.Traces.VoiceSource do
-  @moduledoc "Build one replay input from a recorded Gemini Live turn and strictly earlier turns."
+  @moduledoc "Build a single turn with history or a continuous microphone source from Gemini Live."
   import Ecto.Query
   alias DodoRouter.{Accounts.Scope, Logs.RequestLog, Logs.VoiceClip, Repo, Routers.Router}
 
@@ -8,14 +8,7 @@ defmodule DodoRouter.Traces.VoiceSource do
 
   def load(%Scope{user: user} = scope, session_id, log_id, allowed)
       when is_binary(session_id) and session_id != "" and is_list(allowed) do
-    originals =
-      from l in RequestLog,
-        join: r in Router,
-        on: r.id == l.router_id,
-        where:
-          r.user_id == ^user.id and l.router_id in ^allowed and l.session_id == ^session_id and
-            l.call_type == "realtime" and l.final_provider == "google" and
-            is_nil(l.replayed_from_id) and l.traffic_type == "proxy"
+    originals = originals(user, session_id, allowed)
 
     with {:ok, id} <- Ecto.UUID.cast(log_id),
          %RequestLog{} = log <- Repo.one(from l in originals, where: l.id == ^id),
@@ -48,6 +41,137 @@ defmodule DodoRouter.Traces.VoiceSource do
   end
 
   def load(_, _, _, _), do: {:error, "Choose a conversation and a Gemini Live turn."}
+
+  defp originals(user, session_id, allowed) do
+    from l in RequestLog,
+      join: r in Router,
+      on: r.id == l.router_id,
+      where:
+        r.user_id == ^user.id and l.router_id in ^allowed and l.session_id == ^session_id and
+          l.call_type == "realtime" and l.final_provider == "google" and
+          is_nil(l.replayed_from_id) and l.traffic_type == "proxy"
+  end
+
+  @max_turns 512
+  @max_ms 600_000
+  @invalid "Choose a complete Gemini Live session with timed, saved 16 kHz microphone clips from one router and listener."
+
+  def load_session(%Scope{user: user}, session_id, allowed)
+      when is_binary(session_id) and session_id != "" and is_list(allowed) do
+    query =
+      from l in originals(user, session_id, allowed),
+        left_join: c in VoiceClip,
+        on: c.log_id == l.id and c.side == "input",
+        order_by: [asc_nulls_last: c.started_at_ms, asc: l.id],
+        limit: @max_turns + 1,
+        select: {l, c.started_at_ms, c.wav}
+
+    # Read bounded batches so oversized sessions fail before loading all WAVs.
+    Repo.transact(fn ->
+      initial = %{clips: [], first: nil, origin: nil, next: 0, max_shift: 0}
+
+      query
+      |> Repo.stream(max_rows: 8)
+      |> Stream.with_index()
+      |> Enum.reduce_while(initial, &add_clip/2)
+      |> session_source()
+    end)
+  end
+
+  def load_session(_, _, _), do: {:error, @invalid}
+
+  defp add_clip({_, @max_turns}, _),
+    do: {:halt, {:error, "Replay supports at most 512 Gemini Live turns."}}
+
+  defp add_clip({{log, at, wav}, _}, acc) do
+    first = acc.first || log
+    body = decode(log.response_body)
+
+    status =
+      case body["audio_capture"] do
+        nil -> nil
+        %{} = capture -> capture["input"]
+        _ -> :invalid
+      end
+
+    cond do
+      first.router_id != log.router_id or first.end_user_id != log.end_user_id or
+          "gemini_audio_unavailable" in (log.truncation_flags || []) ->
+        {:halt, {:error, @invalid}}
+
+      status == "saved" and is_integer(at) and at > 0 ->
+        append_pcm(acc, log, at, wav)
+
+      is_nil(status) and is_nil(wav) and tool_continuation?(body) ->
+        {:cont, %{acc | first: first}}
+
+      true ->
+        {:halt, {:error, @invalid}}
+    end
+  end
+
+  # A tool response can generate another completion without new microphone input.
+  defp tool_continuation?(body) do
+    events = List.wrap(body["timeline"])
+
+    not match?(%{"input" => _}, body["transcript"]) and
+      Enum.any?(events, &match?(%{"type" => "tool_response"}, &1)) and
+      not Enum.any?(events, &match?(%{"type" => "input_transcript"}, &1))
+  end
+
+  defp append_pcm(acc, log, at, wav) do
+    origin = acc.origin || at
+    observed = at - origin
+    offset = max(observed, acc.next)
+
+    with {:ok, data} <- pcm(wav),
+         true <- offset - observed <= 500,
+         true <- acc.clips == [] or observed > hd(acc.clips).offset_ms,
+         finish = offset + div(byte_size(data) + 31, 32),
+         true <- finish <= @max_ms do
+      clip = %{log_id: log.id, offset_ms: offset, recorded_offset_ms: observed, pcm: data}
+
+      {:cont,
+       %{
+         acc
+         | first: acc.first || log,
+           origin: origin,
+           next: finish,
+           clips: [clip | acc.clips],
+           max_shift: max(acc.max_shift, offset - observed)
+       }}
+    else
+      _ ->
+        {:halt,
+         {:error,
+          "Replay requires valid 16 kHz microphone clips within ten minutes, in order with at most 500 ms of timing adjustment."}}
+    end
+  end
+
+  defp session_source({:error, _} = error), do: error
+  defp session_source(%{clips: []}), do: {:error, @invalid}
+
+  defp session_source(acc) do
+    setup = decode(acc.first.request_body)["setup"]
+
+    warnings =
+      []
+      |> warn(not is_map(setup), "This session has no recorded setup.")
+      |> warn(
+        acc.max_shift > 0,
+        "Microphone clips shifted by up to #{acc.max_shift} ms to keep overlapping samples in order."
+      )
+
+    {:ok,
+     %{
+       log: acc.first,
+       setup: if(is_map(setup), do: setup, else: %{}),
+       warnings: warnings,
+       pcm: Enum.reverse(acc.clips),
+       history: [],
+       tools: []
+     }}
+  end
 
   defp pcm(
          <<"RIFF", total::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,

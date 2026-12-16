@@ -161,6 +161,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
 
     assert has_element?(v, "#live-trial-form [data-status][role=status]")
     assert has_element?(v, "#live-trial-form input[name='voice[model]'][value='gemini-3.8-live']")
+    assert has_element?(v, "#voice-trial a[href$='#continuous-replay-with-live-tools']")
     assert has_element?(v, "#voice-pair #experiment-compare")
   end
 end

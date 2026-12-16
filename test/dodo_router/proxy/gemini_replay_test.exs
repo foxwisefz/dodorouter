@@ -30,6 +30,33 @@ defmodule DodoRouter.Proxy.GeminiReplayTest do
   @answer %{"id" => "new", "name" => "lookup", "response" => %{"result" => "ok"}}
   @history [%{"role" => "model", "parts" => [%{"text" => "earlier"}]}]
 
+  test "continuous Google session starts empty and finishes with its own tool reply" do
+    alias DodoRouter.Proxy.{SessionReplay, SessionProtocol}
+    setup = SessionProtocol.setup("google", %{})
+
+    clips = [
+      %{pcm: <<1, 2>>, offset_ms: 0, log_id: "first"},
+      %{pcm: <<3, 4>>, offset_ms: 80, log_id: "second"}
+    ]
+
+    assert {:ok, result} =
+             SessionReplay.run("google", "example", @model, setup, clips, fn
+               {:start, [@call]} -> {:ok, "round"}
+               {:poll, "round"} -> [@answer]
+               :clear -> :ok
+             end)
+
+    refute_received %{"clientContent" => _}
+    assert_received %{"toolResponse" => %{"functionResponses" => [@answer]}}
+    assert result.transcript["output"] == "answer"
+    assert result.usage["totalTokenCount"] == 12
+
+    assert Enum.map(
+             Enum.filter(result.timeline, &(&1["type"] == "microphone")),
+             & &1["offset_ms"]
+           ) == [0, 80]
+  end
+
   test "initial history, explicit activity, tool roundtrip and terminal measurements" do
     setup = %{
       "generationConfig" => %{"thinkingConfig" => %{"thinkingLevel" => "LOW"}},

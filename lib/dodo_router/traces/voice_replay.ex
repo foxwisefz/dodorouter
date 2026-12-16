@@ -1,5 +1,5 @@
 defmodule DodoRouter.Traces.VoiceReplay do
-  @moduledoc "A single supervised voice turn. Only persisted results and outstanding tool rounds cross processes."
+  @moduledoc "Supervised voice turns and continuous microphone sessions. Only persisted results and outstanding tool rounds cross processes."
   use Ecto.Schema
   import Ecto.Query
 
@@ -33,7 +33,24 @@ defmodule DodoRouter.Traces.VoiceReplay do
     timestamps(type: :utc_datetime_usec)
   end
 
-  def start(scope, allowed, args) do
+  def start(scope, allowed, args), do: launch(scope, allowed, args, :turn)
+
+  def start_session(scope, allowed, args) do
+    if Map.get(args, "tool_mode", "live") in ~w(live disabled) and
+         not Map.has_key?(args, "log_id") do
+      launch(scope, allowed, Map.put_new(args, "tool_mode", "live"), :session)
+    else
+      {:error, "For a whole session omit log_id and select live or disabled tools."}
+    end
+  end
+
+  defp load(:turn, scope, args, allowed),
+    do: VoiceSource.load(scope, args["session_id"], args["log_id"], allowed)
+
+  defp load(:session, scope, args, allowed),
+    do: VoiceSource.load_session(scope, args["session_id"], allowed)
+
+  defp launch(scope, allowed, args, kind) do
     model = args["model"]
 
     with true <-
@@ -42,8 +59,14 @@ defmodule DodoRouter.Traces.VoiceReplay do
          %{provider_slug: slug} = key <- Providers.get_provider_key(scope.user, key_id),
          provider = if(slug == "openai-codex", do: "openai", else: slug),
          protocol when protocol in [:gemini, :openai] <- Realtime.protocol(provider, model),
-         {:ok, source} <- VoiceSource.load(scope, args["session_id"], args["log_id"], allowed),
+         {:ok, source} <- load(kind, scope, args, allowed),
          {:ok, setup, mode, history, warnings} <- configure(protocol, source, args),
+         setup =
+           if(kind == :session,
+             do: DodoRouter.Proxy.SessionProtocol.setup(provider, setup),
+             else: setup
+           ),
+         :ok <- check_functions(kind, mode, setup),
          secret when is_binary(secret) and secret != "" <- bearer(key) do
       run =
         Repo.insert!(%__MODULE__{
@@ -70,6 +93,18 @@ defmodule DodoRouter.Traces.VoiceReplay do
          "Choose Gemini Live with a Google connection or GPT Realtime with an OpenAI or Codex connection you own."}
     end
   end
+
+  defp check_functions(:session, "live", setup) do
+    if Enum.any?(setup["tools"] || [], fn tool ->
+         is_binary(tool["name"]) or match?([_ | _], tool["functionDeclarations"])
+       end),
+       do: :ok,
+       else:
+         {:error,
+          "Live replay needs saved function declarations. Supply Gemini setup.tools or choose disabled tools."}
+  end
+
+  defp check_functions(_, _, _), do: :ok
 
   # The Codex text adapter expects encoded credentials. Realtime takes only
   # the current bearer, including when the OAuth helper refreshes it.
@@ -144,6 +179,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
               {:ok,
                Map.merge(result, %{
                  log_id: log.id,
+                 timeline: body["timeline"],
                  transcript: body["transcript"],
                  usage: body["usageMetadata"] || body["usage"],
                  usage_segments: body["usageSegments"],
@@ -235,7 +271,21 @@ defmodule DodoRouter.Traces.VoiceReplay do
     # Per-run state for repeated calls with identical arguments.
     Process.put(:recorded_tools, source.tools)
 
-    case driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1)) do
+    outcome =
+      if is_list(source.pcm) do
+        DodoRouter.Proxy.SessionReplay.run(
+          run.provider,
+          secret,
+          run.model,
+          setup,
+          source.pcm,
+          &session_tools(run, &1)
+        )
+      else
+        driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1))
+      end
+
+    case outcome do
       {:ok, result} -> save(run, source, setup, connection, result)
       {:error, reason} when is_binary(reason) -> fail(run, reason)
       _ -> fail(run, "Voice replay failed.")
@@ -268,6 +318,28 @@ defmodule DodoRouter.Traces.VoiceReplay do
   end
 
   defp tools(run, calls) do
+    with {:ok, round_id} <- begin_round(run, calls) do
+      await_results(run, round_id, System.monotonic_time(:millisecond) + @tool_timeout_ms)
+    end
+  end
+
+  defp session_tools(%{tool_mode: "disabled"}, {:start, _}),
+    do: {:error, "The model requested a disabled tool."}
+
+  defp session_tools(run, {:start, calls}), do: begin_round(run, calls)
+
+  defp session_tools(run, {:poll, id}) do
+    Repo.one(
+      from v in __MODULE__, where: v.id == ^run.id and v.round_id == ^id, select: v.results
+    )
+  end
+
+  defp session_tools(run, :clear),
+    do: set_state(run, status: "running", round_id: nil, calls: nil, results: nil)
+
+  defp session_tools(run, :heartbeat), do: set_state(run, status: "running")
+
+  defp begin_round(run, calls) do
     ids =
       for %{"id" => id, "name" => name} <- calls,
           is_binary(id) and id != "" and is_binary(name),
@@ -276,7 +348,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
     if length(Enum.uniq(ids)) == length(calls) and byte_size(Jason.encode!(calls)) <= 65_536 do
       round_id = Ecto.UUID.generate()
       set_state(run, status: "waiting_for_tools", round_id: round_id, calls: calls, results: nil)
-      await_results(run, round_id, System.monotonic_time(:millisecond) + @tool_timeout_ms)
+      {:ok, round_id}
     else
       {:error, "The provider returned invalid or oversized tool calls."}
     end
@@ -314,6 +386,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
     set_state(run, status: "failed", error: message, round_id: nil, calls: nil, results: nil)
     {:error, message}
   end
+
+  defp price(_, _, []), do: {nil, ["No usage reported."]}
 
   defp price("openai", model, segments), do: {total_cost(model, :realtime, segments), []}
 

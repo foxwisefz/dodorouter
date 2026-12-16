@@ -12,44 +12,54 @@ defmodule DodoRouter.Traces.Tools do
   @read ["logs:read"]
   @voice_write ~w(logs:read logs:read_bodies logs:read_audio evals:write)
   @uuid %{"type" => "string", "format" => "uuid"}
+  @voice_args %{
+    "session_id" => @id,
+    "log_id" => @uuid,
+    "provider_key_id" => @uuid,
+    "model" => %{"type" => "string"},
+    "system_prompt" => %{
+      "type" => "string",
+      "description" => "Replace system instructions. Empty clears."
+    },
+    "voice" => %{
+      "type" => "string",
+      "description" =>
+        "OpenAI Realtime only. Defaults to marin. Omit setup and thinking_level on OpenAI.",
+      "enum" => ~w(alloy ash ballad coral echo sage shimmer verse marin cedar)
+    },
+    "thinking_level" => %{
+      "type" => "string",
+      "enum" => ~w(minimal low medium high),
+      "description" =>
+        "gemini-4-live supports all four levels. Omit on gemini-3.8-live. Extended Thinking supports low, medium and high."
+    },
+    "tool_mode" => %{
+      "type" => "string",
+      "enum" => ~w(recorded live disabled),
+      "default" => "recorded"
+    },
+    "setup" => %{
+      "type" => "object",
+      "description" =>
+        "CamelCase Gemini Live setup overrides including generationConfig, realtimeInputConfig, tools (functionDeclarations), toolConfig and proactivity. Nested objects merge. Audio and transcription enabled."
+    }
+  }
   @tools [
     {"replay_voice_turn", "Replay one recorded voice question",
      "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
-     @voice_write, ~w(session_id log_id provider_key_id model),
-     %{
-       "session_id" => @id,
-       "log_id" => @uuid,
-       "provider_key_id" => @uuid,
-       "model" => %{"type" => "string"},
-       "system_prompt" => %{
-         "type" => "string",
-         "description" => "Replace system instructions. Empty clears."
-       },
-       "voice" => %{
-         "type" => "string",
-         "description" =>
-           "OpenAI Realtime only. Defaults to marin. Omit setup and thinking_level on OpenAI.",
-         "enum" => ~w(alloy ash ballad coral echo sage shimmer verse marin cedar)
-       },
-       "thinking_level" => %{
-         "type" => "string",
-         "enum" => ~w(minimal low medium high),
-         "description" =>
-           "gemini-4-live supports all four levels. Omit on gemini-3.8-live. Extended Thinking supports low, medium and high."
-       },
-       "tool_mode" => %{
-         "type" => "string",
-         "enum" => ~w(recorded live disabled),
-         "default" => "recorded"
-       },
-       "setup" => %{
-         "type" => "object",
-         "description" =>
-           "CamelCase Gemini Live setup overrides including generationConfig, realtimeInputConfig, tools (functionDeclarations), toolConfig and proactivity. Nested objects merge. Audio and transcription enabled."
-       }
-     }},
+     @voice_write, ~w(session_id log_id provider_key_id model), @voice_args},
+    {"replay_voice_session", "Replay a continuous voice session",
+     "Paid. Stream up to ten minutes of saved Gemini microphone clips with original timing into one fresh Gemini Live or OpenAI Realtime session per call. Sends audio, setup and new tool results to the chosen provider. No original answers or history. Poll get_voice_replay during live searches and submit each current round within 30 seconds. Speech may cancel pending rounds. Use an isolated application backend. Fixed listener audio, no device playback evidence.",
+     @voice_write, ~w(session_id provider_key_id model),
+     @voice_args
+     |> Map.delete("log_id")
+     |> Map.put("tool_mode", %{
+       "type" => "string",
+       "enum" => ~w(live disabled),
+       "default" => "live"
+     })},
     {"get_voice_replay", "Read a voice experiment",
-     "Poll by replay_id. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     "Poll by replay_id. Continuous runs include timeline with input offsets, interruptions, tool activity and generated audio positions on completion. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
     {"submit_voice_tool_results", "Respond to a live voice experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",
@@ -94,7 +104,7 @@ defmodule DodoRouter.Traces.Tools do
      @read, ["session_id", "other_session_id"],
      %{"session_id" => @id, "other_session_id" => @id}},
     {"replay_session", "Export recorded replay",
-     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for paid text experiments or replay_voice_turn for a recorded Gemini question on Google or OpenAI.",
+     "Recorded inputs and source_digest for the replay SDK. Require the same digest on every page. Merge pages in order using next_offset. No provider calls. Use fork_session for paid text experiments or replay_voice_turn for a recorded Gemini question on Google or OpenAI. Use replay_voice_session for continuous replay.",
      ["logs:read", "logs:read_bodies"], ["session_id"], @base},
     {"list_experiments", "List saved experiments",
      "Newest saved text forks and application simulations available across the granted routers.",
@@ -143,7 +153,7 @@ defmodule DodoRouter.Traces.Tools do
      @read, ~w(id other_id),
      %{"id" => %{"type" => "string"}, "other_id" => %{"type" => "string"}}},
     {"fork_session", "Run a paid model experiment",
-     "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. For voice turns use replay_voice_turn. No application actions.",
+     "Save a named experiment with up to ten original text log IDs. Independent (default) preserves relative start offsets within 20 seconds. Stateful runs contiguous plain text turns sequentially using candidate replies. Calls a provider and costs money. For voice use replay_voice_turn or replay_voice_session. No application actions.",
      ["logs:read", "evals:write"], ~w(session_id log_ids provider_key_id model),
      %{
        "session_id" => @id,
@@ -193,11 +203,12 @@ defmodule DodoRouter.Traces.Tools do
       not is_binary(q) ->
         {:error, "q must be text."}
 
-      name in ~w(replay_voice_turn get_voice_replay submit_voice_tool_results) ->
+      name in ~w(replay_voice_turn replay_voice_session get_voice_replay submit_voice_tool_results) ->
         alias DodoRouter.Traces.VoiceReplay
 
         result =
           case name do
+            "replay_voice_session" -> VoiceReplay.start_session(scope, ids, args)
             "replay_voice_turn" -> VoiceReplay.start(scope, ids, args)
             "get_voice_replay" -> VoiceReplay.get(scope, ids, args["replay_id"])
             "submit_voice_tool_results" -> VoiceReplay.submit(scope, ids, args)

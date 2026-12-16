@@ -101,6 +101,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
+| `replay_voice_session` | Paid continuous replay of a complete Gemini microphone track on Gemini Live or OpenAI Realtime with fresh history and live application tools. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `replay_voice_turn` | Replay a Gemini microphone turn with earlier context on Gemini Live or OpenAI Realtime. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
@@ -149,6 +150,10 @@ To study a policy change, [export the recording or run a paid model fork](/docs/
 ### Replay a Gemini Live question
 
 [Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
+
+For a paid **continuous** experiment, confirm permission to send the recording, instructions and tool data to each provider. Call `replay_voice_session` once per candidate with the same `session_id`, a matching `provider_key_id` and `model`. Omit `log_id`. Each run starts empty using the first microphone setup and streams up to ten minutes of saved Gemini input from one router and listener. Each candidate generates its own replies and searches. Use a separate experimental backend state per candidate. The default `tool_mode` is `live` and needs function declarations. Choose `disabled` for a control run.
+
+Poll `get_voice_replay` throughout the run, including while searching. In `waiting_for_tools`, validate names and arguments, execute only permitted calls and send the current batch through `submit_voice_tool_results` within 30 seconds. Speech can invalidate a round. Drop old results if the round changes or disappears. Never retry a paid start automatically. On completion check that the `microphone` log IDs and offsets in both timelines match. Compare `tool_call`, `tool_cancelled`, `interrupted`, `first_reply_audio`, transcripts and list cost. Use `get_audio` on each generated log with side `output`. The listener's original timing stays fixed. Generated audio and estimated queued milliseconds do not establish what a listener heard.
 
 With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, a matching `provider_key_id` and `model`. The chosen provider receives the recording, earlier transcripts, completed tool exchanges, instructions and enabled functions. Confirm the destination before starting.
 

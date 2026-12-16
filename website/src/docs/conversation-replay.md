@@ -109,6 +109,33 @@ Poll `get_voice_replay` with the returned `replay_id`. When the status is `waiti
 
 Continue polling until `completed` or `failed`. Compare `ttfb_ms` (first audio) and `latency_ms` from microphone start, excluding connection setup. Check `turn_status`, `transcript`, `usage`, `cost_usd` (null when unknown) and `audio` (partial clips are incomplete). Call `get_audio` with the returned `router`, the new `log_id` as `id` and `side: "output"`. Use `get_log` for the recorded event timeline. Generated audio alone cannot establish what played on the device.
 
+## Continuous replay with live tools
+
+Would GPT Realtime handle an interruption while your app searches? Give Gemini Live and GPT Realtime the same recorded microphone track. Each gets one fresh connection, its own history and your application's function declarations. Both hear the next question on schedule, even if the first search is still running. Neither receives the original assistant answers or search results.
+
+[Download the standalone Elixir helper](/sdk/elixir/dodo_voice_replay.ex). Supply an authenticated [MCP client](/docs/agent-access/) that returns decoded string-keyed maps, plus a handler that validates each call and returns `{:ok, response_map}`. Create separate application state for each run. In this example `new_handler` is your factory for those handlers. Both starts use provider quota and may incur charges. Each provider receives the recording, instructions, function definitions and results you send.
+
+```elixir
+Code.require_file("dodo_voice_replay.ex")
+
+run = fn model, key ->
+  args = %{"session_id" => session_id, "provider_key_id" => key, "model" => model}
+  DodoVoiceReplay.run_session(args, mcp, new_handler.(model))
+end
+
+with {:ok, google} <- run.("gemini-4-live", google_key_id),
+     {:ok, openai} <- run.("gpt-realtime", openai_key_id) do
+  DodoVoiceReplay.compare_sessions(google, openai)
+end
+```
+
+Each `run_session` starts `replay_voice_session` over MCP. The example runs sequentially. Use a Google connection and an OpenAI API or eligible Codex connection. The same prompt and voice overrides as [single-turn replay](#replay-one-gemini-live-turn) apply. The first microphone log supplies the setup. Use a recording with saved function declarations. OpenAI receives translated functions. Built-in tools and original remote connections do not transfer. For a control run without tools, call MCP directly with `tool_mode: "disabled"`.
+
+- **Timing.** Use one listener and microphone router with complete timed 16 kHz Gemini clips, up to 512 original turns and ten minutes. The first clip starts at zero. DodoRouter uses first-chunk arrival times and sample durations, pads gaps with silence, and preserves sample order across overlapping timestamps. Check the warning and compare `recorded_offset_ms` with the scheduled `offset_ms` on microphone events. Ambiguous ordering or shifts over 500 ms stop the run before inference. Each provider detects speech and interruptions. OpenAI receives resampled 24 kHz audio.
+- **Searches.** The helper polls `get_voice_replay` and submits results with `submit_voice_tool_results`. A round can contain multiple calls. Only one round may be pending, with up to 128 rounds per run. The handler has 25 seconds by default. The server allows 30 seconds and 64 KiB per batch. Interruption can cancel the local handler and invalidate late results. Work already started outside that task may continue. Use isolated, read-only searches where possible.
+- **Results.** Compare calls by function name, cancelled calls, interruptions, time to first generated audio and list cost. Retrieve the full snapshot with `get_voice_replay` by `replay_id`. Download the combined generated WAV with `get_audio` using the returned router, log ID and side `output`. Each `first_reply_audio` marker includes a session `offset_ms` and a `wav_offset_ms` into the concatenated output. The WAV includes generated audio interrupted before it could play. The output limit is 32 MiB.
+- **Interpretation.** Listener speech stays fixed even when a faster model might have changed the next question. OpenAI history is trimmed on interruption using estimated real-time playback. Actual device playback remains unknown. Use [application events](/docs/api/events/) in a live trial to measure what people heard.
+
 ## Replay a voice conversation
 
 Open a complete timeline with saved microphone input. Expand **Replay microphone with Gemini Live**. Choose a Google connection, live model, optional system instructions and end-of-speech silence in milliseconds. Choose **Run paid voice replay** to review the model, microphone clip count and estimated duration. You can cancel here without sending audio.

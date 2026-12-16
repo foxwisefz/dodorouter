@@ -840,6 +840,15 @@ defmodule DodoRouterWeb.ConversationLive do
           <p class="my-3 text-sm">
             Send saved microphone clips on their recorded schedule to one new Playground session. Only audio is sent. The comparison stays in this tab. Provider charges apply.
           </p>
+          <p class="mb-4 text-sm text-base-content/75">
+            Need your app’s searches and tools?
+            <a
+              class="link link-primary"
+              href="https://www.dodorouter.com/docs/conversation-replay/#continuous-replay-with-live-tools"
+            >
+              Compare Gemini Live and GPT Realtime with the Elixir SDK
+            </a>
+          </p>
           <p :if={@voice_keys == []}>Connect a Google model key to run a voice comparison.</p>
           <div
             :if={@voice_keys != []}

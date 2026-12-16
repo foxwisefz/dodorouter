@@ -21,11 +21,48 @@ defmodule DodoVoiceReplayTest do
     "transcript" => %{"output" => "Hello"}
   }
 
+  test "compare matching listener tracks and keep unknown playback and cost unknown" do
+    mic = %{"type" => "microphone", "log_id" => "input", "offset_ms" => 0, "duration_ms" => 300}
+
+    a =
+      Map.merge(@done, %{
+        "timeline" => [
+          mic,
+          %{"type" => "tool_call", "name" => "search"},
+          %{"type" => "interrupted"},
+          %{"type" => "tool_cancelled", "ids" => ["first"]}
+        ],
+        "list_cost_usd" => 0.05
+      })
+
+    b =
+      Map.merge(@done, %{
+        "timeline" => [mic, %{"type" => "first_reply_audio", "offset_ms" => 400}]
+      })
+
+    assert {:ok, %{left: left, right: right}} = DodoVoiceReplay.compare_sessions(a, b)
+    assert left.tools == %{"search" => 1}
+    assert left.interruptions == 1 and left.cancelled_calls == 1
+    assert left.list_cost_usd == 0.05 and right.list_cost_usd == nil
+    assert right.first_generated_audio_ms == 400
+    assert left.first_generated_audio_ms == nil and right.first_playback_ms == nil
+
+    assert {:error, :different_inputs} =
+             DodoVoiceReplay.compare_sessions(a, %{
+               b
+               | "timeline" => [%{mic | "log_id" => "other"}]
+             })
+  end
+
   defp bridge(replies, submit_reply \\ {:ok, %{}}) do
     owner = self()
     {:ok, state} = Agent.start_link(fn -> replies end)
 
     fn
+      "replay_voice_session", args ->
+        send(owner, {:session_start, args})
+        {:ok, %{"replay_id" => "run"}}
+
       "replay_voice_turn", args ->
         send(owner, {:start, args})
         {:ok, %{"replay_id" => "run"}}
@@ -102,6 +139,75 @@ defmodule DodoVoiceReplayTest do
                round_ms: 50
              )
 
+    refute_received {:submit, _}
+  end
+
+  test "a new session round interrupts a slow search and only its replacement is submitted" do
+    owner = self()
+    next = %{@waiting | "round_id" => "two", "calls" => [%{@call | "id" => "replacement"}]}
+    mcp = bridge([@waiting, next, next, @done])
+
+    handler = fn
+      %{"id" => "first"} ->
+        send(owner, {:search, self()})
+        Process.sleep(:infinity)
+
+      %{"id" => "replacement"} ->
+        {:ok, %{"text" => "new answer"}}
+    end
+
+    assert {:ok, @done} = DodoVoiceReplay.run_session(@args, mcp, handler, poll_ms: 100)
+    assert_received {:session_start, args}
+    assert args == @args |> Map.delete("log_id") |> Map.put("tool_mode", "live")
+    refute_received {:session_start, _}
+    assert_received {:search, pid}
+    refute Process.alive?(pid)
+    assert_received {:submit, %{"round_id" => "two", "results" => [%{"id" => "replacement"}]}}
+    refute_received {:submit, _}
+  end
+
+  test "a round cancelled during execution is not submitted" do
+    mcp = bridge([@waiting, %{"status" => "running"}, @done])
+
+    assert {:ok, @done} =
+             DodoVoiceReplay.run_session(@args, mcp, fn _ -> {:ok, %{}} end, poll_ms: 1)
+
+    refute_received {:submit, _}
+  end
+
+  test "a cancellation racing a submission does not abort the session or retry" do
+    mcp = bridge([@waiting, @waiting, %{"status" => "running"}, @done], {:error, :stale})
+
+    assert {:ok, @done} =
+             DodoVoiceReplay.run_session(@args, mcp, fn _ -> {:ok, %{}} end, poll_ms: 100)
+
+    assert_received {:submit, _}
+    refute_received {:submit, _}
+  end
+
+  test "session submission errors on the current round are surfaced once" do
+    mcp = bridge([@waiting, @waiting, @waiting], {:error, :network})
+
+    assert {:error, {"run", :network}} =
+             DodoVoiceReplay.run_session(@args, mcp, fn _ -> {:ok, %{}} end, poll_ms: 100)
+
+    assert_received {:submit, _}
+    refute_received {:submit, _}
+  end
+
+  test "timing out a session round kills its handler" do
+    owner = self()
+
+    handler = fn _ ->
+      send(owner, {:handler, self()})
+      Process.sleep(:infinity)
+    end
+
+    assert {:error, {"run", :timeout}} =
+             DodoVoiceReplay.run_session(@args, bridge([@waiting]), handler, round_ms: 100)
+
+    assert_received {:handler, pid}
+    refute Process.alive?(pid)
     refute_received {:submit, _}
   end
 end
