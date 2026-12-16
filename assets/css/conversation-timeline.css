@@ -364,3 +364,50 @@
   .ct-moments { max-height: 9.25rem; }
   .ct-filters { padding: .5rem; }
 }
+
+/* Keep the audible sources and the transcript next to the playhead controls. */
+.ct-voice {
+  padding: .75rem 1rem;
+  border-bottom: 1px solid var(--ct-line);
+  background: var(--ct-subtle);
+}
+.ct-voice-bar, .ct-voice-hint, .ct-subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .375rem .75rem;
+}
+.ct-voice-bar strong { margin-right: auto; font-weight: 600; }
+.ct-voice-bar .ct-button {
+  width: auto;
+  padding: 0 .625rem;
+  font-size: .75rem;
+  font-weight: 550;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  border: 1px solid var(--ct-line);
+}
+.ct-voice-bar .ct-read[aria-pressed="true"] {
+  color: var(--ct-accent);
+  border-color: currentColor;
+  background: color-mix(in srgb,var(--color-primary) 8%,var(--color-base-100));
+}
+.ct-voice-hint, .ct-upcoming { font-size: .75rem; color: var(--ct-muted); }
+.ct-voice-hint { margin-top: .25rem; }
+.ct-voice-hint a { color: var(--ct-accent); text-decoration: underline; text-underline-offset: 2px; }
+.ct-subtitle {
+  margin-top: .625rem;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  line-height: 1.5;
+  min-height: 2.75rem;
+  max-height: 6rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: .9375rem;
+}
+.ct-subtitle strong {
+  font-size: .75rem;
+  color: color-mix(in srgb,var(--ct-tint) 67%,var(--color-base-content));
+}
+.ct-subtitle[hidden], .ct-voice[hidden] { display:none; }

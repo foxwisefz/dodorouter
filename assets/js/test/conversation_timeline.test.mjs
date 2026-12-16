@@ -172,3 +172,55 @@ test("highlights surface the first device start, reports of repeated requests an
   assert.deepEqual(filterMoments(events,"interruptions"),[events[5]])
   assert.deepEqual(filterMoments(events,"all"),events)
 })
+
+test("the player distinguishes microphone recordings, reply markers and readable transcripts", async()=>{
+  const {voiceTracks,filterMoments} = await import("../conversation_timeline.js")
+  const {events} = traceData({events:[
+    {name:"audio.input",track:"microphone",duration_ms:1200,audio_url:"/logs/a/audio/input"},
+    {name:"input_transcript",track:"microphone",label:"Hi"},
+    {name:"first_reply_audio",track:"model",log_id:"a",offset_ms:12398},
+    {name:"output_transcript",track:"model",log_id:"a",label:"Hello",offset_ms:12398},
+    {name:"output_transcript",track:"model",log_id:"a",label:"there",offset_ms:13157},
+    {name:"audio.output",track:"model",log_id:"b",duration_ms:700,audio_url:"/logs/b/audio/output",offset_ms:18000},
+    {name:"output_transcript",track:"model",log_id:"b",label:"Recorded",offset_ms:18000},
+    {name:"output_transcript",track:"model",log_id:"c",offset_ms:20000}
+  ]})
+  const v=voiceTracks(events)
+  assert.equal(v.microphones,1)
+  assert.equal(v.recordings,1)
+  assert.deepEqual(v.missing.map(e=>e.label),["Hello","there"])
+  assert.deepEqual(v.replies.map(e=>e.offset_ms),[12398,18000])
+  assert.deepEqual(filterMoments(events,"transcript").map(e=>e.label),["Hi","Hello","there","Recorded"])
+  assert.match(voiceTracks(events.slice(0,5)).summary,/Microphone recorded.*Model replies.*transcript only/i)
+  assert.match(voiceTracks(events.slice(0,3)).summary,/model audio unavailable/i)
+})
+
+test("browser narration uses only a local voice and cancels on pause, interruption and new replies", async()=>{
+  const {ReplyReader} = await import("../conversation_timeline.js")
+  let voices=[{localService:false,default:true}],spoken=[],cancelled=0
+  const synth={getVoices:()=>voices,speak:u=>spoken.push(u),cancel:()=>cancelled++}
+  const reader=new ReplyReader(synth,class {constructor(text){this.text=text}},assert.fail)
+  const cue=(log_id,label,offset_ms)=>({name:"output_transcript",log_id,label,offset_ms})
+  const cues=[cue("a","One",10),cue("a","Two",20),{interruption:true,offset_ms:25},cue("b","Three",30),cue("c","Four",50)]
+  assert.equal(reader.available(),false)
+  voices.push({localService:true})
+  assert.equal(reader.available(),true)
+  reader.start(cues,10)
+  reader.tick(9)
+  assert.equal(spoken.length,0)
+  reader.tick(21)
+  reader.tick(22)
+  assert.deepEqual(spoken.map(u=>u.text),["One","Two"])
+  assert.equal(spoken[0].voice,voices[1])
+  assert.equal(cancelled,0)
+  reader.tick(26)
+  assert.equal(cancelled,1)
+  reader.tick(51)
+  assert.equal(cancelled,2)
+  reader.stop()
+  assert.equal(cancelled,3)
+  reader.start(cues,49)
+  reader.tick(52)
+  assert.equal(spoken.at(-1).text,"Four")
+  assert.equal(spoken.length,5)
+})

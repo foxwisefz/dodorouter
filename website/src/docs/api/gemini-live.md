@@ -79,6 +79,8 @@ X-Dodo-Capture-Audio: output
 
 If your client cannot set headers, add `dodo_capture_audio=output` to the WebSocket query instead. Use exactly one option. Missing, duplicate or unsupported values leave capture off. DodoRouter consumes the option locally. Choose again on each connection, including when resuming a session. Transcription settings are independent.
 
+To hear both speakers in future sessions, use `X-Dodo-Capture-Audio: both` or `dodo_capture_audio=both`. A transcript and a `first_reply_audio` marker cannot restore an unsaved recording. On the conversation timeline, **Read missing replies** can speak the transcript with a local browser voice. This synthetic audio is only a listening aid.
+
 The router owner can listen in **Sessions → Conversation** or the individual turn log. WAV clips are stored separately and deleted with the log. To let an agent download saved clips, [grant separate MCP audio access](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Recording alone grants no agent access. Realtime turns are excluded from text evaluations. Save complete microphone audio to [replay a single Gemini Live question on Google or OpenAI](/docs/conversation-replay/#replay-one-gemini-live-turn).
 
 New turns retain selected setup fields for replay alongside system instructions and tools. These include generation and thinking settings, prebuilt voice and language, activity detection, transcription, proactivity and context window compression. The additional settings have a 64 KiB budget. Check for `gemini_settings_truncated` before assuming every option was captured. Earlier recordings can lack these settings.
