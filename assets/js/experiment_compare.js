@@ -366,8 +366,10 @@ export default {
         play.disabled = slider.disabled = !state.duration
         render()
         seek(state.fork)
+        return true
       } catch (e) {
         if (revision === current) error(e instanceof SyntaxError ? "The JSON file could not be read." : e.message)
+        return false
       }
     }
     const policies = find("[data-policies]")
