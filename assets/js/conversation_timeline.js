@@ -146,7 +146,7 @@ export function filterMoments(events,filter) {
   if (filter === "transcript") return events.filter(transcript)
   if (filter === "interruptions") return events.filter(e=>e.interruption)
   if (filter !== "highlights") return events
-  const firstPlayback = events.find(e=>e.name === "playback.started")
+  const firstPlayback = events.find(e=>e.name === "playback.started" && e.status !== "simulated")
   return events.filter(e=>e.interruption || e === firstPlayback ||
     ["failed","error"].includes(e.status) ||
     ["user.repeated","speech.detected","input_transcript","output_transcript","tool_call"].includes(e.name))
@@ -162,6 +162,7 @@ function momentTitle(e) {
 
 export function playbackEvidence(event) {
   if (event.track !== "playback") return null
+  if (event.status === "simulated") return "Simulated playback"
   const position = event.attributes?.position_ms
   const action = {
     "audio.delivered":"Delivery reported",
@@ -198,7 +199,7 @@ export function windowSummary(events, a, b) {
     if (event.name === "request" && event.log_id && !event.event_id) {
       requests.set(event.log_id,event.attributes?.cost_usd)
     }
-    if (event.name === "playback.started" && event.offset_ms >= start) {
+    if (event.name === "playback.started" && event.status !== "simulated" && event.offset_ms >= start) {
       firstPlayback ??= event.offset_ms - start
     }
   }
@@ -220,7 +221,7 @@ export function deviceClips(events) {
       sources.set(event.request_id, sources.has(event.request_id) ? null : event)
     }
     const id = event.attributes?.audio_id
-    if (event.track !== "playback" || !event.name?.startsWith("playback.") ||
+    if (event.status === "simulated" || event.track !== "playback" || !event.name?.startsWith("playback.") ||
         typeof id !== "string" || !id.trim()) continue
     if (!groups.has(id)) groups.set(id,[])
     groups.get(id).push(event)

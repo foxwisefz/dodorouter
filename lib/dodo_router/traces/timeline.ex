@@ -200,12 +200,29 @@ defmodule DodoRouter.Traces.Timeline do
           is_map(item),
           is_binary(item["type"]) do
         name = item["type"]
-        at = timestamp(item["at"], finish)
+        # Live turns carry wall time. Continuous replays use only elapsed
+        # time from the start of this request, before session normalization.
+        fallback =
+          case item["offset_ms"] do
+            n when is_integer(n) and n >= 0 and n <= base.duration_ms -> base.offset_ms + n
+            _ -> finish
+          end
+
+        at = timestamp(item["at"], fallback)
+
+        duration =
+          case item["duration_ms"] do
+            ms when is_integer(ms) and ms >= 0 -> min(ms, max(0, finish - at))
+            _ -> 0
+          end
+
         label = if bodies, do: item["text"] || item["name"] || name, else: name
 
         lane =
           case name do
-            "input_transcript" -> "microphone"
+            name when name in ~w(input_transcript microphone speech_started) -> "microphone"
+            "playback." <> _ -> "playback"
+            "listener_decision" -> "application"
             "tool_" <> _ -> "tools"
             _ -> "model"
           end
@@ -216,8 +233,13 @@ defmodule DodoRouter.Traces.Timeline do
             name: name,
             label: label,
             offset_ms: at,
-            duration_ms: 0,
-            status: if(name == "turn_completed", do: base.status, else: "observed"),
+            duration_ms: duration,
+            status:
+              cond do
+                item["evidence"] == "simulated" -> "simulated"
+                name == "turn_completed" -> base.status
+                true -> "observed"
+              end,
             track: lane,
             parent_span_id: base.span_id,
             span_id: item["id"],
@@ -358,7 +380,7 @@ defmodule DodoRouter.Traces.Timeline do
 
   def interruption?(e),
     do:
-      e.name in ~w(playback.interrupted playback.discarded tool_call_cancellation) or
+      e.name in ~w(interrupted playback.interrupted playback.discarded tool_call_cancellation) or
         (e.name == "request" and e.status in ~w(interrupted cancelled)) or
         String.ends_with?(e.name, [".cancelled", ".canceled", ".interrupted"])
 
@@ -372,7 +394,9 @@ defmodule DodoRouter.Traces.Timeline do
       requests: length(logs),
       application_events: length(app),
       first_playback_ms:
-        Enum.find_value(events, fn e -> if e.name == "playback.started", do: e.offset_ms end),
+        Enum.find_value(events, fn e ->
+          if e.name == "playback.started" and Map.has_key?(e, :event_id), do: e.offset_ms
+        end),
       interruptions: Enum.count(events, &interruption?/1),
       cost_usd: if(costs != [], do: money(Enum.reduce(costs, &Decimal.add/2))),
       unpriced_requests: length(logs) - length(costs)

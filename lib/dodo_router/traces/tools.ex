@@ -164,7 +164,7 @@ defmodule DodoRouter.Traces.Tools do
        "filter" => %{"type" => "string", "enum" => Conversations.filters()}
      })},
     {"get_session_timeline", "Inspect conversation timeline",
-     "All visible routers on one clock. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
+     "All visible routers on one clock. Continuous voice replay offsets are relative to the replay request start. Simulated playback does not count as device playback. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
      @read, ["session_id"], @base},
     {"get_application_events", "Read application events",
      "Application events including OTLP spans and playback acknowledgements. Attributes require logs:read_bodies.",
@@ -173,7 +173,7 @@ defmodule DodoRouter.Traces.Tools do
      "Recorded audio delivery, playback positions, completion, interruption and discard events. Attributes require logs:read_bodies.",
      @read, ["session_id"], @base},
     {"get_interruption_history", "Inspect interruptions",
-     "Cancellations, discarded playback and interruptions. Device positions require logs:read_bodies.",
+     "Cancellations, discarded playback and interruptions, including standalone interrupted markers in continuous voice replays. Inspect the full timeline for related tool_cancelled events. Device positions require logs:read_bodies.",
      @read, ["session_id"], @base},
     {"get_related_requests", "Inspect related requests",
      "Requests across routers. Optionally filter by span_id for that span and descendants. Open log_id with get_log on its router.",

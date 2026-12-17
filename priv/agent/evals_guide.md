@@ -70,6 +70,8 @@ the non-streaming alternative. Default `mode: "independent"` preserves recorded 
 
 ### Replay a Gemini Live question
 
+For a completed continuous voice replay, use `voice-replay-<replay_id>` as the session ID for `get_session_timeline`. The replay request starts at zero in a standalone session. Microphone clips retain their durations. `get_interruption_history` includes each `interrupted` marker. Inspect related `tool_cancelled` events on the full timeline. They do not add a second interruption. Simulated playback does not establish device playback.
+
 For a paid **continuous** experiment, confirm permission to send the recording, instructions and tool data to each provider. Call `replay_voice_session` once per candidate with the same `session_id`, a matching `provider_key_id` and `model`. Omit `log_id`. Each run starts empty using the first microphone setup and streams up to ten minutes of saved Gemini input from one router and listener. Each candidate generates its own replies and searches. Use a separate experimental backend state per candidate. The default `tool_mode` is `live` and needs function declarations. Choose `disabled` for a control run.
 
 Poll `get_voice_replay` throughout the run, including while searching. In `waiting_for_tools`, validate names and arguments, execute only permitted calls and send the current batch through `submit_voice_tool_results` within 30 seconds. Speech can invalidate a round. Drop old results if the round changes or disappears. Never retry a paid start automatically. In default historical mode check that the `microphone` log IDs and offsets in both timelines match. Compare `tool_call`, `tool_cancelled`, `interrupted`, `first_reply_audio`, transcripts and list cost. Use `get_audio` on each generated log with side `output`. Historical mode fixes listener timing. Generated audio and estimated queued milliseconds do not establish what a listener heard.
@@ -558,7 +560,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
 | `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
 | `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |
-| `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
+| `get_interruption_history` | Voice and playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
 | `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |

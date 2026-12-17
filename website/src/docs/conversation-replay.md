@@ -136,6 +136,8 @@ Each `run_session` starts `replay_voice_session` over MCP. The example runs sequ
 - **Results.** Compare calls by function name, cancelled calls, interruptions, time to first generated audio and list cost. Retrieve the full snapshot with `get_voice_replay` by `replay_id`. Download the combined generated WAV with `get_audio` using the returned router, log ID and side `output`. Each `first_reply_audio` marker includes a session `offset_ms` and a `wav_offset_ms` into the concatenated output. The WAV includes generated audio interrupted before it could play. The output limit is 32 MiB.
 - **Interpretation.** In historical mode, listener speech stays fixed even when a faster model might have changed the next question. OpenAI history is trimmed on interruption using estimated real-time playback. Actual device playback remains unknown. Use [application events](/docs/api/events/) in a live trial to measure what people heard.
 
+To inspect a completed run, open `voice-replay-<replay_id>` in **Conversations** or pass that session ID to `get_session_timeline`. Replay events use the request start as their time origin. Select **Interruptions** to jump to a speech interruption, then look at **Tools** to see whether it cancelled a search. Microphone bars show the scheduled input intervals. Simulated playback stays separate from device reports.
+
 ### Counterfactual listener
 
 Would the listener still say “Just do it!” if speech started sooner? Use the same opening recording and listener rules for both candidates. The listener can repeat the request, ask a different recorded question or stay silent. Each decision happens while the candidate connection is open, so a repeat can interrupt a search or a spoken reply.

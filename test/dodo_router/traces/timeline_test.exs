@@ -113,6 +113,95 @@ defmodule DodoRouter.Traces.TimelineTest do
     assert {:denied, _} = Tools.call(full, "fork_session", args)
   end
 
+  test "voice replay offsets survive dashboard and MCP projection, including bare interruptions",
+       ctx do
+    timeline = [
+      %{type: "microphone", offset_ms: 0, duration_ms: 6290, log_id: "original"},
+      %{type: "speech_started", offset_ms: 3453},
+      %{type: "first_reply_audio", offset_ms: 6747},
+      %{type: "tool_call", offset_ms: 8301},
+      %{type: "interrupted", offset_ms: 19122},
+      %{type: "interrupted", offset_ms: 41746},
+      %{type: "tool_cancelled", offset_ms: 41748},
+      %{type: "turn_completed", offset_ms: 164_905}
+    ]
+
+    LogsFixtures.log_with_session(ctx.a, "voice-replay-test", %{
+      call_type: "realtime",
+      latency_ms: 180_079,
+      response_body: Jason.encode!(%{timeline: timeline})
+    })
+
+    assert {:ok, t} = Timeline.fetch(ctx.scope, "voice-replay-test")
+    assert t.duration_ms == 180_079
+    assert [request, mic, speech | _] = t.events
+    assert request.name == "request"
+    assert Enum.map(tl(t.events), & &1.offset_ms) == Enum.map(timeline, & &1.offset_ms)
+    assert mic.duration_ms == 6290 and mic.track == "microphone" and speech.track == "microphone"
+    assert t.summary.interruptions == 2
+    p = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
+    args = %{"session_id" => "voice-replay-test"}
+    assert {:ok, page, _} = Tools.call(p, "get_session_timeline", args)
+    assert Enum.map(page.events, & &1.offset_ms) == Enum.map(t.events, & &1.offset_ms)
+    refute Jason.encode!(page) =~ "original"
+    assert {:ok, history, _} = Tools.call(p, "get_interruption_history", args)
+    assert Enum.map(history.events, & &1.offset_ms) == [19122, 41746]
+  end
+
+  test "relative offsets use each request start and preserve absolute timestamps", ctx do
+    log =
+      LogsFixtures.log_with_session(ctx.a, "kids", %{
+        call_type: "realtime",
+        latency_ms: 1000,
+        response_body:
+          Jason.encode!(%{
+            timeline: [
+              %{type: "absolute", at: "2026-11-01T01:00:02.100Z", offset_ms: 875},
+              %{type: "relative", at: "invalid", offset_ms: 250},
+              %{type: "negative", offset_ms: -10000},
+              %{type: "invalid", offset_ms: "25"},
+              %{type: "outside", offset_ms: 12000}
+            ]
+          })
+      })
+
+    Repo.update!(Ecto.Changeset.change(log, inserted_at: ~U[2026-11-01 01:00:03.000000Z]))
+    {:ok, t} = Timeline.fetch(ctx.scope, "kids")
+
+    assert for(e <- t.events, e.log_id == log.id, do: e.offset_ms) == [
+             2000,
+             2100,
+             2250,
+             3000,
+             3000,
+             3000
+           ]
+  end
+
+  test "simulated playback stays distinct from reported device playback", ctx do
+    LogsFixtures.log_with_session(ctx.a, "simulation", %{
+      call_type: "realtime",
+      latency_ms: 1000,
+      response_body:
+        Jason.encode!(%{
+          timeline: [
+            %{type: "playback.started", offset_ms: 100, evidence: "simulated"},
+            %{type: "listener_decision", offset_ms: 400, evidence: "simulated"}
+          ]
+        })
+    })
+
+    {:ok, t} = Timeline.fetch(ctx.scope, "simulation", bodies: false)
+
+    assert [
+             _,
+             %{track: "playback", status: "simulated"},
+             %{track: "application", status: "simulated"}
+           ] = t.events
+
+    assert t.summary.first_playback_ms == nil
+  end
+
   test "new clips align to first observed sample without embedding bytes", ctx do
     log =
       LogsFixtures.log_with_session(ctx.a, "clip", %{
