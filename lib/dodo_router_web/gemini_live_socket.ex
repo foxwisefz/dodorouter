@@ -4,6 +4,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
   alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
   alias DodoRouterWeb.{GeminiLiveResumption, GeminiStreamTiming, RealtimeRelay}
+  alias DodoRouterWeb.LiveBridgeSocket
   require Logger
 
   @setup_timeout 10_000
@@ -85,11 +86,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           RealtimeRelay.relay(frames, state, &on_data/2)
       end
     else
+      {:error, :unsupported_setup} ->
+        {:stop, :normal, {1008, "Unsupported Gemini Live setup for OpenAI Realtime."}, nil}
+
       {:error, :upstream_unavailable} ->
         {:stop, :normal, {1011, "Gemini Live setup failed."}, nil}
 
-      :error ->
-        {:stop, :normal, {1008, "Invalid Gemini Live resumption handle."}, nil}
+      reason when reason in [:error, {:error, :resume_failed}] ->
+        message = "Invalid Gemini Live resumption handle."
+
+        if initial[:bridge_first] || reason == {:error, :resume_failed} do
+          error =
+            Jason.encode!(%{error: %{code: 400, status: "INVALID_ARGUMENT", message: message}})
+
+          {:stop, :normal, {1008, message}, [{opcode, error}], nil}
+        else
+          {:stop, :normal, {1008, message}, nil}
+        end
 
       _ ->
         {:stop, :normal, {1008, "Send one Gemini Live setup message first."}, nil}
@@ -104,15 +117,51 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
 
       {:ok, msg} when is_map(msg) ->
-        with {:ok, state} <- RealtimeRelay.forward({opcode, data}, state) do
-          state = if client_turn_frame?(msg), do: start_turn(state), else: state
-          timeline = GeminiLiveTimeline.forwarded(timeline(state), msg)
-          audio = GeminiAudio.forwarded(state[:audio], msg)
-          {:ok, Map.merge(state, %{timeline: timeline, audio: audio})}
+        if match?(%{target: %{bridge: _}}, state) do
+          bridge_input(state, msg)
+        else
+          with {:ok, state} <- RealtimeRelay.forward({opcode, data}, state) do
+            {:ok, forwarded(state, msg)}
+          end
         end
 
       _ ->
         {:stop, :normal, {1007, "Expected a Gemini Live JSON message."}, state}
+    end
+  end
+
+  defp forwarded(state, msg) do
+    state = if client_turn_frame?(msg), do: start_turn(state), else: state
+    timeline = GeminiLiveTimeline.forwarded(timeline(state), msg)
+    audio = GeminiAudio.forwarded(state[:audio], msg)
+    Map.merge(state, %{timeline: timeline, audio: audio})
+  end
+
+  defp bridge_input(state, msg) do
+    state = GeminiStreamTiming.begin_batch(state)
+
+    case LiveBridgeSocket.client(state, msg) do
+      {:ok, state, messages} ->
+        # Tool results belong to the current turn, including silent completions.
+        # Other client input may first cancel an older turn.
+        tool? = is_map(msg["toolResponse"] || msg["tool_response"])
+        state = if tool?, do: forwarded(state, msg), else: state
+        {:emit, frames, state} = emit(messages, state)
+        state = if tool?, do: state, else: forwarded(state, msg)
+
+        case frames do
+          [] -> {:ok, state}
+          _ -> GeminiStreamTiming.dispatch({:push, frames, state})
+        end
+
+      :ignored ->
+        {:ok, state}
+
+      :error ->
+        {:stop, :normal, {1008, "Unsupported Gemini Live input for OpenAI Realtime."}, state}
+
+      stop ->
+        stop
     end
   end
 
@@ -180,6 +229,12 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     observe_start? or observe_audio? or String.contains?(data, @observed_fields)
   end
 
+  defp on_data({_, data}, %{target: %{bridge: _}} = state) do
+    with {:ok, state, messages} <- LiveBridgeSocket.server(state, data) do
+      emit(messages, state)
+    end
+  end
+
   defp on_data({opcode, data} = frame, state) do
     if observe?(data, state) do
       at = GeminiLiveTimeline.clock()
@@ -206,10 +261,22 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     end
   end
 
+  defp emit(messages, state) do
+    {frames, state} =
+      Enum.map_reduce(messages, state, fn message, state ->
+        {usage, wire} = Map.pop(message, "_openai_usage")
+        data = Jason.encode!(wire)
+        state = observe_turn(wire, state, GeminiLiveTimeline.clock(), byte_size(data), usage)
+        {{state.target.opcode, data}, state}
+      end)
+
+    {:emit, frames, state}
+  end
+
   # Live sockets can cross a code upgrade before their first new observation.
   defp timeline(state), do: Map.get(state, :timeline, %GeminiLiveTimeline{})
 
-  defp observe_turn(message, state, at, bytes) do
+  defp observe_turn(message, state, at, bytes, raw \\ nil) do
     usage = message["usageMetadata"] || message["usage_metadata"]
     usage = if is_map(usage), do: usage, else: state.usage
     content = message["serverContent"] || message["server_content"]
@@ -253,10 +320,11 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       end
 
     if complete? do
+      usage = if raw, do: {:openai, usage, raw}, else: normalize_keys(usage)
       status = if interrupted, do: "interrupted", else: "completed"
 
       state =
-        case report_turn(state, normalize_keys(usage), status, transcript, timeline, at) do
+        case report_turn(state, usage, status, transcript, timeline, at) do
           %GeminiStreamTiming{} = timing -> %{state | timing: timing}
           _ -> state
         end

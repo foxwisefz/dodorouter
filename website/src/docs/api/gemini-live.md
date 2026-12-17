@@ -1,13 +1,31 @@
 ---
 title: Gemini Live audio
 navTitle: Gemini Live audio
-description: Stream speech to and from the Gemini Developer API through a router using the Google Gen AI SDK.
+description: Use a Gemini Live client with Google or OpenAI Realtime through one router.
 order: 8.3
 ---
 
 # Gemini Live audio
 
 Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Routing Chain**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
+
+## Switch to OpenAI Realtime
+
+Keep the same Gemini WebSocket URL, router key and client messages. In **Routing Chain**, put an OpenAI API key with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
+
+**Check the order before sending audio.** On a fresh connection the first eligible voice step determines which provider receives instructions, speech and tool data. Setup retries stay within that provider. A connected call stays on one step. The [native OpenAI endpoint](/docs/api/realtime/) continues to select only OpenAI steps.
+
+DodoRouter waits for OpenAI to accept the session before returning `setupComplete`. The bridge supports the following Gemini Live features.
+
+- Use audio output, text instructions and function declarations. An OpenAI voice name such as `cedar` in `prebuiltVoiceConfig.voiceName` selects that voice. Google voices such as Kore use `marin`.
+- Stream mono PCM16 at 16 or 24 kHz. The bridge resamples 16 kHz input continuously and returns `audio/pcm;rate=24000`. Inject text context through `clientContent` with `turnComplete: false` to avoid requesting a response.
+- Automatic speech detection sends `voiceActivity` start and end events with microphone offsets, even during external playback. Handle `serverContent.interrupted` and `toolCallCancellation` to stop local playback and work. For manual detection, disable automatic activity detection and send `activityStart` and `activityEnd`.
+- Match function responses by ID. The bridge accepts microphone audio while tools run. It waits for final results from the batch before continuing. `WHEN_IDLE` waits for model generation, without visibility into device playback. A fully `SILENT` batch ends the turn without requesting speech. Intermediate `willContinue` updates leave the call pending until its final result. Late cancelled results are ignored.
+- Output transcripts stream with audio. Request `inputAudioTranscription: {}` to enable [OpenAI input transcription](https://developers.openai.com/api/docs/guides/realtime-transcription), which can finish late and incur separate charges. Turn cost uses available Realtime response usage and catalog pricing. Check `response_body.usage` for OpenAI counts across tool rounds and `usageMetadata` for Gemini-compatible totals.
+
+**Limits.** Google-specific thinking, generation controls, speech sensitivity, context compression and checkpoint creation do not transfer. Built-in Google tools, remote tool servers, video and manual detection combined with `NO_INTERRUPTION` are unsupported. Function calls are delivered after OpenAI finishes the response. Device playback progress is unknown, so interrupted history can include audio the listener missed.
+
+An empty `sessionResumption` is accepted. A valid Google checkpoint still targets its original configured Google key and model. Omit the handle to start on GPT. If resumption fails with a top-level error, clear the handle and reconnect with the context you want to restore. Reusing a session ID groups logs only.
 
 ## Send speech and save the reply
 
@@ -61,7 +79,7 @@ For microphone conversations, send PCM chunks as you capture them and play the r
 
 Open `wss://api.dodorouter.com/r/{router_slug}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`. A server-side client can send its router key in `Authorization: Bearer …` or `x-goog-api-key`. The route also accepts the Google JavaScript SDK’s `key` query parameter. Keep the router key on your server and redact that parameter in reverse-proxy access logs.
 
-Send `setup` as the first JSON message. DodoRouter selects the model from the routing step and preserves the session options, including voice, transcription and tools. Wait for `setupComplete` before sending `realtimeInput`. Audio chunks travel as base64 inside JSON. Use `serverContent.interrupted` to clear pending playback when the user interrupts. [Gemini Live protocol reference](https://ai.google.dev/api/live).
+Send `setup` as the first JSON message. On Google steps, DodoRouter selects the model from the routing step and preserves the session options, including voice, transcription and tools. Wait for `setupComplete` before sending `realtimeInput`. Audio chunks travel as base64 inside JSON. Use `serverContent.interrupted` to clear pending playback when the user interrupts. [Gemini Live protocol reference](https://ai.google.dev/api/live).
 
 ## Save audio for playback
 
@@ -95,7 +113,7 @@ Choose `gemini-4-live` on a Google step. In the client setup, set `generationCon
 
 ## Routing and logs
 
-During setup, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
+For native Google sessions, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
 
 During an active turn the dashboard shows an in-flight row, including when you open Logs mid-turn. A session ID also lets you follow that turn from the router’s Sessions page. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
 
@@ -138,6 +156,8 @@ The timeline retains up to 128 text and tool entries sharing a 64 KiB budget per
 ## Stream timing
 
 On new Gemini Live connections, DodoRouter automatically records timing for provider data frames within each logged turn. No audio opt-in is needed. In MCP, find the turn with `list_logs` filtered by session, then read `get_log` with `logs:read` and `logs:read_bodies`. Extract only `response_body.stream_timing` to share diagnostics. The rest of the log may contain private content.
+
+On bridged calls, rows correspond to emitted Gemini messages. A single OpenAI event can produce multiple messages. For locally generated tool acknowledgements, arrival is the client input callback.
 
 Pair each array in `frames` with `columns` in order. Add microsecond offsets to the connection’s `origin_utc` to compare with synchronized client clocks. Use offset differences within the connection to avoid wall-clock adjustments.
 

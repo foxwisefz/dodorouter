@@ -104,7 +104,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
   end
 
   defp upgrade(conn, _router, [], protocol) do
-    family = if protocol == :openai, do: "OpenAI Realtime", else: "Google Gemini Live"
+    family =
+      if protocol == :openai, do: "OpenAI Realtime", else: "Google Gemini Live or OpenAI Realtime"
 
     error(
       conn,
@@ -135,6 +136,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
            %{
              connect: connect,
              router_id: resumption_scope,
+             bridge_first: hd(steps).provider == "openai",
              audio: audio,
              timing: DodoRouterWeb.GeminiStreamTiming.new(conn.adapter)
            }}
@@ -161,7 +163,31 @@ defmodule DodoRouterWeb.RealtimeProxyController do
     end
   end
 
+  # Pick a family before dialing. Never send a Google resumption token to
+  # another provider, or transfer a conversation after setup has succeeded.
+  defp connect_gemini([%{provider: "openai"} | _] = steps, headers, context, nil, setup, opcode) do
+    alias DodoRouter.Proxy.LiveSetup
+    alias DodoRouterWeb.LiveBridgeSocket
+
+    with {:ok, session} <- LiveSetup.convert(setup) do
+      dial = &LiveBridgeSocket.connect(&1, &2, session)
+
+      case Realtime.connect(Enum.filter(steps, &(&1.provider == "openai")), headers, dial) do
+        {:ok, {upstream, frames}, step, attempts} ->
+          context = serving_context(context, step, attempts)
+          target = LiveBridgeSocket.target(session, opcode)
+          {:ok, upstream, frames, RealtimeLog.gemini_reporter(context, setup), target}
+
+        {:error, attempts} ->
+          connection_failure(context, attempts)
+      end
+    else
+      :error -> {:error, :unsupported_setup}
+    end
+  end
+
   defp connect_gemini(steps, headers, context, target, setup, opcode) do
+    steps = Enum.filter(steps, &(&1.provider == "google"))
     configure = &GeminiLiveSocket.setup(&1, &2, setup, opcode)
 
     case Realtime.connect_gemini(steps, headers, target, configure) do
@@ -171,7 +197,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
         {:ok, upstream, frames, RealtimeLog.gemini_reporter(context, setup), target}
 
       {:error, attempts} ->
-        connection_failure(context, attempts)
+        result = connection_failure(context, attempts)
+        if target, do: {:error, :resume_failed}, else: result
     end
   end
 
