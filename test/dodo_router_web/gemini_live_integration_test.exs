@@ -27,6 +27,16 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       start_supervised!({Bandit, plug: provider, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    old_openai = Application.fetch_env(:dodo_router, :openai_realtime_url)
+    Application.put_env(:dodo_router, :openai_realtime_url, "ws://127.0.0.1:#{port}/v1/realtime")
+
+    on_exit(fn ->
+      case old_openai do
+        {:ok, value} -> Application.put_env(:dodo_router, :openai_realtime_url, value)
+        :error -> Application.delete_env(:dodo_router, :openai_realtime_url)
+      end
+    end)
+
     previous = Application.fetch_env(:dodo_router, :gemini_live_url)
     Application.put_env(:dodo_router, :gemini_live_url, "ws://127.0.0.1:#{port}" <> @path)
 
@@ -586,15 +596,301 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     end
   end
 
-  defp add_step(ctx, model, secret) do
+  test "Gemini clients use the leading OpenAI step, keep tool history and receive billed audio",
+       ctx do
+    add_step(ctx, "gpt-realtime", "openai-secret", "openai")
+    add_step(ctx, "gemini-4-live", "google-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, client} =
+      RealtimeConnection.connect(ctx.url, [
+        {"x-goog-api-key", ctx.router_key},
+        {"x-session-id", "bridged"}
+      ])
+
+    setup = %{
+      "model" => "models/gemini-4-live",
+      "systemInstruction" => %{"parts" => [%{"text" => "Tell stories"}]},
+      "outputAudioTranscription" => %{},
+      "tools" => [
+        %{
+          "functionDeclarations" => [
+            %{"name" => "lookup", "parameters" => %{"type" => "OBJECT", "properties" => %{}}}
+          ]
+        }
+      ]
+    }
+
+    client = send_json(client, %{"setup" => setup})
+    assert_receive {:dial, "/v1/realtime", "model=gpt-realtime", headers}, 2000
+    assert {"authorization", "Bearer openai-secret"} in headers
+    refute inspect(headers) =~ ctx.router_key
+    refute List.keymember?(headers, "x-goog-api-key", 0)
+    assert_receive {:upstream_frame, pid, :text, update}, 2000
+
+    assert %{
+             "type" => "session.update",
+             "session" => %{"instructions" => "Tell stories", "tools" => [%{"name" => "lookup"}]}
+           } = Jason.decode!(update)
+
+    reply(pid, %{"type" => "session.created"})
+    reply(pid, %{"type" => "session.updated"})
+    {client, [_]} = receive_frames(client, :setup)
+    {:ok, client} = RealtimeConnection.send_frame(client, {:binary, @input})
+    assert_receive {:upstream_frame, ^pid, :text, audio}, 2000
+    assert %{"type" => "input_audio_buffer.append", "audio" => pcm} = Jason.decode!(audio)
+    assert byte_size(Base.decode64!(pcm)) == 4
+    reply(pid, %{"type" => "response.created", "response" => %{"id" => "r1"}})
+
+    usage = %{
+      "input_tokens" => 5,
+      "output_tokens" => 3,
+      "total_tokens" => 8,
+      "input_token_details" => %{"audio_tokens" => 2, "cached_tokens" => 0},
+      "output_token_details" => %{"audio_tokens" => 2}
+    }
+
+    call = %{
+      "type" => "function_call",
+      "call_id" => "call1",
+      "name" => "lookup",
+      "arguments" => "{}"
+    }
+
+    reply(pid, %{
+      "type" => "response.done",
+      "response" => %{"id" => "r1", "status" => "completed", "output" => [call], "usage" => usage}
+    })
+
+    {client, [%{"toolCall" => %{"functionCalls" => [%{"id" => "call1", "name" => "lookup"}]}}]} =
+      read_json(client, "toolCall")
+
+    client =
+      send_json(client, %{
+        "toolResponse" => %{
+          "functionResponses" => [
+            %{"id" => "call1", "name" => "lookup", "response" => %{"ok" => true}}
+          ]
+        }
+      })
+
+    assert_receive {:upstream_frame, ^pid, :text, result}, 2000
+
+    assert %{"item" => %{"call_id" => "call1", "type" => "function_call_output"}} =
+             Jason.decode!(result)
+
+    assert_receive {:upstream_frame, ^pid, :text, create}, 2000
+    assert %{"type" => "response.create"} = Jason.decode!(create)
+    reply(pid, %{"type" => "response.created", "response" => %{"id" => "r2"}})
+
+    reply(pid, %{
+      "type" => "response.output_audio.delta",
+      "response_id" => "r2",
+      "delta" => "AwQFBg=="
+    })
+
+    reply(pid, %{
+      "type" => "response.output_audio_transcript.delta",
+      "response_id" => "r2",
+      "delta" => "Once"
+    })
+
+    reply(pid, %{
+      "type" => "response.output_audio_transcript.done",
+      "response_id" => "r2",
+      "transcript" => "Once"
+    })
+
+    reply(pid, %{
+      "type" => "response.done",
+      "response" => %{"id" => "r2", "status" => "completed", "output" => [], "usage" => usage}
+    })
+
+    {client, frames} = read_json(client, "turnComplete")
+    assert hd(frames) == Jason.decode!(@output)
+    assert List.last(frames)["usageMetadata"]["totalTokenCount"] == 16
+    refute inspect(frames) =~ "_openai_usage"
+    assert_receive {:log_created, _}, 2000
+
+    assert {:ok, %{logs: [log]}, _} =
+             Tools.call(ctx.principal, "list_logs", %{"session_id" => "bridged"})
+
+    assert log.provider == "openai"
+    assert log.total_tokens == 16
+    assert {:ok, detail, _} = Tools.call(ctx.principal, "get_log", %{"id" => log.id})
+    assert detail.response_body["usage"]["input_tokens"] == 10
+    assert detail.response_body["transcript"]["output"] == "Once"
+    assert detail.response_body["stream_timing"]["frames"] != []
+    assert detail.response_body["bridge"] == "gemini_live_to_openai"
+    RealtimeConnection.close(client)
+  end
+
+  test "Walkbot can interrupt external narration and finish a silent tool on the same socket",
+       ctx do
+    add_step(ctx, "gpt-realtime-2.1", "test-secret", "openai")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, client} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    setup = %{
+      "model" => "models/gemini-3.8-live",
+      "sessionResumption" => %{},
+      "contextWindowCompression" => %{"slidingWindow" => %{}},
+      "generationConfig" => %{
+        "responseModalities" => ["AUDIO"],
+        "speechConfig" => %{"voiceConfig" => %{"prebuiltVoiceConfig" => %{"voiceName" => "Kore"}}}
+      },
+      "systemInstruction" => %{"parts" => [%{"text" => "Base"}, %{"text" => "Channel"}]},
+      "inputAudioTranscription" => %{},
+      "outputAudioTranscription" => %{},
+      "tools" => [
+        %{
+          "functionDeclarations" => [
+            %{
+              "name" => "tell_story",
+              "behavior" => "NON_BLOCKING",
+              "parameters" => %{"type" => "OBJECT", "properties" => %{}}
+            }
+          ]
+        }
+      ]
+    }
+
+    client = send_json(client, %{"setup" => setup})
+    assert_receive {:upstream_frame, pid, :text, data}, 2000
+
+    assert %{
+             "session" => %{
+               "instructions" => "Base\nChannel",
+               "audio" => %{"output" => %{"voice" => "marin"}}
+             }
+           } = Jason.decode!(data)
+
+    reply(pid, %{"type" => "session.updated"})
+    {client, _} = receive_frames(client, :setup)
+
+    client =
+      send_json(client, %{
+        "clientContent" => %{
+          "turns" => [%{"role" => "user", "parts" => [%{"text" => "context"}]}],
+          "turnComplete" => false
+        }
+      })
+
+    assert_receive {:upstream_frame, ^pid, :text, item}, 2000
+    assert Jason.decode!(item)["type"] == "conversation.item.create"
+
+    tool = fn id ->
+      reply(pid, %{"type" => "response.created", "response" => %{"id" => id}})
+
+      reply(pid, %{
+        "type" => "response.done",
+        "response" => %{
+          "id" => id,
+          "status" => "completed",
+          "output" => [
+            %{
+              "type" => "function_call",
+              "name" => "tell_story",
+              "arguments" => "{}",
+              "call_id" => id
+            }
+          ]
+        }
+      })
+    end
+
+    silent = fn client, id ->
+      send_json(client, %{
+        "toolResponse" => %{
+          "functionResponses" => [
+            %{
+              "id" => id,
+              "name" => "tell_story",
+              "response" => %{"ok" => true},
+              "scheduling" => "SILENT"
+            }
+          ]
+        }
+      })
+    end
+
+    tool.("a")
+    {client, [_]} = read_json(client, "toolCall")
+    reply(pid, %{"type" => "input_audio_buffer.speech_started", "audio_start_ms" => 1230})
+
+    {client,
+     [
+       %{"voiceActivity" => %{"type" => "ACTIVITY_START"}},
+       %{"toolCallCancellation" => %{"ids" => ["a"]}},
+       %{"serverContent" => %{"interrupted" => true, "turnComplete" => true}}
+     ]} = read_json(client, "turnComplete")
+
+    assert_receive {:log_created, %{response_body: first}}, 2000
+    assert Jason.decode!(first)["status"] == "interrupted"
+    client = silent.(client, "a")
+    reply(pid, %{"type" => "input_audio_buffer.speech_stopped", "audio_end_ms" => 2450})
+
+    {client, [%{"voiceActivity" => %{"type" => "ACTIVITY_END"}}]} =
+      read_json(client, "ACTIVITY_END")
+
+    tool.("b")
+    {client, [_]} = read_json(client, "toolCall")
+    client = silent.(client, "b")
+    assert_receive {:upstream_frame, ^pid, :text, result}, 2000
+    assert Jason.decode!(result)["item"]["call_id"] == "b"
+
+    {client, [%{"serverContent" => %{"turnComplete" => true}}]} =
+      read_json(client, "turnComplete")
+
+    assert_receive {:log_created, %{response_body: second}}, 2000
+
+    assert Enum.map(Jason.decode!(second)["timeline"], & &1["type"]) == [
+             "tool_call",
+             "tool_response",
+             "turn_completed"
+           ]
+
+    refute_receive {:upstream_frame, ^pid, _, _}, 50
+    RealtimeConnection.close(client)
+  end
+
+  test "an invalid checkpoint gets a clear error before any OpenAI dial", ctx do
+    add_step(ctx, "gpt-realtime", "test-secret", "openai")
+    {:ok, client} = RealtimeConnection.connect(ctx.url <> "?key=" <> ctx.router_key, [])
+    client = send_json(client, %{"setup" => %{"sessionResumption" => %{"handle" => "stale"}}})
+    {client, [{:text, data}, {:close, 1008, _}]} = receive_frames(client, :close)
+    assert %{"error" => %{"code" => 400}} = Jason.decode!(data)
+    refute_receive {:dial, _, _, _}, 50
+    RealtimeConnection.close(client)
+  end
+
+  defp send_json(client, map) do
+    {:ok, client} = RealtimeConnection.send_frame(client, {:text, Jason.encode!(map)})
+    client
+  end
+
+  defp reply(pid, map), do: send(pid, {:reply, {:text, Jason.encode!(map)}})
+
+  defp read_json(client, field, acc \\ []) do
+    assert {:ok, client, frames} = RealtimeConnection.recv(client, 2000)
+    data = acc ++ Enum.map(frames, fn {_, bytes} -> Jason.decode!(bytes) end)
+
+    if Enum.any?(data, &(Jason.encode!(&1) =~ field)),
+      do: {client, data},
+      else: read_json(client, field, data)
+  end
+
+  defp add_step(ctx, model, secret, provider \\ "google") do
     key =
-      ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "google", label: model})
+      ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: provider, label: model})
 
     ProvidersFixtures.seed_secrets_cache(ctx.user.id, key.key_ref, secret)
 
     {:ok, _} =
       Routers.create_routing_step(ctx.router, %{
-        provider: "google",
+        provider: provider,
         provider_key_id: key.id,
         model: model
       })

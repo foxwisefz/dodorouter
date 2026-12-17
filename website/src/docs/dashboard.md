@@ -27,6 +27,8 @@ Open a router to configure its **Routing Chain**, connect your app and inspect r
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
+For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Routing Chain**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
+
 For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
 Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.

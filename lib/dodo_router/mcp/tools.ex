@@ -262,6 +262,7 @@ defmodule DodoRouter.MCP.Tools do
           "without it those fields come back marked as withheld rather than missing. " <>
           "For native xAI Responses, read request_body.tools and tool_choice, response_body.output for calls and URL annotations, usage.server_side_tool_usage_details for x_posts_fetched and x_users_fetched, and dodo_stream_events (check dodo_stream_events_truncated). " <>
           "For ElevenLabs speech, inspect request_body.voice_settings and response_body.status, output_format, characters (input), character_cost (provider units when reported) and provider_request_id. " <>
+          "For Gemini clients served by OpenAI, response_body.bridge is gemini_live_to_openai. Inspect request_body.setup, timeline and accumulated response_body.usage across tool rounds. " <>
           "Gemini Live response_body.stream_timing pairs columns with frames for upstream arrival, dispatch and local send offsets in microseconds, PCM duration, mailbox depth and pending socket bytes. Check dropped. Local writes do not confirm receipt. " <>
           "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
@@ -306,7 +307,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "get_audio",
       title: "Get a voice recording",
       description:
-        "Retrieve one saved Gemini Live, voice replay or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini, OpenAI replay or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
+        "Retrieve one saved Gemini Live, voice replay or speech synthesis clip as an MCP audio/wav content block. Choose input (microphone) or output (Gemini, bridged OpenAI, OpenAI replay or TTS). Requires logs:read and logs:read_audio. No transcript or body access needed. Status partial indicates an incomplete clip. Recording must have been enabled on the original connection.",
       scopes: ["logs:read", "logs:read_audio"],
       schema: %{
         "type" => "object",

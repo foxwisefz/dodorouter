@@ -187,7 +187,8 @@ defmodule DodoRouterWeb.RouterLive.Connect do
         <p :if={@format == "gemini_live"}>
           On a Google routing step, select an AI Studio key and a Live model such as
           <code>gemini-4-live</code>
-          or <code>gemini-3.8-live</code>.
+          or <code>gemini-3.8-live</code>. To use GPT with the same client, put an OpenAI
+          Realtime step first and reconnect without a resumption handle.
           <a class="link link-primary" href="https://www.dodorouter.com/docs/api/gemini-live/">
             Stream audio with Gemini Live
           </a>

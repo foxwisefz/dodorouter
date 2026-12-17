@@ -29,7 +29,11 @@ defmodule DodoRouter.Proxy.Realtime do
         provider_key: %{provider_slug: provider, user_id: owner},
         model: model
       } ->
-        owner == router.user_id and protocol(provider, model) == requested_protocol
+        family = protocol(provider, model)
+
+        owner == router.user_id and
+          (family == requested_protocol or
+             (requested_protocol == :gemini and family == :openai))
 
       _ ->
         false

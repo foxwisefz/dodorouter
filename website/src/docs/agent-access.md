@@ -190,6 +190,8 @@ Use `get_experiment` with the saved `id` for recorded versus simulated measureme
 
 [Run the external Elixir example](/docs/elixir-replay/).
 
+On [bridged voice calls](/docs/api/gemini-live/#switch-to-openai-realtime), filter by provider `openai`. In `get_log`, look for `response_body.bridge: gemini_live_to_openai`, the client’s `request_body.setup` and accumulated OpenAI `response_body.usage`.
+
 For Gemini Live stalls, use `get_log` with `logs:read` and `logs:read_bodies`. [Stream timing](/docs/api/gemini-live/#stream-timing) in `response_body.stream_timing` covers frame arrivals through local socket writes, even with audio capture off. The surrounding log can contain transcripts.
 
 For [native xAI search](/docs/api/responses/#native-xai-search), read `x_posts_fetched` and `x_users_fetched` on timeline request attributes. With `logs:read_bodies`, inspect calls, tool definitions, tool choice and cited URLs. Use `get_log` to inspect the original output, usage and saved stream events. Timeline previews omit xAI request bodies over 64 KiB and responses over 512 KiB.

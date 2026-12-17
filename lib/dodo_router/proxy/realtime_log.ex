@@ -150,6 +150,12 @@ defmodule DodoRouter.Proxy.RealtimeLog do
        ) do
     {request_body, setup_flags} = Map.get(context, :captured_setup, {nil, []})
 
+    {usage, raw} =
+      case usage do
+        {:openai, counts, raw} -> {counts, raw}
+        _ -> {usage, nil}
+      end
+
     attrs = %{
       request_body: request_body,
       tools_invoked:
@@ -171,7 +177,12 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         do: Map.put(summary, "stream_timing", context.stream_timing),
         else: summary
 
-    record_turn(context, summary, :gemini_live, usage, attrs, submit)
+    if raw do
+      summary = Map.merge(summary, %{"bridge" => "gemini_live_to_openai", "usage" => raw})
+      record_turn(context, summary, :realtime, raw, attrs, submit)
+    else
+      record_turn(context, summary, :gemini_live, usage, attrs, submit)
+    end
   end
 
   defp put_transcript(summary, transcript) when map_size(transcript) == 0, do: summary

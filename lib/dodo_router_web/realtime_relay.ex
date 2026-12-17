@@ -28,6 +28,8 @@ defmodule DodoRouterWeb.RealtimeRelay do
       when opcode in [:text, :binary] do
     case on_data.(frame, state) do
       {:ok, out, state} -> relay(rest, state, on_data, [out | pending])
+      {:emit, frames, state} -> relay(rest, state, on_data, Enum.reverse(frames, pending))
+      {:stop, _, _, _} = stop -> stop
       :error -> disconnected(state)
     end
   end
