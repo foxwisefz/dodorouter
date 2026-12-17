@@ -1,7 +1,7 @@
 defmodule DodoRouter.Proxy.Realtime do
   @moduledoc "Selects configured speech-to-speech models for native OpenAI and Gemini WebSockets."
 
-  alias DodoRouter.{Providers, Routers}
+  alias DodoRouter.{OpenAICodexOAuth, Providers, Routers}
   alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection}
 
   @openai_endpoint "wss://api.openai.com/v1/realtime"
@@ -11,7 +11,31 @@ defmodule DodoRouter.Proxy.Realtime do
   @openai_model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
   @gemini_model ~r/\Agemini-(?:[\w.-]+-)?(?:live|native-audio)(?:-[\w.-]+)?\z/
 
+  # The Codex text adapter expects encoded credentials. Realtime takes only
+  # the current bearer, including when the OAuth helper refreshes it.
+  def bearer(%{provider_slug: "openai-codex"} = key) do
+    raw = Providers.get_raw_api_key(key)
+
+    with {:ok, %{"access" => access}} when is_binary(access) and access != "" <-
+           OpenAICodexOAuth.decode_credentials(raw),
+         {:ok, token, _} when is_binary(token) and token != "" <-
+           OpenAICodexOAuth.ensure_access_token(key, raw) do
+      token
+    else
+      _ -> {:error, "Reconnect the Codex account before using Realtime voice."}
+    end
+  end
+
+  def bearer(key), do: Providers.resolve_api_key(key)
+
+  # Keep the actual credential slug on attempts. Usage, catalog pricing and
+  # late transcript updates are keyed by the serving protocol provider.
+  def serving_provider("openai-codex"), do: "openai"
+  def serving_provider(slug), do: slug
+
   @doc "Native voice protocol available for this provider key slug and model, or nil."
+  def protocol("openai-codex", model), do: protocol("openai", model)
+
   def protocol("openai", model) when is_binary(model),
     do: if(Regex.match?(@openai_model, model), do: :openai)
 
@@ -84,7 +108,7 @@ defmodule DodoRouter.Proxy.Realtime do
       Fidelity.reset()
 
       result =
-        case Providers.resolve_api_key(step.provider_key) do
+        case bearer(step.provider_key) do
           api_key when is_binary(api_key) and api_key != "" ->
             connect.(step, url, api_key)
 

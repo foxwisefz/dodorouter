@@ -11,7 +11,7 @@ Add a **Google Gemini** provider key from Google AI Studio. In the router’s **
 
 ## Switch to OpenAI Realtime
 
-Keep the same Gemini WebSocket URL, router key and client messages. In **Routing Chain**, put an OpenAI API key with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
+Keep the same Gemini WebSocket URL, router key and client messages. In **Routing Chain**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
 
 **Check the order before sending audio.** On a fresh connection the first eligible voice step determines which provider receives instructions, speech and tool data. Setup retries stay within that provider. A connected call stays on one step. The [native OpenAI endpoint](/docs/api/realtime/) continues to select only OpenAI steps.
 

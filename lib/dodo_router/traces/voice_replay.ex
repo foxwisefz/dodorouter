@@ -8,7 +8,6 @@ defmodule DodoRouter.Traces.VoiceReplay do
     Logs.RequestLog,
     Models,
     Models.AudioCost,
-    OpenAICodexOAuth,
     Providers,
     Repo,
     Routers.Router
@@ -74,7 +73,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
            is_binary(model) and byte_size(model) <= 255,
          {:ok, key_id} <- Ecto.UUID.cast(args["provider_key_id"]),
          %{provider_slug: slug} = key <- Providers.get_provider_key(scope.user, key_id),
-         provider = if(slug == "openai-codex", do: "openai", else: slug),
+         provider = Realtime.serving_provider(slug),
          protocol when protocol in [:gemini, :openai] <- Realtime.protocol(provider, model),
          {:ok, source} <- load(kind, scope, args, allowed),
          {:ok, setup, mode, history, warnings} <- configure(protocol, source, args),
@@ -84,7 +83,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
              else: setup
            ),
          :ok <- check_functions(kind, mode, setup, Map.get(source, :listener)),
-         secret when is_binary(secret) and secret != "" <- bearer(key) do
+         secret when is_binary(secret) and secret != "" <- Realtime.bearer(key) do
       run =
         Repo.insert!(%__MODULE__{
           source_log_id: source.log.id,
@@ -134,23 +133,6 @@ defmodule DodoRouter.Traces.VoiceReplay do
   end
 
   defp check_functions(_, _, _, _), do: :ok
-
-  # The Codex text adapter expects encoded credentials. Realtime takes only
-  # the current bearer, including when the OAuth helper refreshes it.
-  defp bearer(%{provider_slug: "openai-codex"} = key) do
-    raw = Providers.get_raw_api_key(key)
-
-    with {:ok, %{"access" => access}} when is_binary(access) <-
-           OpenAICodexOAuth.decode_credentials(raw),
-         {:ok, token, _} when is_binary(token) and token != "" <-
-           OpenAICodexOAuth.ensure_access_token(key, raw) do
-      token
-    else
-      _ -> {:error, "Reconnect the Codex account before replaying voice."}
-    end
-  end
-
-  defp bearer(key), do: Providers.resolve_api_key(key)
 
   defp configure(:openai, source, args), do: OpenAIVoiceConfig.build(source, args)
 

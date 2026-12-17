@@ -7,7 +7,7 @@ order: 8.25
 
 # Realtime audio over WebSocket
 
-Use `wss://api.dodorouter.com/r/{router_slug}/v1/realtime` for a server-to-server speech conversation. Add an **OpenAI** routing step, select an OpenAI API key, and set the model to `gpt-realtime-2.1`. If the model is missing from the picker, enter it under **Custom…**. Send the router API key in the WebSocket handshake. The router selects the upstream model even if the SDK adds a `model` query parameter. [Router authentication](/docs/api/#base-url-authentication) · [OpenAI model reference](https://developers.openai.com/api/docs/models/gpt-realtime-2.1).
+Use `wss://api.dodorouter.com/r/{router_slug}/v1/realtime` for a server-to-server speech conversation. Add a routing step, select an OpenAI API key or a Codex OAuth connection with Realtime access, and set the model to `gpt-realtime-2.1`. If the model is missing from the picker, enter it under **Custom…**. Send the router API key in the WebSocket handshake. The router selects the upstream model even if the SDK adds a `model` query parameter. [Router authentication](/docs/api/#base-url-authentication) · [OpenAI model reference](https://developers.openai.com/api/docs/models/gpt-realtime-2.1).
 
 Already using a Gemini Live client? [Connect it to OpenAI Realtime](/docs/api/gemini-live/#switch-to-openai-realtime) through its existing Gemini WebSocket URL.
 
@@ -63,6 +63,8 @@ with wave.open("input.wav", "rb") as clip, closing(create_connection(url, header
 For a microphone, append chunks as you capture them and play each output delta as it arrives. The example disables voice activity detection so the file boundary ends the turn. With server-side voice activity detection, the provider can detect the end of speech and start its reply. [OpenAI Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations).
 
 ## Routing and logs
+
+DodoRouter refreshes Codex credentials when needed and sends only the access token for authentication to the OpenAI Realtime endpoint. Account access varies. A working Codex text connection alone cannot confirm Realtime access.
 
 During setup, DodoRouter tries eligible OpenAI Realtime steps in routing order. Once the upstream WebSocket opens, it owns the conversation state. A disconnect ends the session. Open a fresh connection to start another one.
 

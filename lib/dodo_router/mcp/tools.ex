@@ -262,6 +262,7 @@ defmodule DodoRouter.MCP.Tools do
           "without it those fields come back marked as withheld rather than missing. " <>
           "For native xAI Responses, read request_body.tools and tool_choice, response_body.output for calls and URL annotations, usage.server_side_tool_usage_details for x_posts_fetched and x_users_fetched, and dodo_stream_events (check dodo_stream_events_truncated). " <>
           "For ElevenLabs speech, inspect request_body.voice_settings and response_body.status, output_format, characters (input), character_cost (provider units when reported) and provider_request_id. " <>
+          "Live OpenAI Realtime including Gemini-bridged traffic uses provider openai for API keys and eligible Codex OAuth connections. Codex plan turns report zero marginal cost. Compare list_cost_usd where priced. " <>
           "For Gemini clients served by OpenAI, response_body.bridge is gemini_live_to_openai. Inspect request_body.setup, timeline and accumulated response_body.usage across tool rounds. " <>
           "Gemini Live response_body.stream_timing pairs columns with frames for upstream arrival, dispatch and local send offsets in microseconds, PCM duration, mailbox depth and pending socket bytes. Check dropped. Local writes do not confirm receipt. " <>
           "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>

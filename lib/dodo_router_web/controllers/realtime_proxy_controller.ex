@@ -136,7 +136,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
            %{
              connect: connect,
              router_id: resumption_scope,
-             bridge_first: hd(steps).provider == "openai",
+             bridge_first: Realtime.serving_provider(hd(steps).provider) == "openai",
              audio: audio,
              timing: DodoRouterWeb.GeminiStreamTiming.new(conn.adapter)
            }}
@@ -165,14 +165,19 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   # Pick a family before dialing. Never send a Google resumption token to
   # another provider, or transfer a conversation after setup has succeeded.
-  defp connect_gemini([%{provider: "openai"} | _] = steps, headers, context, nil, setup, opcode) do
+  defp connect_gemini([%{provider: provider} | _] = steps, headers, context, nil, setup, opcode)
+       when provider in ["openai", "openai-codex"] do
     alias DodoRouter.Proxy.LiveSetup
     alias DodoRouterWeb.LiveBridgeSocket
 
     with {:ok, session} <- LiveSetup.convert(setup) do
       dial = &LiveBridgeSocket.connect(&1, &2, session)
 
-      case Realtime.connect(Enum.filter(steps, &(&1.provider == "openai")), headers, dial) do
+      case Realtime.connect(
+             Enum.filter(steps, &(Realtime.serving_provider(&1.provider) == "openai")),
+             headers,
+             dial
+           ) do
         {:ok, {upstream, frames}, step, attempts} ->
           context = serving_context(context, step, attempts)
           target = LiveBridgeSocket.target(session, opcode)
@@ -204,7 +209,8 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   defp serving_context(context, step, attempts) do
     Map.merge(context, %{
-      final_provider: step.provider,
+      final_provider: Realtime.serving_provider(step.provider),
+      provider_key_slug: step.provider_key.provider_slug,
       final_model: step.model,
       attempted_steps: attempts
     })

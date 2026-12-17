@@ -190,6 +190,8 @@ Use `get_experiment` with the saved `id` for recorded versus simulated measureme
 
 [Run the external Elixir example](/docs/elixir-replay/).
 
+Use provider `openai` for live Realtime calls served by API keys or eligible Codex OAuth connections. For plan usage compare `list_cost_usd` where available.
+
 On [bridged voice calls](/docs/api/gemini-live/#switch-to-openai-realtime), filter by provider `openai`. In `get_log`, look for `response_body.bridge: gemini_live_to_openai`, the client’s `request_body.setup` and accumulated OpenAI `response_body.usage`.
 
 For Gemini Live stalls, use `get_log` with `logs:read` and `logs:read_bodies`. [Stream timing](/docs/api/gemini-live/#stream-timing) in `response_body.stream_timing` covers frame arrivals through local socket writes, even with audio capture off. The surrounding log can contain transcripts.

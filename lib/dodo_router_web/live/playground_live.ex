@@ -564,6 +564,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
         examples =
           case target.provider_key.provider_slug do
             "openai" -> [{"gpt-realtime-2.1", "Live voice"}, {"gpt-audio-1.5", "Chat audio"}]
+            "openai-codex" -> [{"gpt-realtime-2.1", "Live voice"}]
             "google" -> [{"gemini-4-live", "Live voice"}, {"gemini-3.8-live", "Live voice"}]
             _ -> []
           end

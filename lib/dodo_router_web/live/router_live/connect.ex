@@ -179,7 +179,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
         </p>
         <p :if={@format == "openai_realtime"}>
           Choose an OpenAI Realtime model such as <code>gpt-realtime-2.1</code>
-          on a routing step.
+          with an OpenAI API key or a Codex connection with Realtime access.
           <a class="link link-primary" href="https://www.dodorouter.com/docs/api/realtime/">
             Stream audio with OpenAI Realtime
           </a>
@@ -188,7 +188,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           On a Google routing step, select an AI Studio key and a Live model such as
           <code>gemini-4-live</code>
           or <code>gemini-3.8-live</code>. To use GPT with the same client, put an OpenAI
-          Realtime step first and reconnect without a resumption handle.
+          Realtime step first using an API key or eligible Codex connection. Reconnect without a resumption handle.
           <a class="link link-primary" href="https://www.dodorouter.com/docs/api/gemini-live/">
             Stream audio with Gemini Live
           </a>
