@@ -134,3 +134,26 @@ Open the router’s **Sessions** page and select the session. **Conversation** s
 To measure how long before the reply the client sent text, subtract the forwarded event’s `offset_ms` from the first audio event’s `offset_ms` in the same turn. Events observed in the same frame can share a timestamp. The router can measure when it received a reply. Microphone capture, client playback and the model’s decision to answer happen outside its view.
 
 The timeline retains up to 128 text and tool entries sharing a 64 KiB budget per turn, plus the audio and completion markers when observed. Check the log’s top-level `truncation_flags` for `timeline_truncated` before drawing conclusions about missing events. Logs created before timeline capture can still have a transcript and turn completion time. Individual event times are available only on turns recorded with timeline capture.
+
+## Stream timing
+
+On new Gemini Live connections, DodoRouter automatically records timing for provider data frames within each logged turn. No audio opt-in is needed. In MCP, find the turn with `list_logs` filtered by session, then read `get_log` with `logs:read` and `logs:read_bodies`. Extract only `response_body.stream_timing` to share diagnostics. The rest of the log may contain private content.
+
+Pair each array in `frames` with `columns` in order. Add microsecond offsets to the connection’s `origin_utc` to compare with synchronized client clocks. Use offset differences within the connection to avoid wall-clock adjustments.
+
+| Field | Meaning |
+| --- | --- |
+| `seq`, `bytes` | One-based position in this turn and upstream WebSocket message payload size in bytes. |
+| `arrival_us` | Dodo starts handling the upstream read that completed the frame. Includes any earlier wait in the socket or mailbox. |
+| `dispatch_us` | Dodo hands the batch to the downstream WebSocket server. Frames from one read share arrival and dispatch offsets. |
+| `sent_us`, `send` | Local transport write return time and result (`ok`, `error` or `unknown`). Missing observations are null. |
+| `queue_in`, `queue_out` | Relay process mailbox length at read entry and write return. Counts all waiting messages, including control and internal messages. |
+| `pending_bytes` | Local socket’s `send_pend` after the write, or null when unavailable. A zero can still mean bytes are buffered farther downstream. |
+| `audio_us` | Estimated mono PCM16 duration from encoded length and declared rate, zero for non-audio and null for unsupported audio. |
+| `output_transcript`, `complete`, `interrupted` | Flags for output transcription, logical turn completion and interruption. One frame can have several flags. |
+
+To investigate starvation, compare cumulative audio duration with elapsed arrival time since first audio, allowing for buffering and interruptions. A deficit at arrival can come from provider pacing, upstream transit or a busy relay. Check mailbox depth and the previous write before blaming the provider. Rising `dispatch_us - arrival_us` points to relay work. Rising `sent_us - dispatch_us` with pending bytes suggests write pressure. For later frames in one batch, subtract the previous write return time instead to isolate each write interval.
+
+A successful write confirms local acceptance only. Compare the last output transcript’s write with the client’s WebSocket receive time, then compare receipt with persistence. The turn completion marker alone cannot separate those delays.
+
+Each turn retains up to 4,096 rows, keeping the first 4,095 and the last on overflow. Check `dropped` for omitted rows before calculating gaps. Older logs have no frame timing.

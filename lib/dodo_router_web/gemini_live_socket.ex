@@ -3,7 +3,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @behaviour WebSock
 
   alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
-  alias DodoRouterWeb.{GeminiLiveResumption, RealtimeRelay}
+  alias DodoRouterWeb.{GeminiLiveResumption, GeminiStreamTiming, RealtimeRelay}
   require Logger
 
   @setup_timeout 10_000
@@ -76,7 +76,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         interrupted: false
       }
 
-      RealtimeRelay.relay(frames, state, &on_data/2)
+      case {initial[:timing], on_turn} do
+        {%GeminiStreamTiming{} = timing, {_, finish}} when is_function(finish, 7) ->
+          state = GeminiStreamTiming.begin_batch(Map.put(state, :timing, timing))
+          RealtimeRelay.relay(frames, state, &on_data/2) |> GeminiStreamTiming.dispatch()
+
+        _ ->
+          RealtimeRelay.relay(frames, state, &on_data/2)
+      end
     else
       {:error, :upstream_unavailable} ->
         {:stop, :normal, {1011, "Gemini Live setup failed."}, nil}
@@ -90,6 +97,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   end
 
   def handle_in({data, opcode: opcode}, state) do
+    state = GeminiStreamTiming.flush(state)
+
     case Jason.decode(data) do
       {:ok, %{"setup" => _}} ->
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
@@ -129,10 +138,16 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @impl true
   def handle_info(_message, nil), do: {:ok, nil}
   def handle_info(_message, %{connect: _} = state), do: {:ok, state}
+  def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
+
+  def handle_info(message, %{timing: _} = state) do
+    RealtimeRelay.handle_info(message, GeminiStreamTiming.begin_batch(state), &on_data/2)
+    |> GeminiStreamTiming.dispatch()
+  end
+
   def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
 
-  # Most provider frames are unchanged audio chunks. Parse only potential
-  # transcript, accounting or resumability events. Escapes may occur in JSON key names.
+  # Pre-upgrade sockets without timing still skip unobserved audio chunks.
   @observed_fields [
     "toolCall",
     "tool_call",
@@ -151,7 +166,9 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     "session_resumption_update",
     "\\"
   ]
-  defp on_data({opcode, data} = frame, state) do
+  defp observe?(_data, %{timing: _}), do: true
+
+  defp observe?(data, state) do
     observe_audio? =
       (!timeline(state).audio? or GeminiAudio.observing_output?(state[:audio])) and
         String.contains?(data, ["inlineData", "inline_data"])
@@ -160,11 +177,15 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       is_nil(Map.get(state, :request_id)) and
         String.contains?(data, ["serverContent", "server_content"])
 
-    if observe_start? or observe_audio? or String.contains?(data, @observed_fields) do
+    observe_start? or observe_audio? or String.contains?(data, @observed_fields)
+  end
+
+  defp on_data({opcode, data} = frame, state) do
+    if observe?(data, state) do
       at = GeminiLiveTimeline.clock()
 
       with {:ok, message} when is_map(message) <- Jason.decode(data) do
-        state = observe_turn(message, state, at)
+        state = observe_turn(message, state, at, byte_size(data))
         update = Map.take(message, ["sessionResumptionUpdate", "session_resumption_update"])
 
         if map_size(update) == 0 do
@@ -188,7 +209,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   # Live sockets can cross a code upgrade before their first new observation.
   defp timeline(state), do: Map.get(state, :timeline, %GeminiLiveTimeline{})
 
-  defp observe_turn(message, state, at) do
+  defp observe_turn(message, state, at, bytes) do
     usage = message["usageMetadata"] || message["usage_metadata"]
     usage = if is_map(usage), do: usage, else: state.usage
     content = message["serverContent"] || message["server_content"]
@@ -219,9 +240,26 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
     state = Map.put(state, :audio, GeminiAudio.received(state[:audio], content))
 
+    state =
+      cond do
+        !state[:timing] ->
+          state
+
+        state[:request_id] || complete? ->
+          %{state | timing: GeminiStreamTiming.frame(state.timing, content, bytes, complete?)}
+
+        true ->
+          %{state | timing: GeminiStreamTiming.skip(state.timing)}
+      end
+
     if complete? do
       status = if interrupted, do: "interrupted", else: "completed"
-      report_turn(state, normalize_keys(usage), status, transcript, timeline, at)
+
+      state =
+        case report_turn(state, normalize_keys(usage), status, transcript, timeline, at) do
+          %GeminiStreamTiming{} = timing -> %{state | timing: timing}
+          _ -> state
+        end
 
       Map.merge(state, %{
         request_id: nil,
@@ -251,10 +289,21 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         text = VoiceTranscript.finish(transcript)
         events = GeminiLiveTimeline.finish(timeline, at)
 
-        if is_function(finish, 6) do
-          finish.(id, usage, status, text, events, state[:audio])
-        else
-          finish.(id, usage, status, text, events)
+        audio = state[:audio]
+
+        cond do
+          is_function(finish, 7) ->
+            report = fn timing -> finish.(id, usage, status, text, events, audio, timing) end
+
+            if state[:timing],
+              do: GeminiStreamTiming.finish(state.timing, report),
+              else: report.(nil)
+
+          is_function(finish, 6) ->
+            finish.(id, usage, status, text, events, audio)
+
+          true ->
+            finish.(id, usage, status, text, events)
         end
 
       is_function(on_turn, 2) ->
@@ -289,5 +338,6 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp normalize_keys(value), do: value
 
   @impl true
-  defdelegate terminate(reason, state), to: RealtimeRelay
+  def terminate(reason, state),
+    do: RealtimeRelay.terminate(reason, GeminiStreamTiming.flush(state))
 end

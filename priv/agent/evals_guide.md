@@ -207,6 +207,15 @@ the model chose to answer. Check `truncation_flags` for `timeline_truncated`
 before saying a message was absent. Older logs can contain speech transcripts
 without event timing. [Gemini Live timeline fields and limits](https://www.dodorouter.com/docs/api/gemini-live/#session-timeline).
 
+For stalls on new Gemini Live connections, call `get_log` with body access.
+Zip `response_body.stream_timing.columns` with each row in `frames`.
+Add microsecond offsets to `origin_utc`. Compare successive `arrival_us` gaps
+with `audio_us`, then inspect `dispatch_us - arrival_us` and `sent_us - dispatch_us`.
+Frames in one read share dispatch time, so later writes include earlier writes.
+Check `send`, `queue_in`, `queue_out`, `pending_bytes` and `dropped` before
+assigning blame. Local send completion cannot establish client receipt.
+[Frame timing reference](https://www.dodorouter.com/docs/api/gemini-live/#stream-timing)
+
 To send Gemini Live traffic, configure a Google routing step with an AI Studio
 key and a Live model. Point the Google Gen AI SDK at the router root
 (`https://api.dodorouter.com/r/<slug>`) with API version `v1beta` and the
