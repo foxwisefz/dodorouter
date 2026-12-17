@@ -193,6 +193,67 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
     end
   end
 
+  test "MCP accepts simulated app playback during a pending search, scoped to this run" do
+    {p, args, [_, repeat]} = continuous_fixture()
+
+    listener = %{
+      "steps" => [%{"patience_ms" => 1400, "if_waiting" => repeat}],
+      "playback_source" => "application"
+    }
+
+    args = Map.merge(args, %{"listener" => listener, "mode" => "counterfactual"})
+    assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_session", args)
+    run = wait_for(p, id, &(&1.status == "waiting_for_tools" and &1.playback_window != nil))
+    assert %{step: 1, deadline_ms: 1500} = run.playback_window
+
+    report = %{
+      "replay_id" => id,
+      "step" => 1,
+      "name" => "playback.started",
+      "audio_id" => "sentence-1"
+    }
+
+    name = "report_voice_playback"
+    assert {:denied, _} = Tools.call(%{p | scopes: p.scopes -- ["evals:write"]}, name, report)
+    assert {:error, _} = Tools.call(%{p | all_routers: false, router_ids: []}, name, report)
+    assert {:error, _} = Tools.call(p, name, %{report | "step" => 2})
+    assert {:ok, %{replay_id: ^id, offset_ms: at}, _} = Tools.call(p, name, report)
+    assert {:error, _} = Tools.call(p, name, report)
+
+    assert {:ok, _, _} =
+             Tools.call(p, "submit_voice_tool_results", %{
+               "replay_id" => id,
+               "round_id" => run.round_id,
+               "results" => [%{"id" => "stale", "response" => %{"ok" => true}}]
+             })
+
+    result = wait_for(p, id, &(&1.status == "completed"))
+
+    assert Enum.any?(
+             result.timeline,
+             &match?(
+               %{
+                 "type" => "playback.started",
+                 "audio_id" => "sentence-1",
+                 "evidence" => "simulated",
+                 "offset_ms" => ^at
+               },
+               &1
+             )
+           )
+
+    assert [
+             %{
+               "branch" => "if_answered",
+               "simulated_audio_ms" => duration,
+               "playback_source" => "application"
+             }
+           ] = Enum.filter(result.timeline, &(&1["type"] == "listener_decision"))
+
+    assert duration == 1500 - at
+    assert {:error, _} = Tools.call(p, name, report)
+  end
+
   test "continuous replay keeps streaming through a pending search and discards an interrupted round" do
     {p, args, _} = continuous_fixture()
     assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_session", args)

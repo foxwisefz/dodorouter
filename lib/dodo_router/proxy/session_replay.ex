@@ -11,7 +11,15 @@ defmodule DodoRouter.Proxy.SessionReplay do
   @google "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   @openai "wss://api.openai.com/v1/realtime"
 
-  def run(provider, key, model, setup, clips, tools, policy \\ nil) do
+  # Route reports to the socket owner, including when a different cluster
+  # node receives the MCP request. No queued event can rewrite a past decision.
+  def playback(id, request) do
+    GenServer.call({:global, {__MODULE__, id}}, {:playback, request}, 2000)
+  catch
+    :exit, _ -> {:error, "No active application playback window. Check get_voice_replay."}
+  end
+
+  def run(provider, key, model, setup, clips, tools, policy \\ nil, replay_id \\ nil) do
     {url, headers} =
       case provider do
         "google" ->
@@ -28,6 +36,10 @@ defmodule DodoRouter.Proxy.SessionReplay do
         try do
           state = initial(provider, clips, tools, policy)
 
+          if policy["playback_source"] == "application" do
+            :yes = :global.register_name({__MODULE__, replay_id}, self())
+          end
+
           case provider do
             "openai" ->
               loop(send_json(conn, %{type: "session.update", session: setup}), state)
@@ -41,6 +53,9 @@ defmodule DodoRouter.Proxy.SessionReplay do
         catch
           {:session_error, message} -> {:error, message}
         after
+          if policy["playback_source"] == "application",
+            do: :global.unregister_name({__MODULE__, replay_id})
+
           RealtimeConnection.close(conn)
         end
 
@@ -182,8 +197,32 @@ defmodule DodoRouter.Proxy.SessionReplay do
 
   defp wait(%{ref: ref, http: http} = conn, s, timeout) do
     receive do
-      {:realtime_initial_data, ^ref, _} = msg -> read(conn, msg, s)
-      msg when Mint.HTTP.is_connection_message(http, msg) -> read(conn, msg, s)
+      {:"$gen_call", from, {:playback, :window}} ->
+        window = if s.started, do: VoiceListener.window(s.listener, elapsed(s))
+        GenServer.reply(from, window)
+        loop(conn, s)
+
+      {:"$gen_call", from, {:playback, {:report, args}}} ->
+        result =
+          if s.started,
+            do: VoiceListener.report(s.listener, args, elapsed(s)),
+            else: {:error, "Replay not ready."}
+
+        case result do
+          {:ok, listener, event} ->
+            GenServer.reply(from, {:ok, event})
+            loop(conn, %{s | listener: listener, events: [event | s.events]})
+
+          error ->
+            GenServer.reply(from, error)
+            loop(conn, s)
+        end
+
+      {:realtime_initial_data, ^ref, _} = msg ->
+        read(conn, msg, s)
+
+      msg when Mint.HTTP.is_connection_message(http, msg) ->
+        read(conn, msg, s)
     after
       timeout -> loop(conn, s)
     end
