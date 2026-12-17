@@ -173,6 +173,34 @@ defmodule DodoVoiceReplayTest do
     refute_received {:submit, _}
   end
 
+  test "publish a playback window once and route app reports to its replay and step" do
+    window = %{"step" => 1, "deadline_ms" => 2300, "offset_ms" => 450}
+    running = %{"status" => "running", "playback_window" => window}
+
+    assert {:ok, @done} =
+             DodoVoiceReplay.run_session(
+               @args,
+               bridge([running, running, @done]),
+               fn _ -> flunk() end, playback_pid: self(), poll_ms: 1)
+
+    assert_received {:dodo_playback_window, %{"replay_id" => "run", "step" => 1} = active}
+    refute_received {:dodo_playback_window, _}
+
+    mcp = fn "report_voice_playback", args ->
+      assert args == %{
+               "name" => "playback.started",
+               "replay_id" => "run",
+               "step" => 1,
+               "audio_id" => "narration"
+             }
+
+      {:ok, %{"offset_ms" => 520}}
+    end
+
+    assert {:ok, %{"offset_ms" => 520}} =
+             DodoVoiceReplay.report_playback(mcp, active, "playback.started", "narration")
+  end
+
   test "a new session round interrupts a slow search and only its replacement is submitted" do
     owner = self()
     next = %{@waiting | "round_id" => "two", "calls" => [%{@call | "id" => "replacement"}]}

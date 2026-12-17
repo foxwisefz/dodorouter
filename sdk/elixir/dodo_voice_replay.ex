@@ -22,6 +22,10 @@ defmodule DodoVoiceReplay do
   Pass session_id, provider_key_id and model as string keys. Use a separate
   handler closure for each candidate to isolate application state.
 
+  With listener.playback_source set to application, pass playback_pid: pid
+  to receive {:dodo_playback_window, window} once per open step. Use an
+  independent backend process to call report_playback/4 as playback changes.
+
   Polls while the handler runs. When a round disappears the local task is
   killed and its result discarded. External effects cannot be undone.
   The default timeout is 690 seconds. Returns the same shape as run/4.
@@ -29,6 +33,16 @@ defmodule DodoVoiceReplay do
   def run_session(args, mcp, handler, opts \\ [])
       when is_map(args) and is_function(mcp, 2) and is_function(handler, 1) do
     start("replay_voice_session", Map.delete(args, "log_id"), mcp, handler, opts)
+  end
+
+  @doc "Report one simulated playback transition against the window that triggered it."
+  def report_playback(mcp, %{"replay_id" => id, "step" => step}, name, audio_id) do
+    mcp.("report_voice_playback", %{
+      "replay_id" => id,
+      "step" => step,
+      "name" => name,
+      "audio_id" => audio_id
+    })
   end
 
   @doc """
@@ -84,6 +98,11 @@ defmodule DodoVoiceReplay do
           if e["type"] == "first_reply_audio", do: e["offset_ms"]
         end),
       first_playback_ms: nil,
+      first_simulated_playback_ms:
+        Enum.find_value(events, fn
+          %{"type" => "playback.started", "evidence" => "simulated", "offset_ms" => ms} -> ms
+          _ -> nil
+        end),
       list_cost_usd: run["list_cost_usd"],
       cost_usd: run["cost_usd"],
       tools:
@@ -100,6 +119,8 @@ defmodule DodoVoiceReplay do
 
     config = %{
       session?: session?,
+      playback_pid: Keyword.get(opts, :playback_pid),
+      last_window: :atomics.new(1, []),
       poll: Keyword.get(opts, :poll_ms, 250),
       round: Keyword.get(opts, :round_ms, 25_000),
       timeout: Keyword.get(opts, :timeout_ms, if(session?, do: limit, else: 120_000)),
@@ -135,7 +156,16 @@ defmodule DodoVoiceReplay do
   end
 
   defp snapshot(config, id, deadline) do
-    bounded(deadline, fn -> config.mcp.("get_voice_replay", %{"replay_id" => id}) end)
+    result = bounded(deadline, fn -> config.mcp.("get_voice_replay", %{"replay_id" => id}) end)
+
+    with pid when is_pid(pid) <- config.playback_pid,
+         {:ok, %{"playback_window" => %{"step" => step} = window}} when step in 1..32 <- result,
+         true <- step > :atomics.get(config.last_window, 1) do
+      :atomics.put(config.last_window, 1, step)
+      send(pid, {:dodo_playback_window, Map.put(window, "replay_id", id)})
+    end
+
+    result
   end
 
   defp handle_snapshot(reply, config, id, deadline, sent) do

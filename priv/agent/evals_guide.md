@@ -70,11 +70,15 @@ the non-streaming alternative. Default `mode: "independent"` preserves recorded 
 
 ### Replay a Gemini Live question
 
+For a completed continuous voice replay, use `voice-replay-<replay_id>` as the session ID for `get_session_timeline`. The replay request starts at zero in a standalone session. Microphone clips retain their durations. `get_interruption_history` includes each `interrupted` marker. Inspect related `tool_cancelled` events on the full timeline. They do not add a second interruption. Simulated playback does not establish device playback.
+
 For a paid **continuous** experiment, confirm permission to send the recording, instructions and tool data to each provider. Call `replay_voice_session` once per candidate with the same `session_id`, a matching `provider_key_id` and `model`. Omit `log_id`. Each run starts empty using the first microphone setup and streams up to ten minutes of saved Gemini input from one router and listener. Each candidate generates its own replies and searches. Use a separate experimental backend state per candidate. The default `tool_mode` is `live` and needs function declarations. Choose `disabled` for a control run.
 
 Poll `get_voice_replay` throughout the run, including while searching. In `waiting_for_tools`, validate names and arguments, execute only permitted calls and send the current batch through `submit_voice_tool_results` within 30 seconds. Speech can invalidate a round. Drop old results if the round changes or disappears. Never retry a paid start automatically. In default historical mode check that the `microphone` log IDs and offsets in both timelines match. Compare `tool_call`, `tool_cancelled`, `interrupted`, `first_reply_audio`, transcripts and list cost. Use `get_audio` on each generated log with side `output`. Historical mode fixes listener timing. Generated audio and estimated queued milliseconds do not establish what a listener heard.
 
 For a reactive listener set `mode: "counterfactual"` on `replay_voice_session`. Example listener JSON is `{"steps":[{"patience_ms":3000,"if_waiting":"<repeat microphone log UUID>"}],"minimum_audio_ms":250,"playback_delay_ms":100}`. The first microphone clip plays unconditionally. Each step waits from the end of the last sent clip. If enough newly generated speech could have played, choose `if_answered`. Otherwise use `if_waiting`. Each branch references a saved microphone log in the same session. An omitted branch ends input. Optional `after_tool` counts only speech generated after the named function result was sent during that step. Compare the same opening clip and identical listener rules across providers. Follow-ups may differ. Read `listener_decision` events, including simulated audio duration and chosen clip, from `get_voice_replay`. Report the assumptions and vary patience before recommending a live trial. These are simulated reactions.
+
+When an application controls narration, set `listener.playback_source` to `"application"` in counterfactual mode. Only simulated application playback drives the listener. Model audio and historical device reports contribute zero. Poll `get_voice_replay` for an open `playback_window` even while tools are running. Call `report_voice_playback` with `replay_id`, the window's integer `step`, a unique `audio_id` and `name`. Send `playback.started` when simulated playback begins and `playback.completed` or `playback.interrupted` when it stops. Use `playback.discarded` only for an unstarted clip. Server receipt time determines duration. A start remains active until stopped or the step deadline. Do not submit stale reports against a new step. Missing reports count as silence. Check the simulated events and `listener_decision` on completion before interpreting results.
 
 With approval for a paid call, use `replay_voice_turn` with `session_id`, original `log_id` with complete saved microphone audio, a matching `provider_key_id` and `model`. The chosen provider receives the recording, earlier transcripts, completed tool exchanges, instructions and enabled functions. Confirm the destination before starting.
 
@@ -556,7 +560,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
 | `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
 | `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |
-| `get_interruption_history` | Playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
+| `get_interruption_history` | Voice and playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |
 | `compare_sessions` | Compare summaries using `session_id` and `other_session_id` | `logs:read` |
 | `replay_session` | Export recorded inputs and events for the replay SDK | `logs:read` + `logs:read_bodies` |
 | `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
@@ -567,6 +571,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `replay_voice_session` | Paid historical or counterfactual replay of a complete Gemini microphone track on Gemini Live or OpenAI Realtime with fresh history and live application tools. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `replay_voice_turn` | Replay a Gemini microphone turn with earlier context on Gemini Live or OpenAI Realtime. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
+| `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
 | `list_sessions` | Sessions with per-session cost/tokens/latency | `logs:read` |

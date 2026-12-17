@@ -136,6 +136,8 @@ Each `run_session` starts `replay_voice_session` over MCP. The example runs sequ
 - **Results.** Compare calls by function name, cancelled calls, interruptions, time to first generated audio and list cost. Retrieve the full snapshot with `get_voice_replay` by `replay_id`. Download the combined generated WAV with `get_audio` using the returned router, log ID and side `output`. Each `first_reply_audio` marker includes a session `offset_ms` and a `wav_offset_ms` into the concatenated output. The WAV includes generated audio interrupted before it could play. The output limit is 32 MiB.
 - **Interpretation.** In historical mode, listener speech stays fixed even when a faster model might have changed the next question. OpenAI history is trimmed on interruption using estimated real-time playback. Actual device playback remains unknown. Use [application events](/docs/api/events/) in a live trial to measure what people heard.
 
+To inspect a completed run, open `voice-replay-<replay_id>` in **Conversations** or pass that session ID to `get_session_timeline`. Replay events use the request start as their time origin. Select **Interruptions** to jump to a speech interruption, then look at **Tools** to see whether it cancelled a search. Microphone bars show the scheduled input intervals. Simulated playback stays separate from device reports.
+
 ### Counterfactual listener
 
 Would the listener still say “Just do it!” if speech started sooner? Use the same opening recording and listener rules for both candidates. The listener can repeat the request, ask a different recorded question or stay silent. Each decision happens while the candidate connection is open, so a repeat can interrupt a search or a spoken reply.
@@ -162,10 +164,51 @@ The first microphone clip plays at zero. Three seconds after that clip ends, the
 
 - Add `if_answered` with another saved microphone log ID to ask a follow-up at the decision time, even if the model is still speaking. Add further steps to react to that reply. A clip can be reused.
 - Set `after_tool` on a step to a declared function such as `search` to ignore acknowledgements before that tool returns. The result must be sent during that step. The rule checks timing, not whether the answer was correct.
-- The simulated player queues generated audio at normal speed after the configured delay. It excludes unplayed audio discarded on interruption. Only new model audio generated after the input clip ends counts. Separate app narration and real device playback are outside this simulation.
+- The simulated player queues generated audio at normal speed after the configured delay. It excludes unplayed audio discarded on interruption. Only new model audio generated after the input clip ends counts. To simulate separate app narration, switch to application playback below. Real device playback remains unknown.
 - Use 1–32 steps. Each requires at least one branch and `patience_ms` from 100 to 60,000. Playback delay defaults to 100 ms (0–5,000). The speech threshold defaults to 250 ms (1–10,000). The longest possible path must fit ten minutes.
 
 Inspect `listener_decision` events in the completed timeline. Each shows the chosen branch, simulated audio milliseconds, tool condition and selected log ID or null. `DodoVoiceReplay.compare_sessions` accepts different follow-ups when the opening and rules match. Compare outcomes at several patience settings. A simulated repeat is a hypothesis to check with users.
+
+### Let your app drive the listener
+
+A model can acknowledge a request while your app is still preparing the first sentence. For this experiment, a listener should keep waiting until your simulated player actually starts narration. Set `playback_source` inside the counterfactual listener.
+
+```json
+{
+  "mode": "counterfactual",
+  "listener": {
+    "playback_source": "application",
+    "minimum_audio_ms": 250,
+    "steps": [{"patience_ms": 3000, "if_waiting": "<repeat microphone log UUID>"}]
+  }
+}
+```
+
+With these rules, starting narration 2,600 ms into the wait gives the listener 400 ms of speech by the deadline. The listener stays quiet. If your player interrupts narration after 150 ms, the listener repeats the request. Generated model audio by itself contributes nothing. The default `"model"` source continues to estimate playout from the provider stream.
+
+**Elixir integration.** Give each candidate a separate experimental player process. Pass its PID to the [Elixir helper](/sdk/elixir/dodo_voice_replay.ex). The player receives `{:dodo_playback_window, window}` once per open step. Keep that window with the work started for that step. Send reports from the player's real-time callbacks, including while a search is outstanding.
+
+```elixir
+# Run in a worker separate from the simulated player.
+DodoVoiceReplay.run_session(args, mcp, handler, playback_pid: player_pid, poll_ms: 50)
+
+# In the player, when simulated narration starts
+DodoVoiceReplay.report_playback(mcp, window, "playback.started", "sentence-1")
+
+# Later, when the player cuts it short
+DodoVoiceReplay.report_playback(mcp, window, "playback.interrupted", "sentence-1")
+```
+
+**Direct MCP.** Poll `get_voice_replay` for `playback_window`. It opens after the microphone clip ends and any `after_tool` condition is met. It includes `step` (starting at 1), `offset_ms`, `deadline_ms` and `active_audio_id`. Call `report_voice_playback` with the current step and replay ID.
+
+```json
+{"replay_id":"<replay UUID>","step":1,"name":"playback.started","audio_id":"sentence-1"}
+```
+
+- Send `playback.started` once per clip. End it with `playback.completed` or `playback.interrupted`. An active clip counts until stopped or the decision deadline. Use `playback.discarded` for a clip that never started. It contributes zero.
+- Only one clip can play at a time. Use up to 128 distinct IDs per step, each 1–128 bytes. A new step resets the count and playback state. Never relabel a late event with the next step.
+- The replay worker timestamps each accepted event. Network and polling delays affect the result. Set the polling interval well below the patience threshold. The default SDK interval is 250 ms. No reports means silence, so check for missed windows. The model's playback delay setting adds no delay to app reports.
+- Read simulated playback events and the resulting `listener_decision` from the completed timeline. The SDK comparison exposes `first_simulated_playback_ms` separately from actual device playback. No reports are added to the original conversation.
 
 ## Replay a voice conversation
 

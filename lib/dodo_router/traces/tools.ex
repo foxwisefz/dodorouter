@@ -19,6 +19,13 @@ defmodule DodoRouter.Traces.Tools do
     "description" =>
       "Counterfactual only. Start from the first microphone clip. Evaluate each step after the last sent clip ends. A missing selected branch ends listener input. Maximum path ten minutes.",
     "properties" => %{
+      "playback_source" => %{
+        "type" => "string",
+        "enum" => ~w(model application),
+        "default" => "model",
+        "description" =>
+          "Application counts only report_voice_playback intervals from your experimental backend. Model uses estimated playout of generated audio."
+      },
       "playback_delay_ms" => %{
         "type" => "integer",
         "minimum" => 0,
@@ -118,8 +125,20 @@ defmodule DodoRouter.Traces.Tools do
        "enum" => ~w(live disabled),
        "default" => "live"
      })},
+    {"report_voice_playback", "Report simulated application playback",
+     "For counterfactual listener.playback_source application, send one transition in the current get_voice_replay playback_window. Server receipt time drives the listener, even while tools run. Start one unique audio_id, then complete or interrupt it. Discard only unstarted clips. No actual device evidence. Up to 128 IDs per step.",
+     @voice_write, ~w(replay_id step name audio_id),
+     %{
+       "replay_id" => @uuid,
+       "step" => %{"type" => "integer", "minimum" => 1, "maximum" => 32},
+       "name" => %{
+         "type" => "string",
+         "enum" => ~w(playback.started playback.completed playback.interrupted playback.discarded)
+       },
+       "audio_id" => %{"type" => "string", "minLength" => 1, "maxLength" => 128}
+     }},
     {"get_voice_replay", "Read a voice experiment",
-     "Poll by replay_id. Completed counterfactual runs return mode, listener assumptions and simulated listener_decision events. Continuous runs include timeline with input offsets, interruptions, tool activity and generated audio positions on completion. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     "Poll by replay_id. An open application playback_window includes step, offset_ms, deadline_ms and active_audio_id. Completed counterfactual runs return mode, listener assumptions and simulated listener_decision events. Continuous runs include timeline with input offsets, interruptions, tool activity and generated audio positions on completion. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
     {"submit_voice_tool_results", "Respond to a live voice experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",
@@ -145,7 +164,7 @@ defmodule DodoRouter.Traces.Tools do
        "filter" => %{"type" => "string", "enum" => Conversations.filters()}
      })},
     {"get_session_timeline", "Inspect conversation timeline",
-     "All visible routers on one clock. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
+     "All visible routers on one clock. Continuous voice replay offsets are relative to the replay request start. Simulated playback does not count as device playback. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
      @read, ["session_id"], @base},
     {"get_application_events", "Read application events",
      "Application events including OTLP spans and playback acknowledgements. Attributes require logs:read_bodies.",
@@ -154,7 +173,7 @@ defmodule DodoRouter.Traces.Tools do
      "Recorded audio delivery, playback positions, completion, interruption and discard events. Attributes require logs:read_bodies.",
      @read, ["session_id"], @base},
     {"get_interruption_history", "Inspect interruptions",
-     "Cancellations, discarded playback and interruptions. Device positions require logs:read_bodies.",
+     "Cancellations, discarded playback and interruptions, including standalone interrupted markers in continuous voice replays. Inspect the full timeline for related tool_cancelled events. Device positions require logs:read_bodies.",
      @read, ["session_id"], @base},
     {"get_related_requests", "Inspect related requests",
      "Requests across routers. Optionally filter by span_id for that span and descendants. Open log_id with get_log on its router.",
@@ -263,13 +282,14 @@ defmodule DodoRouter.Traces.Tools do
       not is_binary(q) ->
         {:error, "q must be text."}
 
-      name in ~w(replay_voice_turn replay_voice_session get_voice_replay submit_voice_tool_results) ->
+      name in ~w(replay_voice_turn replay_voice_session get_voice_replay report_voice_playback submit_voice_tool_results) ->
         alias DodoRouter.Traces.VoiceReplay
 
         result =
           case name do
             "replay_voice_session" -> VoiceReplay.start_session(scope, ids, args)
             "replay_voice_turn" -> VoiceReplay.start(scope, ids, args)
+            "report_voice_playback" -> VoiceReplay.report_playback(scope, ids, args)
             "get_voice_replay" -> VoiceReplay.get(scope, ids, args["replay_id"])
             "submit_voice_tool_results" -> VoiceReplay.submit(scope, ids, args)
           end

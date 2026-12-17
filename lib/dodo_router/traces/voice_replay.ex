@@ -247,11 +247,44 @@ defmodule DodoRouter.Traces.VoiceReplay do
           {:ok, %{result | status: "failed", error: "Timed out waiting for live tool results."}}
 
         run.status == "waiting_for_tools" ->
-          {:ok, Map.merge(result, %{calls: run.calls, round_id: run.round_id})}
+          {:ok,
+           Map.merge(result, %{
+             calls: run.calls,
+             round_id: run.round_id,
+             playback_window: window(run.id)
+           })}
 
         true ->
-          {:ok, result}
+          {:ok, Map.put(result, :playback_window, window(run.id))}
       end
+    end
+  end
+
+  defp window(id) do
+    case DodoRouter.Proxy.SessionReplay.playback(id, :window) do
+      %{} = window -> window
+      _ -> nil
+    end
+  end
+
+  def report_playback(scope, allowed, args) do
+    with {:ok, run, _} <- visible(scope, allowed, args["replay_id"]),
+         true <- run.status in ["running", "waiting_for_tools"],
+         {:ok, event} <-
+           DodoRouter.Proxy.SessionReplay.playback(
+             run.id,
+             {:report, Map.delete(args, "replay_id")}
+           ) do
+      {:ok,
+       %{
+         replay_id: run.id,
+         step: event["step"],
+         offset_ms: event["offset_ms"],
+         evidence: "simulated"
+       }}
+    else
+      false -> {:error, "Voice replay has ended."}
+      error -> error
     end
   end
 
@@ -311,7 +344,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
           setup,
           source.pcm,
           &session_tools(run, &1),
-          source.listener
+          source.listener,
+          run.id
         )
       else
         driver.(secret, run.model, setup, source.history, source.pcm, &tools(run, &1))

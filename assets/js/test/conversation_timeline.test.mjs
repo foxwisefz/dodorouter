@@ -224,3 +224,11 @@ test("browser narration uses only a local voice and cancels on pause, interrupti
   assert.equal(spoken.at(-1).text,"Four")
   assert.equal(spoken.length,5)
 })
+
+test("simulated playback never becomes evidence of device playback",async()=>{
+  const {deviceClips,windowSummary} = await import("../conversation_timeline.js")
+  const events=[source,...[report("started",0),report("completed",1500,1500)].map(e=>({...e,status:"simulated"}))]
+  assert.equal(windowSummary(events,0,10000).firstPlayback,null)
+  assert.deepEqual(deviceClips(events),[])
+  assert.match(playbackEvidence(events[1]),/simulated/i)
+})
