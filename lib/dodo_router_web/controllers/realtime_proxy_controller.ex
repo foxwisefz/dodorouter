@@ -130,7 +130,14 @@ defmodule DodoRouterWeb.RealtimeProxyController do
           end
 
           audio = DodoRouter.Proxy.GeminiAudio.new(conn.assigns[:gemini_audio])
-          {conn, GeminiLiveSocket, %{connect: connect, router_id: resumption_scope, audio: audio}}
+
+          {conn, GeminiLiveSocket,
+           %{
+             connect: connect,
+             router_id: resumption_scope,
+             audio: audio,
+             timing: DodoRouterWeb.GeminiStreamTiming.new(conn.adapter)
+           }}
       end
 
     conn

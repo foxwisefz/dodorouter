@@ -53,7 +53,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       submit.(fn -> Activity.realtime_started(pending, length(context.attempted_steps) > 1) end)
     end
 
-    finish = fn request_id, usage, status, transcript, timeline, audio ->
+    finish = fn request_id, usage, status, transcript, timeline, audio, timing ->
       tracked_submit = fn write ->
         submit.(fn ->
           try do
@@ -65,7 +65,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       end
 
       record_gemini_turn(
-        Map.merge(context, %{request_id: request_id, audio: audio}),
+        Map.merge(context, %{request_id: request_id, audio: audio, stream_timing: timing}),
         usage,
         status,
         transcript,
@@ -165,6 +165,11 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
     summary = if timeline == [], do: summary, else: Map.put(summary, "timeline", timeline)
+
+    summary =
+      if context[:stream_timing],
+        do: Map.put(summary, "stream_timing", context.stream_timing),
+        else: summary
 
     record_turn(context, summary, :gemini_live, usage, attrs, submit)
   end

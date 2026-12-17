@@ -220,6 +220,30 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
                }
              }
 
+      timing = detail.response_body["stream_timing"]
+      assert %{"frames" => rows, "dropped" => 0} = timing
+      frames = Enum.map(rows, &Map.new(Enum.zip(timing["columns"], &1)))
+
+      for frame <- frames do
+        assert is_integer(frame["arrival_us"])
+        assert frame["dispatch_us"] >= frame["arrival_us"]
+        assert is_integer(frame["sent_us"]) and frame["sent_us"] >= frame["dispatch_us"]
+        assert is_integer(frame["pending_bytes"])
+        assert is_integer(frame["queue_in"]) and is_integer(frame["queue_out"])
+        assert frame["send"] == "ok"
+      end
+
+      refute Jason.encode!(timing) =~ ~r/AwQFBg|lookup|noon|What time/
+      assert List.last(frames)["complete"]
+
+      if summary.prompt_tokens == 6 do
+        assert length(frames) == 8
+        assert Enum.map(Enum.filter(frames, &(&1["audio_us"] > 0)), & &1["audio_us"]) == [83, 83]
+        assert List.last(frames)["output_transcript"]
+      else
+        assert length(frames) == 1
+      end
+
       if summary.prompt_tokens == 6 do
         assert detail.response_body["transcript"] == %{
                  "input" => "What time?",
