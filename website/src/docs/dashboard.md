@@ -127,6 +127,10 @@ Use **Recordings** to capture traffic over a chosen interval. Start a recording,
 
 If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
+## Pipeline experiments
+
+Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare stage timings and estimated costs. Rerunning a saved definition creates a separate experiment.
+
 ## Evaluations
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.

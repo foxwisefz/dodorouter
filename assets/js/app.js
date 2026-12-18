@@ -1,3 +1,4 @@
+import PipelineAudio from "./pipeline_audio"
 import VoiceReplay from "./voice_replay"
 import { commands, contextCommands } from "./commands"
 import ExperimentCompare from "./experiment_compare"
@@ -52,7 +53,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
+  hooks: {...colocatedHooks, PipelineAudio, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
 })
 
 // Show progress bar on live navigation and form submits

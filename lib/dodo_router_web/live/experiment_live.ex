@@ -346,6 +346,14 @@ defmodule DodoRouterWeb.ExperimentLive do
             </p>
           </div>
           <.link
+            :if={!@run}
+            id="open-pipelines"
+            class="btn btn-primary"
+            navigate={~p"/experiments/pipelines"}
+          >
+            <.icon name="hero-adjustments-horizontal" class="size-4" /> Pipeline studio
+          </.link>
+          <.link
             :if={@run}
             class="btn btn-sm btn-outline"
             navigate={~p"/sessions/#{@run.session_id}/timeline"}

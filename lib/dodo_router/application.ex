@@ -64,6 +64,8 @@ defmodule DodoRouter.Application do
   # rewrite. `evaluations_recovery_test.exs` calls it directly instead.
   defp recover_interrupted_benchmarks do
     unless Application.get_env(:dodo_router, :sql_sandbox, false) do
+      DodoRouter.Pipelines.Runner.recover_interrupted()
+
       case DodoRouter.Evaluations.recover_interrupted() do
         {0, 0} ->
           :ok

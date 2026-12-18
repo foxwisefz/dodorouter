@@ -1,0 +1,90 @@
+---
+title: Compare pipelines in a blind review
+navTitle: Pipeline experiments
+description: Run the same input through different writing and speech stages, compare timing and cost, and rate the resulting audio.
+section: Dashboard
+order: 11.7
+---
+
+# Compare pipelines in a blind review
+
+Open [Pipeline experiments](https://api.dodorouter.com/experiments/pipelines) to answer a question such as “Does a cast of voices make a better bedtime story, and how much longer does it take to hear the first word?”
+
+Choose a router for the experiment. Each stage uses the provider connection and model in its definition. Running a candidate leaves the router’s production steps and speech connection unchanged. Provider calls can incur charges.
+
+## Three writers, two casts, six samples
+
+Choose **Storytelling**. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and one or more character voice IDs from your ElevenLabs account. Use the same settings across writers.
+
+Storytelling reserves up to 4,096 output tokens per writer by default to allow for reasoning. Custom text stages default to 800. Set `max_tokens` on a writer to override it. The concurrency limit applies to writing. Speech samples run one at a time within an experiment. Timing excludes queue delays between stages.
+
+Each writer generates one script. Both the single narrator and the cast perform that same script. The voice map assigns speakers to voices. A fresh experiment generates new scripts, so results can differ between reruns.
+
+The following example uses [MCP over OAuth](/docs/agent-access/). Find writer connection IDs with `list_eval_targets` and ElevenLabs IDs in `list_pipeline_experiments.speech_connections`. Replace the placeholders with IDs, never API keys. Check model availability on those connections.
+
+Pass this object to **run_pipeline_experiment** for a paid run. Use **estimate_pipeline_cost** with the same arguments for a preview first.
+
+```json
+{
+  "router": "walkbot-voice",
+  "definition": {
+    "name": "The moon’s missing button",
+    "template": "storytelling",
+    "input": "Write a bedtime story in which a fox and an owl find a button that belongs to the moon.",
+    "writers": [
+      {"provider_key_id": "<kimi-key-id>", "model": "kimi-k3"},
+      {"provider_key_id": "<kimi-key-id>", "model": "kimi-k3.1-pro"},
+      {"provider_key_id": "<google-key-id>", "model": "gemini-4-carbon"}
+    ],
+    "speech": {
+      "provider_key_id": "<elevenlabs-key-id>",
+      "model": "eleven_flash_v2_5",
+      "voice": "<narrator-voice-id>",
+      "voices": {"fox": "<fox-voice-id>", "owl": "<owl-voice-id>"},
+      "voice_settings": {"stability": 0.47, "similarity_boost": 0.76, "speed": 0.95}
+    },
+    "seconds": 30,
+    "max_cost_usd": 5,
+    "concurrency": 2
+  }
+}
+```
+
+The response includes an experiment `id` and an authenticated review `url`. Open the URL while runs are in progress or return later. To save the definition without running it, call `create_pipeline_experiment` instead. Drafts require owned connections. You can fill in missing prices before running by submitting an updated inline definition. To run a saved definition, call `run_pipeline_experiment` with only `{"experiment_id": "<id>"}`. Each rerun has a new ID and leaves earlier results intact.
+
+## Read the comparison
+
+1. Poll `get_pipeline_results` with `experiment_id`. Each run has a stable ID and a blind label. Use `compare_pipeline_runs` for a lighter summary.
+2. For a run with `audio: true`, pass `experiment_id` and `run_id` to `get_pipeline_artifact`. It returns a WAV audio content block. Short stories can finish before the clip limit. Character names are case-insensitive and must be distinct. Choose at least one character voice different from the narrator.
+3. Listen before revealing model names. Rate the candidates on the review page. An agent can send `rate_pipeline_run` with the same IDs, a `score` from 1 to 5 and an optional `note`. Its rating is marked automated.
+4. Set `reveal: true` on the results call to inspect the definition and identify the candidates. Blind review hides model and variation names by default. It cannot prevent a reviewer from recognizing a voice or guessing the model from its output.
+
+**First audio** sums the preceding stage durations and the time until DodoRouter receives the first audio from synthesis. It excludes queue time between stages. The writer finishes before synthesis starts. The timing excludes client download, buffering and speaker playback. Use [application events](/docs/api/events/) for device measurements.
+
+**Cost** is estimated at list rates. Candidates share identical initial stages. Each candidate’s cost and timing include the shared work. The experiment’s total `cost_usd` counts each execution once, so use that figure for spend. Check the budget against the estimate, including speech characters. Provider invoices can differ, especially on plans or when synthesis stops partway through a request. The budget is an admission check. Calling `cancel_pipeline_experiment` with `experiment_id` stops remaining work. Already dispatched calls can still be billed.
+
+## Edit a custom pipeline
+
+Replace `template`, `writers` and `speech` with `stages` and `variations`. The first stage takes `input`. Each following stage takes the preceding output. This example compares two system prompts on the same model.
+
+```json
+{
+  "name": "Opening line",
+  "input": "A fox finds a button on the moon.",
+  "max_cost_usd": 1,
+  "concurrency": 2,
+  "stages": [
+    {"id": "write", "type": "text", "provider_key_id": "<key-id>", "model": "kimi-k3", "max_tokens": 128}
+  ],
+  "variations": [
+    {"name": "Baseline", "overrides": {}},
+    {"name": "Question", "overrides": {"write": {"system_prompt": "Open with a question."}}}
+  ]
+}
+```
+
+Use 1–6 ordered stages and 1–12 variations, or 1–6 writers in Storytelling. Choose 1–4 concurrent candidates. Use a positive budget of at most $1,000. Keep the input and system prompts within 16 KiB each. Stage IDs and speaker names start with a letter and allow up to 40 letters, digits, underscores or hyphens.
+
+- A `text` stage accepts `system_prompt`, `reasoning_effort` and `max_tokens` up to 4,096. To cover missing catalog prices, supply positive `usd_per_million_input_tokens` and `usd_per_million_output_tokens`.
+- A final `speech` stage accepts the speech settings above, `max_characters` up to 5,000 and `seconds` from 1 to 60. For an unpriced model, supply `usd_per_1000_characters`. Use lines such as `character1: Hello!` to assign voices. The speech stage produces one assembled clip.
+- Each variation can change stage settings by stage ID. Select a different provider through its connection ID. Compare like for like by keeping other stages fixed.
