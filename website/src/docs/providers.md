@@ -33,7 +33,7 @@ In **Provider connections**, add a credential for the service you want to use. T
 
 ## Choose a provider for Responses clients
 
-For [single-turn voice replay](/docs/conversation-replay/#compare-the-same-question-on-openai-realtime), an OpenAI Codex connection can also target OpenAI Realtime when the account has access. This applies to replay only. The native Realtime proxy still uses an OpenAI API key.
+Eligible OpenAI Codex OAuth connections can serve [live Realtime](/docs/api/realtime/), [Gemini Live clients](/docs/api/gemini-live/#switch-to-openai-realtime) and [voice replay](/docs/conversation-replay/#compare-the-same-question-on-openai-realtime). OpenAI determines access for each account.
 
 For Codex sessions that use native Responses input items such as `additional_tools`, choose a routing step that supports that format. The OpenAI Codex adapter preserves native tool history, the client's `reasoning` object and explicit `parallel_tool_calls` setting. It also collects arguments when the provider sends them in a completion event. Some native items require a Responses-format step. [Typed input items](/docs/api/responses/#typed-input-items).
 
@@ -43,4 +43,4 @@ A recognized context overflow can send a request to the next step. For example, 
 
 When the provider reports cache reads, cache writes or reasoning tokens, DodoRouter records the available values. For example, a Codex `input_tokens_details.cache_write_tokens` count contributes to the logged cache writes. A reported zero and a missing count carry different information. [Models and pricing](/docs/models/).
 
-A [Gemini Live client](/docs/api/gemini-live/#switch-to-openai-realtime) can also use an OpenAI API key and Realtime model. Put the desired voice provider first before connecting.
+A [Gemini Live client](/docs/api/gemini-live/#switch-to-openai-realtime) can also use an OpenAI API key or eligible Codex connection with a Realtime model. Put the desired voice provider first before connecting.

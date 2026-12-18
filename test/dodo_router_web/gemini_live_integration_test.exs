@@ -725,6 +725,72 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     RealtimeConnection.close(client)
   end
 
+  test "Codex OAuth serves gpt-realtime-2.1 on a Gemini WebSocket using only its access bearer",
+       ctx do
+    secret =
+      DodoRouter.OpenAICodexOAuth.encode_credentials(%{
+        "access_token" => "codex-access",
+        "refresh_token" => "private-refresh"
+      })
+
+    add_step(ctx, "gpt-realtime-2.1", secret, "openai-codex")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    assert {:ok, client} =
+             RealtimeConnection.connect(ctx.url, [
+               {"authorization", "Bearer " <> ctx.router_key},
+               {"chatgpt-account-id", "spoof"}
+             ])
+
+    client =
+      send_json(client, %{
+        "setup" => %{"model" => "models/gemini-4-live", "sessionResumption" => %{}}
+      })
+
+    assert_receive {:dial, "/v1/realtime", "model=gpt-realtime-2.1", headers}, 2000
+    assert {"authorization", "Bearer codex-access"} in headers
+    refute inspect(headers) =~ "private-refresh"
+    refute inspect(headers) =~ ctx.router_key
+    refute List.keymember?(headers, "chatgpt-account-id", 0)
+    assert_receive {:upstream_frame, pid, :text, update}, 2000
+    assert Jason.decode!(update)["type"] == "session.update"
+    reply(pid, %{"type" => "session.updated"})
+    {client, [_]} = receive_frames(client, :setup)
+    client = send_json(client, Jason.decode!(@input))
+    assert_receive {:upstream_frame, ^pid, :text, audio}, 2000
+    assert Jason.decode!(audio)["type"] == "input_audio_buffer.append"
+    reply(pid, %{"type" => "response.created", "response" => %{"id" => "r1"}})
+
+    reply(pid, %{
+      "type" => "response.output_audio.delta",
+      "response_id" => "r1",
+      "delta" => "AwQFBg=="
+    })
+
+    reply(pid, %{
+      "type" => "response.done",
+      "response" => %{
+        "status" => "completed",
+        "id" => "r1",
+        "usage" => %{"input_tokens" => 3, "output_tokens" => 2, "total_tokens" => 5}
+      }
+    })
+
+    {client, [audio, finish]} = read_json(client, "turnComplete")
+    assert audio == Jason.decode!(@output)
+    assert finish["usageMetadata"]["totalTokenCount"] == 5
+    assert_receive {:log_created, log}, 2000
+    assert log.final_provider == "openai"
+    assert log.final_model == "gpt-realtime-2.1"
+    assert Decimal.equal?(log.estimated_cost_usd, 0)
+
+    assert hd(log.attempted_steps)["provider_key_slug"] == "openai-codex" or
+             hd(log.attempted_steps)[:provider_key_slug] == "openai-codex"
+
+    refute inspect(log) =~ ~r/private-refresh|codex-access/
+    RealtimeConnection.close(client)
+  end
+
   test "Walkbot can interrupt external narration and finish a silent tool on the same socket",
        ctx do
     add_step(ctx, "gpt-realtime-2.1", "test-secret", "openai")

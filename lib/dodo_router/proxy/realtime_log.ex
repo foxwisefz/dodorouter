@@ -221,7 +221,7 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
     context =
       Map.merge(context, %{
-        final_provider: last.provider,
+        final_provider: DodoRouter.Proxy.Realtime.serving_provider(last.provider),
         final_model: last.model,
         attempted_steps: attempts
       })
@@ -255,7 +255,8 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       |> Map.merge(attrs)
       |> Map.merge(%{
         status: status,
-        estimated_cost_usd: cost,
+        estimated_cost_usd:
+          if(context[:provider_key_slug] == "openai-codex", do: Decimal.new(0), else: cost),
         list_cost_usd: cost,
         response_body: Jason.encode!(summary)
       })

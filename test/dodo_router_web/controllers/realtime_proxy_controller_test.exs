@@ -126,6 +126,31 @@ defmodule DodoRouterWeb.RealtimeProxyControllerTest do
     |> put_req_header("sec-websocket-version", "13")
   end
 
+  test "native Realtime skips malformed Codex credentials and falls back to an API key", ctx do
+    codex = ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "openai-codex"})
+    api = ProvidersFixtures.provider_key_fixture(ctx.user, %{provider_slug: "openai"})
+    ProvidersFixtures.seed_secrets_cache(ctx.user.id, codex.key_ref, "not-encoded")
+    ProvidersFixtures.seed_secrets_cache(ctx.user.id, api.key_ref, "api-secret")
+
+    {:ok, _} =
+      Routers.create_routing_step(ctx.router, %{
+        provider: "openai-codex",
+        provider_key_id: codex.id,
+        model: "gpt-realtime-2.1"
+      })
+
+    add_step(ctx.router, "gpt-realtime", api)
+    steps = Realtime.steps(ctx.router)
+    assert length(steps) == 2
+
+    assert {:ok, :connected, _, [%{status: "error"}, %{status: "success"}]} =
+             Realtime.connect(steps, [], fn url, headers ->
+               assert url =~ "?model=gpt-realtime"
+               assert headers == [{"authorization", "Bearer api-secret"}]
+               {:ok, :connected}
+             end)
+  end
+
   defp add_step(router, model, key) do
     {:ok, step} =
       Routers.create_routing_step(router, %{

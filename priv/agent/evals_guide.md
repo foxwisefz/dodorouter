@@ -216,6 +216,8 @@ Check `send`, `queue_in`, `queue_out`, `pending_bytes` and `dropped` before
 assigning blame. Local send completion cannot establish client receipt.
 [Frame timing reference](https://www.dodorouter.com/docs/api/gemini-live/#stream-timing)
 
+For live Realtime calls, an OpenAI API key or an eligible Codex OAuth connection can serve `gpt-realtime-2.1`. Use provider `openai` in `list_logs` for either connection. Codex plan cost is recorded as zero. Compare `list_cost_usd` when available. If OpenAI rejects a connection, check Realtime access for that account.
+
 A [Gemini Live client](https://www.dodorouter.com/docs/api/gemini-live/#switch-to-openai-realtime) can use an OpenAI Realtime step first on the router. Reconnect without a checkpoint. In `list_logs`, use provider `openai`. With body access, `get_log` reports `response_body.bridge` as `gemini_live_to_openai`, the client’s `request_body.setup`, the translated timeline and OpenAI `response_body.usage` across tool rounds. Count usage once. The Gemini-compatible totals describe the same tokens. Frame timing describes translated messages.
 
 To send native Gemini Live traffic, configure a Google routing step with an AI Studio
