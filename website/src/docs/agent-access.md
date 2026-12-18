@@ -148,7 +148,7 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
 
-To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. This uses separate experiment settings and leaves production routing unchanged.
+To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. Use `compare_pipeline_runs` to compare first-sentence and first-audio latency, queue waits and estimated playback gaps for streamed samples. This uses separate experiment settings and leaves production routing unchanged.
 
 For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt` to `fork_session`. Independent calls overlap within a 20-second window. Stateful calls carry new answers into consecutive plain text turns. Use the returned `experiment_id` as `id` with `get_experiment` to read results without spending again.
 

@@ -12,6 +12,7 @@ defmodule DodoRouter.PipelinesTest do
   }
 
   setup do
+    Req.Test.set_req_test_to_shared()
     user = AccountsFixtures.user_fixture()
     {router, _} = RoutersFixtures.router_fixture(user)
     writer = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
@@ -52,6 +53,82 @@ defmodule DodoRouter.PipelinesTest do
     %{scope: Scope.for_user(user), ids: [router.id], principal: principal, d: definition}
   end
 
+  def run(req) do
+    if req.url.host == "api.elevenlabs.io" do
+      Req.Plug.run(%{req | options: Map.put(req.options, :plug, {Req.Test, __MODULE__})})
+    else
+      send(__MODULE__, {:writer, self()})
+
+      {:cont, state} =
+        req.into.({:data, event("Fox: First! And")}, {req, Req.Response.new(status: 200)})
+
+      receive do
+        :continue -> :ok
+      after
+        2500 -> raise "speech did not begin while writing"
+      end
+
+      {:halt, state} =
+        req.into.({:data, event(" second.\nNarrator: End.") <> "data: [DONE]\n\n"}, state)
+
+      state
+    end
+  end
+
+  defp event(text) do
+    "data: " <>
+      Jason.encode!(%{
+        choices: [%{delta: %{content: text}}],
+        usage: %{prompt_tokens: 12, completion_tokens: 14}
+      }) <> "\n\n"
+  end
+
+  test "both takes get speech before the shared writer finishes, preserve speaker and report overlap",
+       c do
+    parent = self()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(parent, {:tts, conn.request_path, Jason.decode!(body)["text"]})
+      Process.sleep(20)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("audio/pcm")
+      |> Plug.Conn.send_resp(200, :binary.copy("a", 480))
+    end)
+
+    Process.register(parent, __MODULE__)
+    Req.default_options(retry: false, adapter: __MODULE__)
+
+    d = put_in(c.d, ["speech", "interrupt_after_ms"], 4)
+    d = %{d | "writers" => Enum.take(c.d["writers"], 1)}
+    assert {:ok, %{id: id}} = Pipelines.run(c.scope, hd(c.ids), d)
+    assert_receive {:writer, pid}, 1000
+    assert_receive {:tts, "/v1/text-to-speech/fox/stream", "First!"}, 1000
+    assert_receive {:tts, "/v1/text-to-speech/reader/stream", "First!"}, 1000
+    Process.sleep(60)
+    send(pid, :continue)
+    result = wait_for_result(c, id, 200)
+    assert result["status"] == "completed", inspect(result)
+    assert_received {:tts, "/v1/text-to-speech/fox/stream", "And second."}
+    assert_received {:tts, "/v1/text-to-speech/reader/stream", "End."}
+    assert_received {:tts, "/v1/text-to-speech/reader/stream", "And second.\nEnd."}
+    refute_received {:writer, _}
+    refute_received {:tts, _, _}
+    assert Enum.max_by(result["runs"], & &1["speech_queue_ms"])["speech_queue_ms"] >= 15
+
+    for r <- result["runs"] do
+      assert r["first_sentence_ms"] <= r["first_audio_ms"]
+      assert r["first_audio_ms"] + r["speech_queue_ms"] < r["elapsed_ms"]
+      assert r["writer_queue_ms"] >= 0
+      assert r["discarded_ms"] == 6
+      assert r["interrupt_after_ms"] == 4
+      assert r["starvation_ms"] >= 30
+      assert r["duration_ms"] in [20, 30]
+      assert r["output"] == "First!\nAnd second.\nEnd."
+    end
+  end
+
   test "one call shares three stories across six blind WAVs", c do
     parent = self()
 
@@ -63,10 +140,9 @@ defmodule DodoRouter.PipelinesTest do
       else
         send(parent, :write)
 
-        Req.Test.json(conn, %{
-          choices: [%{message: %{content: "Narrator: Hello\nFox: Hi"}}],
-          usage: %{prompt_tokens: 12, completion_tokens: 14}
-        })
+        conn
+        |> Plug.Conn.put_resp_content_type("text/event-stream")
+        |> Plug.Conn.send_resp(200, event("Narrator: Hello\nFox: Hi") <> "data: [DONE]\n\n")
       end
     end)
 

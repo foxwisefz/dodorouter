@@ -39,6 +39,8 @@ For Codex sessions that use native Responses input items such as `additional_too
 
 ## Context limits and usage
 
+For streamed Gemini text generation, DodoRouter combines visible text parts in order and excludes parts marked as thoughts from the answer. [Pipeline experiments](/docs/pipeline-experiments/) use this visible text for narration.
+
 A recognized context overflow can send a request to the next step. For example, Anthropic reports an oversized prompt with a 400 error and z.ai can report it as a finish reason inside a 200 response. Wafer's generic 400 also covers other invalid requests, so DodoRouter cannot apply its overflow-specific setting to that response. [Routing and fallback](/docs/concepts/#routing-steps-fallback).
 
 When the provider reports cache reads, cache writes or reasoning tokens, DodoRouter records the available values. For example, a Codex `input_tokens_details.cache_write_tokens` count contributes to the logged cache writes. A reported zero and a missing count carry different information. [Models and pricing](/docs/models/).

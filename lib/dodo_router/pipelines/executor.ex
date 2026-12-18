@@ -7,6 +7,7 @@ defmodule DodoRouter.Pipelines.Executor do
   alias DodoRouter.{Models, Providers, Replays}
   alias DodoRouter.Proxy.{Adapter, Speech, SpeechRequest}
   alias DodoRouter.Proxy.Adapter.Registry
+  alias DodoRouter.Pipelines.Writer
 
   @unknown {:error, "Missing price. Configure the stage rates or select a priced model."}
   @invalid {:error, "Check the stage settings and provider connection."}
@@ -19,13 +20,13 @@ defmodule DodoRouter.Pipelines.Executor do
     end
   end
 
-  def execute(scope, router, stage, input, cancelled?) do
+  def execute(scope, router, stage, input, cancelled?, opening \\ nil) do
     started = now()
 
     with {:ok, target} <- prepare(scope, router, stage),
          false <- cancelled?.(),
          secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(target.key) do
-      run(target, secret, input, started, cancelled?)
+      run(target, secret, input, started, cancelled?, opening)
     else
       true -> @cancelled
       {:error, _} = err -> err
@@ -109,6 +110,7 @@ defmodule DodoRouter.Pipelines.Executor do
            type: :speech,
            key: key,
            params: params,
+           interrupt: stage["interrupt_after_ms"],
            voices: Map.new(voices, fn {name, id} -> {String.downcase(name), id} end),
            limit: limit,
            bytes: seconds * @bytes_per_second,
@@ -144,7 +146,7 @@ defmodule DodoRouter.Pipelines.Executor do
 
   defp cap(request, _, limit), do: Map.put(request, "max_tokens", limit)
 
-  defp run(%{type: :text} = t, secret, input, started, cancelled?) do
+  defp run(%{type: :text} = t, secret, input, started, cancelled?, opening) do
     user = %{"role" => "user", "content" => input}
 
     messages =
@@ -158,7 +160,14 @@ defmodule DodoRouter.Pipelines.Executor do
       }
       |> cap(t.step.provider, t.limit)
 
-    case t.adapter.call(request, t.step, secret, []) do
+    response =
+      if opening && Writer.supports?(t) do
+        Writer.stream(t, request, secret, opening, cancelled?)
+      else
+        t.adapter.call(request, t.step, secret, [])
+      end
+
+    case response do
       {:ok, %{"choices" => [%{"message" => %{"content" => text}} | _]} = body, _}
       when is_binary(text) and text != "" ->
         usage = Adapter.extract_usage(body)
@@ -179,7 +188,15 @@ defmodule DodoRouter.Pipelines.Executor do
 
         if cancelled?.(),
           do: @cancelled,
-          else: {:ok, %{output: text, cost_usd: amount, wav: nil, metrics: metrics}}
+          else:
+            {:ok,
+             %{
+               output: text,
+               cost_usd: amount,
+               wav: nil,
+               metrics: Map.put(metrics, "first_sentence_ms", body["_first_sentence_ms"]),
+               writer_started: body["_writer_started_ms"] || started
+             }}
 
       {:error, _, %{status: status}} when status in 400..599 ->
         {:error, "Writer rejected the request (HTTP #{status})."}
@@ -195,15 +212,80 @@ defmodule DodoRouter.Pipelines.Executor do
     end
   end
 
-  defp run(%{type: :speech} = t, secret, input, started, cancelled?) do
-    initial = %{parts: [], size: 0, first: nil, characters: 0, lines: [], requests: 0}
+  defp run(%{type: :speech} = t, secret, input, started, cancelled?, _) do
+    speak(t, secret, input, started, cancelled?, nil)
+    |> finish(t, started)
+  end
 
-    input
-    |> String.codepoints()
-    |> Enum.take(t.limit)
-    |> Enum.join()
-    |> String.split("\n", trim: true)
-    |> Enum.map(&utterance(t, String.trim(&1)))
+  # A preview has a single budget, sample clock and byte limit across both
+  # requests. The queue retains PCM and text, never provider credentials.
+  def preview(scope, router, stage, input, cancelled?, reserved, partial, final?) do
+    with {:ok, t} <- prepare(scope, router, stage),
+         true <- reserve(t, 0) <= reserved,
+         false <- cancelled?.(),
+         secret when is_binary(secret) and secret != "" <- Providers.resolve_api_key(t.key) do
+      started = if partial, do: partial.started, else: now()
+
+      case speak(t, secret, input, started, cancelled?, partial) do
+        {:error, _} = err -> err
+        state when final? -> finish(state, t, started)
+        state -> {:ok, state}
+      end
+    else
+      _ -> @invalid
+    end
+  rescue
+    _ -> {:error, "Speech synthesis failed."}
+  end
+
+  defp speak(t, secret, input, started, cancelled?, partial) do
+    initial =
+      partial ||
+        %{
+          parts: [],
+          size: 0,
+          first: nil,
+          characters: 0,
+          lines: [],
+          requests: 0,
+          started: started,
+          starvation: 0,
+          prefix: "",
+          interrupt: t.interrupt,
+          discarded: 0
+        }
+
+    script = input |> String.codepoints() |> Enum.take(t.limit) |> Enum.join()
+    prefix = initial.prefix
+
+    case script do
+      _ when initial.size >= t.bytes ->
+        initial
+
+      <<^prefix::binary, tail::binary>> ->
+        lines = String.split(tail, "\n")
+        # Only the rest of the same line inherits the original speaker.
+        [head | rest] = lines
+        prior = prefix |> String.split("\n") |> List.last()
+
+        first =
+          if String.trim(prior) == "" do
+            utterance(t, String.trim(head))
+          else
+            {voice, _} = utterance(t, String.trim(prior))
+            {voice, String.trim(head)}
+          end
+
+        segments = [first | Enum.map(rest, &utterance(t, String.trim(&1)))]
+        synthesize(segments, t, secret, started, cancelled?, %{initial | prefix: script})
+
+      _ ->
+        {:error, "Streamed opening did not match the completed script."}
+    end
+  end
+
+  defp synthesize(segments, t, secret, started, cancelled?, initial) do
+    segments
     |> Enum.reject(fn {_, words} -> words == "" end)
     |> Enum.chunk_by(&elem(&1, 0))
     |> Enum.reduce_while(initial, fn group, state ->
@@ -250,7 +332,6 @@ defmodule DodoRouter.Pipelines.Executor do
         _ -> {:halt, @invalid}
       end
     end)
-    |> finish(t, started)
   end
 
   defp utterance(t, line) do
@@ -269,8 +350,35 @@ defmodule DodoRouter.Pipelines.Executor do
     else
       n = min(limit - state.size, byte_size(data))
       size = state.size + n
-      first = state.first || if(size >= 2, do: now() - started)
-      acc = %{state | parts: [binary_part(data, 0, n) | state.parts], size: size, first: first}
+      elapsed = now() - started
+      first = state.first || if(size >= 2, do: elapsed)
+      # At 24 kHz mono s16, every 48 bytes buys 1ms of playback.
+      # Only a new complete sample can end a starvation interval.
+      starvation =
+        if state.first && div(size, 2) > div(state.size, 2) do
+          max(state.starvation, elapsed - state.first - div(state.size, 48))
+        else
+          state.starvation
+        end
+
+      # Simulate immediate playback. Only samples received by the cutoff
+      # contribute to the buffer that would be discarded at that instant.
+      discarded =
+        if state.interrupt && first && elapsed - first <= state.interrupt do
+          max(0, div(size, 48) + starvation - state.interrupt)
+        else
+          state.discarded
+        end
+
+      acc = %{
+        state
+        | discarded: discarded,
+          starvation: starvation,
+          parts: [binary_part(data, 0, n) | state.parts],
+          size: size,
+          first: first
+      }
+
       if size == limit, do: {:error, acc}, else: {:ok, acc}
     end
   end
@@ -289,17 +397,29 @@ defmodule DodoRouter.Pipelines.Executor do
 
     metrics = %{
       "first_audio_ms" => state.first,
+      "starvation_ms" => state.starvation,
       "duration_ms" => div(n * 1000, @bytes_per_second),
       "characters" => state.characters,
       "requests" => state.requests,
       "elapsed_ms" => now() - started
     }
 
+    metrics =
+      if state.interrupt do
+        Map.merge(metrics, %{
+          "interrupt_after_ms" => state.interrupt,
+          "discarded_ms" => state.discarded
+        })
+      else
+        metrics
+      end
+
     {:ok,
      %{
        output: state.lines |> Enum.reverse() |> Enum.join("\n"),
        cost_usd: t.rate * state.characters / 1000,
        metrics: metrics,
+       speech_started: started,
        wav: wav
      }}
   end

@@ -465,9 +465,14 @@ defmodule DodoRouter.Proxy.Adapters.Google do
 
   defp process_gemini_chunks(acc, chunks) do
     Enum.reduce(chunks, {acc, []}, fn chunk, {acc, openai_chunks} ->
+      parts = get_in(chunk, ["candidates", Access.at(0), "content", "parts"]) || []
+
       text =
-        get_in(chunk, ["candidates", Access.at(0), "content", "parts", Access.at(0), "text"]) ||
-          ""
+        for %{"text" => value} = part <- parts,
+            is_binary(value),
+            part["thought"] != true,
+            into: "",
+            do: value
 
       new_acc = %{acc | content: acc.content <> text}
 

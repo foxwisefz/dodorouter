@@ -54,3 +54,10 @@
   .pipe-split { grid-template-columns:minmax(0,1fr); }
   .pipe-form > section, .pipe-take, .pipe-rail { padding:1rem; }
 }
+.pipe-legend { display:flex; flex-wrap:wrap; gap:.5rem 1.25rem; margin-bottom:1rem; font-size:.78rem; }
+.pipe-legend span { display:inline-flex; gap:.45rem; align-items:center; }
+.pipe-legend i { width:.65rem; height:.65rem; border-radius:50%; }
+.pipe-legend span:last-child { opacity:.7; }
+.pipe-start { display:grid; gap:.15rem; min-width:9rem; }
+.pipe-track { height:.4rem; margin-top:.25rem; overflow:hidden; border-radius:1rem; background:var(--color-base-200); }
+.pipe-track div { height:100%; transition:width .2s ease; }

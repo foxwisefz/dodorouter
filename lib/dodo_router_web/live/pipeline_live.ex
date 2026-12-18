@@ -253,6 +253,11 @@ defmodule DodoRouterWeb.PipelineLive do
         do: speech,
         else: Map.put(speech, "usd_per_1000_characters", number(p["rate"]))
 
+    speech =
+      if p["interrupt_after_ms"] in [nil, ""],
+        do: speech,
+        else: Map.put(speech, "interrupt_after_ms", number(p["interrupt_after_ms"]))
+
     writers =
       for i <- 1..3, do: %{"model" => p["model_#{i}"], "provider_key_id" => p["writer_#{i}"]}
 
@@ -429,6 +434,17 @@ defmodule DodoRouterWeb.PipelineLive do
                       placeholder="Only for unpriced models"
                     />
                   </div>
+                  <.input
+                    field={@form[:interrupt_after_ms]}
+                    type="number"
+                    min="0"
+                    max="60000"
+                    label="Simulate interruption after first audio (ms)"
+                    placeholder="Optional, e.g. 3000"
+                  />
+                  <p class="ex-note">
+                    Estimate how much audio would be buffered and unheard. The full preview still runs.
+                  </p>
                 </section>
                 <section class="space-y-3">
                   <div :if={@mode == :story} class="pipe-split">
@@ -632,22 +648,34 @@ defmodule DodoRouterWeb.PipelineLive do
       |> Enum.filter(&is_number/1)
       |> Enum.max(fn -> 0 end)
 
-    assigns = assign(assigns, metric: metric, longest: longest)
+    assigns =
+      assign(assigns,
+        metric: metric,
+        longest: longest,
+        streaming: Enum.any?(assigns.runs, &is_number(&1["speech_queue_ms"]))
+      )
 
     ~H"""
-    <section class="ex-surface pipe-rail">
+    <section id="pipeline-timing" class="ex-surface pipe-rail">
       <header class="pipe-title mb-3">
         <h2 class="font-semibold">Side by side</h2>
         <span :if={is_number(@cost)} class="ex-note">
           {money(@cost)} total · Shared stages count once
         </span>
       </header>
+      <div :if={@streaming} class="pipe-legend">
+        <span><i class="bg-primary"></i>First sentence</span>
+        <span><i class="bg-info"></i>To first audio</span>
+        <span>Queue waits shown separately</span>
+      </div>
       <div class="overflow-x-auto">
         <table class="table table-sm">
           <thead>
             <tr>
               <th>Take</th>
               <th>{if @audio, do: "First playable audio", else: "Total time"}</th>
+              <th :if={@streaming}>Queue waits</th>
+              <th :if={@streaming}>Estimated gaps</th>
               <th class="text-right">List cost</th>
               <th class="text-right">Your rating</th>
             </tr>
@@ -660,7 +688,27 @@ defmodule DodoRouterWeb.PipelineLive do
                 </a>
               </th>
               <td>
-                <div class="flex gap-2 items-center">
+                <div :if={@streaming} class="pipe-start">
+                  <strong>{time(run[@metric])}</strong>
+                  <span :if={is_number(run["first_sentence_ms"])} class="ex-note">
+                    Sentence at {time(run["first_sentence_ms"])}
+                  </span>
+                  <div
+                    :if={@longest > 0 and is_number(run[@metric])}
+                    class="pipe-track"
+                    aria-hidden="true"
+                  >
+                    <div class="bg-info" style={"width: #{100 * run[@metric] / @longest}%"}>
+                      <div
+                        :if={run[@metric] > 0 and is_number(run["first_sentence_ms"])}
+                        class="bg-primary"
+                        style={"width: #{min(100, 100 * run["first_sentence_ms"] / run[@metric])}%"}
+                      >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div :if={!@streaming} class="flex gap-2 items-center">
                   <span class="w-16 shrink-0">{time(run[@metric])}</span>
                   <progress
                     :if={@longest > 0 and is_number(run[@metric])}
@@ -671,6 +719,19 @@ defmodule DodoRouterWeb.PipelineLive do
                   />
                 </div>
               </td>
+              <td :if={@streaming} class="whitespace-nowrap">
+                <div>Writer · {time(run["writer_queue_ms"])}</div>
+                <div>Speech · {time(run["speech_queue_ms"])}</div>
+              </td>
+              <td :if={@streaming} class="whitespace-nowrap">
+                <div>{time(run["starvation_ms"])}</div>
+                <span :if={is_number(run["duration_ms"])} class="ex-note">
+                  {time(run["duration_ms"])} clip
+                </span>
+                <div :if={is_number(run["discarded_ms"])}>
+                  {time(run["discarded_ms"])} buffered at {time(run["interrupt_after_ms"])}
+                </div>
+              </td>
               <td class="text-right">{money(run["cost_usd"])}</td>
               <td class="text-right">
                 {if rating = human_rating(run), do: "#{rating["score"]}/5", else: "—"}
@@ -679,6 +740,10 @@ defmodule DodoRouterWeb.PipelineLive do
           </tbody>
         </table>
       </div>
+      <p :if={@streaming} class="ex-note mt-3">
+        First audio measures time from the final writer request to the first audio sample, excluding queue waits.
+        Gaps estimate how long playback would stall if it started with the first audio sample and no buffer.
+      </p>
     </section>
     """
   end
@@ -730,7 +795,9 @@ defmodule DodoRouterWeb.PipelineLive do
           <dd>{time(@run["first_audio_ms"])}</dd>
         </div>
         <div>
-          <dt>Total time</dt>
+          <dt>
+            {if is_number(@run["speech_queue_ms"]), do: "Total incl. queues", else: "Total time"}
+          </dt>
           <dd>{time(@run["elapsed_ms"])}</dd>
         </div>
         <div>

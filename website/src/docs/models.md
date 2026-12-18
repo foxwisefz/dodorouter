@@ -34,6 +34,8 @@ The dashboard offers a cost-basis switch when list pricing is recorded. A missin
 
 ## Read token usage
 
+For streamed Gemini text generation, DodoRouter combines visible text parts in order and excludes parts marked as thoughts from the answer. [Pipeline experiments](/docs/pipeline-experiments/) use this visible text for narration.
+
 Catalog pricing can distinguish input, output, cache-read and cache-write tokens. DodoRouter uses the usage the provider reported, including nested cache-write counts on compatible endpoints. Responses clients can also receive cached-input and reasoning-token details. If a detail is absent, consult the recorded provider usage before concluding its value was zero.
 
 Audio-capable models have separate input and output capability flags. When the catalog supplies audio rates and the provider reports the required token breakdown, DodoRouter prices audio and text separately. Missing rates or an ambiguous split between cached audio and text leave the estimate unavailable. Realtime logs retain the original usage breakdown for each turn.

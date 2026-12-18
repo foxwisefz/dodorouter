@@ -5,7 +5,7 @@ defmodule DodoRouter.Pipelines.Definition do
   @text @target ++
           ~w(max_tokens system_prompt reasoning_effort usd_per_million_input_tokens usd_per_million_output_tokens)
   @speech @target ++
-            ~w(max_characters seconds voice voices voice_settings usd_per_1000_characters)
+            ~w(max_characters seconds interrupt_after_ms voice voices voice_settings usd_per_1000_characters)
   @rates ~w(usd_per_million_input_tokens usd_per_million_output_tokens usd_per_1000_characters)
 
   def compile(d) do
@@ -161,6 +161,11 @@ defmodule DodoRouter.Pipelines.Definition do
 
       "speech" ->
         voices = Map.get(stage, "voices", %{})
+
+        check(
+          Map.get(stage, "interrupt_after_ms", 0) in 0..60000,
+          "Choose a simulated interruption between 0 and 60000 ms."
+        )
 
         check(
           Map.get(stage, "seconds", 30) in 1..60 and

@@ -130,6 +130,49 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     assert has_element?(copy, "#pipeline-json textarea", "Write a story about a lighthouse.")
   end
 
+  test "reveal separates sentence, first PCM, both queues and estimated playback gaps", %{
+    conn: conn,
+    user: user
+  } do
+    {exp, run, _} = review_fixture(user)
+
+    metrics = %{
+      "wall_ms" => 4200,
+      "first_sentence_ms" => 400,
+      "first_audio_ms" => 650,
+      "writer_queue_ms" => 1400,
+      "speech_queue_ms" => 250,
+      "duration_ms" => 30000,
+      "interrupt_after_ms" => 3000,
+      "discarded_ms" => 1200,
+      "starvation_ms" => 375
+    }
+
+    stage = %{
+      "id" => "speak",
+      "type" => "speech",
+      "elapsed_ms" => 700,
+      "cost_usd" => 0.01,
+      "metrics" => metrics
+    }
+
+    Repo.update!(Ecto.Changeset.change(run, stages: [stage]))
+    {:ok, v, _} = live(conn, ~p"/experiments/pipelines/#{exp.id}")
+    refute has_element?(v, "#pipeline-timing")
+    refute has_element?(v, ".pipe-metrics")
+
+    v |> element("#pipeline-reveal") |> render_click()
+    assert has_element?(v, "#pipeline-timing", "First sentence")
+    assert has_element?(v, "#pipeline-timing", "0.40 s")
+    assert has_element?(v, "#pipeline-timing", "0.65 s")
+    assert has_element?(v, "#pipeline-timing", "1.40 s")
+    assert has_element?(v, "#pipeline-timing", "0.25 s")
+    assert has_element?(v, "#pipeline-timing", "0.38 s")
+    assert has_element?(v, "#pipeline-timing", "1.20 s buffered at 3.00 s")
+    assert has_element?(v, "#pipeline-timing", "30.00 s")
+    assert has_element?(v, ".pipe-metrics", "4.20 s")
+  end
+
   test "a missing experiment never reveals its definition", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/experiments/pipelines"}}} =
              live(conn, ~p"/experiments/pipelines/#{Ecto.UUID.generate()}")
