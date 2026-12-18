@@ -53,6 +53,38 @@ defmodule DodoRouter.Pipelines.ExecutorTest do
     assert_in_delta result.cost_usd, 12 * 0.00004, 0.00000001
   end
 
+  test "a full opening clip never dispatches or bills the rest of the script", ctx do
+    Req.Test.stub(__MODULE__, fn conn ->
+      {:ok, body, conn} = read_body(conn)
+      send(self(), {:spoken, Jason.decode!(body)["text"]})
+      conn |> put_resp_content_type("audio/pcm") |> send_resp(200, :binary.copy("x", 50000))
+    end)
+
+    {:ok, reserved} = Executor.estimate(ctx.scope, ctx.router, ctx.stage, 0)
+
+    part = fn text, partial, final? ->
+      Executor.preview(
+        ctx.scope,
+        ctx.router,
+        ctx.stage,
+        text,
+        fn -> false end,
+        reserved,
+        partial,
+        final?
+      )
+    end
+
+    assert {:ok, opening} = part.("Fox: Listen!", nil, false)
+    assert {:ok, result} = part.("Fox: Listen! Keep going.\nNarrator: No.", opening, true)
+    assert_received {:spoken, "Listen!"}
+    refute_received {:spoken, _}
+    assert result.metrics["requests"] == 1
+    assert result.metrics["duration_ms"] == 1000
+    assert result.metrics["characters"] == 7
+    assert_in_delta result.cost_usd, 7 * 0.00004, 0.00000001
+  end
+
   test "single speaker strips labels, enforces the input budget and forwards voice settings",
        ctx do
     Req.Test.stub(__MODULE__, fn conn ->

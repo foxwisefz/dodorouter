@@ -129,7 +129,7 @@ If a session's cache use changes, open the first diverging request and check **C
 
 ## Pipeline experiments
 
-Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare stage timings and estimated costs. Rerunning a saved definition creates a separate experiment.
+Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
 
 ## Evaluations
 

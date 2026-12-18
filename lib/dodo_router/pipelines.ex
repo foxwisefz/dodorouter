@@ -166,6 +166,25 @@ defmodule DodoRouter.Pipelines do
       "output" => last && last["output"]
     }
 
+    metrics = (last && last["metrics"]) || %{}
+
+    result =
+      Map.merge(
+        result,
+        Map.take(metrics, ~w(interrupt_after_ms discarded_ms starvation_ms duration_ms))
+      )
+
+    result =
+      if Map.has_key?(metrics, "speech_queue_ms") do
+        result
+        |> Map.merge(
+          Map.take(metrics, ~w(first_sentence_ms first_audio_ms speech_queue_ms writer_queue_ms))
+        )
+        |> Map.put("elapsed_ms", metrics["wall_ms"] || result["elapsed_ms"])
+      else
+        result
+      end
+
     if reveal,
       do: Map.merge(result, %{"name" => r.name, "stages" => r.stages, "error" => r.error}),
       else: result

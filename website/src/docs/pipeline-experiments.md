@@ -14,9 +14,9 @@ Choose a router for the experiment. Each stage uses the provider connection and 
 
 ## Three writers, two casts, six samples
 
-Choose **Storytelling**. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and one or more character voice IDs from your ElevenLabs account. Use the same settings across writers.
+Choose **Storytelling**. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and two character voice IDs from your ElevenLabs account. Custom definitions accept one to eight character voices in the storytelling template. Use the same settings across writers.
 
-Storytelling reserves up to 4,096 output tokens per writer by default to allow for reasoning. Custom text stages default to 800. Set `max_tokens` on a writer to override it. The concurrency limit applies to writing. Speech samples run one at a time within an experiment. Timing excludes queue delays between stages.
+Storytelling reserves up to 4,096 output tokens per writer by default to allow for reasoning. Custom text stages default to 800. Set `max_tokens` on a writer to override it. The concurrency limit applies to writing. Each experiment has one speech queue. When the final writer uses Wafer, Google, Moonshot or OpenAI, DodoRouter queues the first complete sentence for synthesis while the writer continues. It queues the remaining text when writing finishes. Other adapters finish writing before synthesis.
 
 Each writer generates one script. Both the single narrator and the cast perform that same script. The voice map assigns speakers to voices. A fresh experiment generates new scripts, so results can differ between reruns.
 
@@ -59,7 +59,29 @@ The response includes an experiment `id` and an authenticated review `url`. Open
 3. Listen before revealing model names. Rate the candidates on the review page. An agent can send `rate_pipeline_run` with the same IDs, a `score` from 1 to 5 and an optional `note`. Its rating is marked automated.
 4. Set `reveal: true` on the results call to inspect the definition and identify the candidates. Blind review hides model and variation names by default. It cannot prevent a reviewer from recognizing a voice or guessing the model from its output.
 
-**First audio** sums the preceding stage durations and the time until DodoRouter receives the first audio from synthesis. It excludes queue time between stages. The writer finishes before synthesis starts. The timing excludes client download, buffering and speaker playback. Use [application events](/docs/api/events/) for device measurements.
+### Compare the opening and playback
+
+After revealing the results, compare the bars on the same time scale. A short first segment means the writer produced an opening sentence quickly. The second segment shows how much longer it took to receive playable audio. Compare estimated gaps too. A fast start followed by a long pause can sound worse than a slightly slower opening.
+
+The following fields appear on each streamed run in `get_pipeline_results` and `compare_pipeline_runs`. Times are in milliseconds.
+
+| Field | What it measures |
+| --- | --- |
+| `first_sentence_ms` | Time from the final writer request until its opening sentence is ready. |
+| `first_audio_ms` | Time from that request to the first complete PCM sample at DodoRouter, excluding time in the speech queue. |
+| `writer_queue_ms` | Wait for the final writer to start. |
+| `speech_queue_ms` | Wait for the first speech request to start after the opening is ready. |
+| `duration_ms` | Playable audio in the saved clip. |
+| `starvation_ms` | Estimated total silence from running out of audio if playback started with the first sample and no buffer. |
+| `elapsed_ms` | Total wall time including queue waits. Writing and synthesis overlap, so adding stage durations can overstate it. |
+
+For example, if a sentence is ready after 400 ms, waits 200 ms for speech and takes another 250 ms to produce PCM, `first_audio_ms` is 650 ms. The first sample actually arrives 850 ms after the writer request.
+
+Earlier results retain their original timings. For sequential runs, first audio includes all preceding stage durations plus the wait for audio during synthesis. Missing measurements appear as dashes. The saved WAV joins audio samples together, so listening to it does not recreate transport stalls. Use [application events](/docs/api/events/) for device playback, interruption and discard measurements.
+
+To model an interruption, set `interrupt_after_ms` on the speech stage (0–60,000 ms from first PCM). For example, `3000` measures the buffer three seconds into playback. The optional `discarded_ms` estimates how much preview audio had arrived but would still be waiting to play. It assumes immediate playback and excludes audio arriving later. This simulation does not cancel synthesis or reduce billing. Actual listening and interruptions require client playback events.
+
+### Compare estimated spend
 
 **Cost** is estimated at list rates. Candidates share identical initial stages. Each candidate’s cost and timing include the shared work. The experiment’s total `cost_usd` counts each execution once, so use that figure for spend. Check the budget against the estimate, including speech characters. Provider invoices can differ, especially on plans or when synthesis stops partway through a request. The budget is an admission check. Calling `cancel_pipeline_experiment` with `experiment_id` stops remaining work. Already dispatched calls can still be billed.
 

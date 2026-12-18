@@ -24,6 +24,13 @@ defmodule DodoRouter.Pipelines.Tools do
               "additionalProperties" => @text,
               "description" => "Character names mapped to ElevenLabs voice IDs."
             },
+            "interrupt_after_ms" => %{
+              "type" => "integer",
+              "minimum" => 0,
+              "maximum" => 60000,
+              "description" =>
+                "Simulate an interruption this many milliseconds after first PCM. discarded_ms estimates buffered audio at that instant. Synthesis and billing continue."
+            },
             "voice_settings" => %{"type" => "object"},
             "usd_per_1000_characters" => @rate,
             "seconds" => @seconds,
@@ -132,16 +139,16 @@ defmodule DodoRouter.Pipelines.Tools do
      "Estimate the maximum list cost and candidate count without calling providers.", @read,
      @incoming, ~w(definition)},
     {"run_pipeline_experiment", "Run a pipeline experiment",
-     "Paid. Supply exactly one of definition (with router if needed) or experiment_id (fresh copy). Returns id and a blind review URL. Poll get_pipeline_results. Production routing stays unchanged.",
+     "Paid. Supply exactly one of definition (with router if needed) or experiment_id (fresh copy). Returns id and a blind review URL. When a Wafer, Google, Moonshot or OpenAI writer feeds speech, synthesis queues after the first sentence. Poll get_pipeline_results. Production routing stays unchanged.",
      @write, Map.merge(@incoming, @id), []},
     {"list_pipeline_experiments", "List pipeline experiments",
      "Saved experiments on authorized routers, including drafts, plus your ElevenLabs connection IDs. Use list_eval_targets for writers.",
      @read, %{}, []},
     {"get_pipeline_results", "Get pipeline results",
-     "Read blind outputs, timing, costs and ratings. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
+     "Read blind outputs, timing, costs and ratings. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
      @results, @result, ~w(experiment_id)},
     {"compare_pipeline_runs", "Compare pipeline runs",
-     "Compare all candidates in one experiment by blind label, first playable audio, elapsed time, cost and ratings.",
+     "Compare all candidates in one experiment by blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
      @results, @result, ~w(experiment_id)},
     {"get_pipeline_artifact", "Get pipeline audio",
      "Fetch a candidate WAV as one audio content block. Select a run whose audio flag is true.",
