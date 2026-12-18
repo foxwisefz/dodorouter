@@ -1060,6 +1060,12 @@ defmodule DodoRouter.Logs do
       where: l.router_id == ^router.id and l.session_id == ^session_id,
       select: %{
         request_count: count(l.id),
+        voice_turn_count:
+          filter(
+            count(l.id),
+            l.call_type == "realtime" and l.final_provider in ["google", "openai"] and
+              l.status in ["success", "fallback"]
+          ),
         gemini_turn_count:
           filter(
             count(l.id),

@@ -872,7 +872,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     </a>
                   </div>
                   <GeminiTurn.system_prompt
-                    :if={GeminiTurn.matches?(@log)}
+                    :if={GeminiTurn.system_prompt_key(@log)}
                     id="gemini-system-prompt"
                     log={@log}
                   />
@@ -882,7 +882,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                   />
                   <div :if={is_list(@voice_transcript)} id="voice-transcript">
                     <.link
-                      :if={@log.final_provider == "google" && @log.session_id}
+                      :if={GeminiTurn.matches?(@log) && @log.session_id}
                       id="voice-session-link"
                       navigate={~p"/routers/#{@log.router_id}/sessions/#{@log.session_id}"}
                       class="link link-primary inline-flex items-center gap-1 mb-3 text-sm"

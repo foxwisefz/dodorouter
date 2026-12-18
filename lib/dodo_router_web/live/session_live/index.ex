@@ -310,8 +310,9 @@ defmodule DodoRouterWeb.SessionLive.Index do
   defp decimal_float(%Decimal{} = d), do: Decimal.to_float(d)
   defp decimal_float(n) when is_number(n), do: n / 1
 
-  defp voice_session?(%{call_type: "realtime", final_provider: "google", session_id: id}),
-    do: is_binary(id) && id != ""
+  defp voice_session?(%{call_type: "realtime", final_provider: provider, session_id: id})
+       when provider in ["google", "openai"],
+       do: is_binary(id) && id != ""
 
   defp voice_session?(_), do: false
 

@@ -4,7 +4,7 @@ defmodule DodoRouterWeb.SessionLive.VoiceDetails do
   alias DodoRouterWeb.SessionLive.GeminiTurn
 
   def turn_index(logs, offset, previous \\ []) do
-    # A completed Gemini turn's outcome is immutable. Reuse it on live appends
+    # A completed voice turn's outcome is immutable. Reuse it on live appends
     # and page changes instead of repeatedly decoding the saved transcripts.
     outcomes = Map.new(previous, &{&1.id, &1.interrupted?})
 
@@ -32,7 +32,7 @@ defmodule DodoRouterWeb.SessionLive.VoiceDetails do
         input_share: input_share(stats),
         list_cost: list_cost(stats.total_cost_usd, stats.total_list_cost_usd),
         measured_latency?:
-          stats.request_count > stats.gemini_turn_count &&
+          stats.request_count > stats.voice_turn_count &&
             is_number(assigns.latency_percentiles[:p95])
       )
 
