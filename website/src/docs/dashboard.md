@@ -115,13 +115,13 @@ A session name takes priority. Otherwise the list looks for a short excerpt in t
 
 Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
 
-Gemini Live turns appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
+Gemini Live turns, including those bridged to OpenAI Realtime, appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
 
-Open a Gemini Live session in **Conversation** to read the exchange. Expand **System prompt** for the accepted setup instructions, or **Text forwarded to Gemini** to read the context your client sent at that point in the turn. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
+Open a Gemini Live or GPT Realtime session in **Conversation** to read saved transcripts, including earlier sessions. The speaker label identifies Gemini or OpenAI. On Gemini Live connections, expand **System prompt** for the accepted setup instructions or **Text forwarded to Gemini** or **Text forwarded to OpenAI** to read context your client supplied. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
 
 Choose **Event timeline** for the exact order, local timestamps and elapsed milliseconds. **Transcript received** marks when the router received transcribed words. Older turns show the transcript and completion time if available. **View log** opens the underlying request and its trace. You can also reach the session from a turn’s **View session conversation** link. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).
 
-**Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In an all-Gemini Live session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
+**Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In a voice-only session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
 
 Use **Recordings** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
 

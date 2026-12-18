@@ -207,6 +207,8 @@ the model chose to answer. Check `truncation_flags` for `timeline_truncated`
 before saying a message was absent. Older logs can contain speech transcripts
 without event timing. [Gemini Live timeline fields and limits](https://www.dodorouter.com/docs/api/gemini-live/#session-timeline).
 
+To locate an exchange in a saved voice session, use `list_logs` with the session ID, then `get_log` with body access to check `response_body.transcript`. The dashboard shows Gemini Live and OpenAI Realtime transcripts under **Sessions → Conversation**. A transcript can be present without saved reply audio.
+
 For stalls on new Gemini Live connections, call `get_log` with body access.
 Zip `response_body.stream_timing.columns` with each row in `frames`.
 Add microsecond offsets to `origin_utc`. Compare successive `arrival_us` gaps

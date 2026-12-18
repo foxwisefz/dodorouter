@@ -1,13 +1,20 @@
 defmodule DodoRouterWeb.SessionLive.GeminiTurn do
   use DodoRouterWeb, :html
 
-  def matches?(%{call_type: "realtime", final_provider: "google", status: status}),
-    do: status in ["success", "fallback"]
+  def matches?(%{call_type: "realtime", final_provider: provider, status: status})
+      when provider in ["google", "openai"],
+      do: status in ["success", "fallback"]
 
   def matches?(_log), do: false
 
+  def label(%{final_provider: "openai"}), do: "OpenAI Realtime turn"
+  def label(_), do: "Gemini Live turn"
+
   def system_prompt_key(log) do
-    if matches?(log), do: {system_prompt_parts(log.request_body), prompt_truncated?(log)}
+    if matches?(log) do
+      parts = system_prompt_parts(log.request_body)
+      if log.final_provider == "google" or not is_nil(parts), do: {parts, prompt_truncated?(log)}
+    end
   end
 
   attr :id, :string, required: true
@@ -138,6 +145,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
   def turn(assigns) do
     body = response(assigns.log)
 
+    assistant = if assigns.log.final_provider == "openai", do: "OpenAI", else: "Gemini"
     events = body["timeline"] || []
     transcript = body["transcript"] || %{}
     flags = assigns.log.truncation_flags || []
@@ -147,10 +155,11 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
     assigns =
       assign(assigns,
         body: body,
+        assistant: assistant,
         event_groups: group_events(events),
         audio_offset: first_audio && first_audio["offset_ms"],
         transcript: transcript,
-        untimed: if(clipped?, do: untimed_remainder(events, transcript), else: []),
+        untimed: if(clipped?, do: untimed_remainder(events, transcript, assistant), else: []),
         has_transcript?:
           Enum.any?(transcript, fn {_side, text} -> is_binary(text) && text != "" end) ||
             Enum.any?(events, &(&1["type"] in ["input_transcript", "output_transcript"])),
@@ -189,7 +198,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
       <%= if @event_groups == [] do %>
         <div class="voice-legacy">
           <.speech_row
-            :for={{side, speaker} <- [{"input", "You"}, {"output", "Gemini"}]}
+            :for={{side, speaker} <- [{"input", "You"}, {"output", @assistant}]}
             :if={is_binary(@transcript[side]) && @transcript[side] != ""}
             speaker={speaker}
           >
@@ -209,6 +218,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
           <.event_group
             :for={items <- @event_groups}
             items={items}
+            assistant={@assistant}
             turn_id={@id}
             audio_offset={@audio_offset}
           />
@@ -239,12 +249,12 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
     end)
   end
 
-  defp untimed_remainder([], _transcript), do: []
+  defp untimed_remainder([], _transcript, _assistant), do: []
 
-  defp untimed_remainder(events, transcript) do
+  defp untimed_remainder(events, transcript, assistant) do
     timed = Enum.group_by(events, & &1["type"], & &1["text"])
 
-    for {side, speaker} <- [{"input", "You"}, {"output", "Gemini"}],
+    for {side, speaker} <- [{"input", "You"}, {"output", assistant}],
         full = transcript[side],
         is_binary(full) and full != "",
         captured = Enum.join(Map.get(timed, side <> "_transcript", [])),
@@ -255,7 +265,12 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
 
   defp event_group(%{items: [{%{"type" => type}, _} | _]} = assigns)
        when type in ["input_transcript", "output_transcript"] do
-    assigns = assign(assigns, :speaker, if(type == "input_transcript", do: "You", else: "Gemini"))
+    assigns =
+      assign(
+        assigns,
+        :speaker,
+        if(type == "input_transcript", do: "You", else: assigns.assistant)
+      )
 
     ~H"""
     <li class="voice-speech-item">
@@ -283,7 +298,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
               <span class="voice-context-icon" aria-hidden="true">
                 <.icon name="hero-document-arrow-up" class="size-4" />
               </span>
-              <span class="voice-context-title">Text forwarded to Gemini</span>
+              <span class="voice-context-title">Text forwarded to {@assistant}</span>
               <span :if={audio_delta(@event["offset_ms"], @audio_offset)} class="voice-context-delta">
                 {audio_delta(@event["offset_ms"], @audio_offset)}
               </span>
@@ -365,6 +380,7 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
     <div class="voice-speech" data-speaker={@speaker}>
       <span class="voice-avatar" aria-hidden="true">
         <.icon :if={@speaker == "You"} name="hero-user" class="size-4" />
+        <.icon :if={@speaker == "OpenAI"} name="hero-sparkles" class="size-4" />
         <img :if={@speaker == "Gemini"} src={~p"/images/gemini.svg"} alt="" class="size-[18px]" />
       </span>
       <div class="min-w-0">

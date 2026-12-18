@@ -181,7 +181,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                       do: @session_name,
                       else:
                         @suggested_title ||
-                          if(@voice_only, do: "Gemini Live session", else: "Session")}
+                          session_title(@voice_only, @stats)}
                   </h1>
                   <button
                     :if={@stats.request_count > 0}
@@ -442,7 +442,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                     class="size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
                   >
                   </span>
-                  <span class="font-semibold">Gemini Live turn</span>
+                  <span class="font-semibold">{GeminiTurn.label(pending)}</span>
                   <span>In flight</span>
                   <span class="break-all text-xs text-base-content/70">{pending.final_model}</span>
                 </div>
@@ -459,7 +459,7 @@ defmodule DodoRouterWeb.SessionLive.Show do
                       id={dom_id}
                       log={log}
                       show_prompt?={show_prompt?}
-                      label={if @voice_only, do: "Turn #{index}", else: "Gemini Live turn"}
+                      label={if @voice_only, do: "Turn #{index}", else: GeminiTurn.label(log)}
                       href={~p"/logs/#{log.id}?#{[return_to: @conversation_path <> "#" <> dom_id]}"}
                       events_href={~p"/logs/#{log.id}?#{[return_to: @events_path <> "#" <> dom_id]}"}
                     />
@@ -706,12 +706,13 @@ defmodule DodoRouterWeb.SessionLive.Show do
   defp add_pending(
          %{
            call_type: "realtime",
-           final_provider: "google",
+           final_provider: provider,
            router_id: router_id,
            session_id: session_id
          } = log,
          %{assigns: %{router: %{id: router_id}, session_id: session_id}} = socket
-       ) do
+       )
+       when provider in ["google", "openai"] do
     socket
     |> update(:pending_ids, &MapSet.put(&1, log.request_id))
     |> stream_insert(:pending_turns, log)
@@ -733,12 +734,18 @@ defmodule DodoRouterWeb.SessionLive.Show do
     assign(socket, voice_mode(socket.assigns.stats, socket.assigns.pending_ids))
   end
 
+  defp session_title(false, _stats), do: "Session"
+  defp session_title(true, %{request_count: 0}), do: "Voice session"
+  defp session_title(true, %{gemini_turn_count: 0}), do: "OpenAI Realtime session"
+  defp session_title(true, %{gemini_turn_count: n, request_count: n}), do: "Gemini Live session"
+  defp session_title(true, _stats), do: "Voice session"
+
   defp voice_mode(stats, pending_ids) do
-    has_voice = stats.gemini_turn_count > 0 || MapSet.size(pending_ids) > 0
+    has_voice = stats.voice_turn_count > 0 || MapSet.size(pending_ids) > 0
 
     %{
       has_voice_turns: has_voice,
-      voice_only: has_voice && stats.gemini_turn_count == stats.request_count
+      voice_only: has_voice && stats.voice_turn_count == stats.request_count
     }
   end
 

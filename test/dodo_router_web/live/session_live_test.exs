@@ -511,6 +511,44 @@ defmodule DodoRouterWeb.SessionLiveTest do
       assert Enum.all?(logs, &(&1.session_name == new_name))
     end
 
+    test "existing GPT realtime turns show the conversation, including bridged timeline fragments",
+         %{conn: conn, router: router} do
+      logs =
+        for index <- 1..6 do
+          timeline =
+            if index == 1,
+              do: [],
+              else: [
+                %{type: "input_transcript", text: "Question #{index}", offset_ms: 0},
+                %{type: "output_transcript", text: "Answer #{index}", offset_ms: 10}
+              ]
+
+          LogsFixtures.log_with_session(router, "gpt-reader", %{
+            final_provider: "openai",
+            final_model: "gpt-realtime-2.1",
+            call_type: "realtime",
+            request_body:
+              Jason.encode!(%{setup: %{systemInstruction: %{parts: [%{text: "Be brief"}]}}}),
+            response_body:
+              Jason.encode!(%{
+                timeline: timeline,
+                transcript: %{input: "Question #{index}", output: "Answer #{index}"}
+              })
+          })
+        end
+
+      {:ok, view, _} = live(conn, ~p"/routers/#{router.id}/sessions/gpt-reader")
+      assert has_element?(view, "#voice-session[data-view=conversation]")
+      assert has_element?(view, ".voice-turn-count", "6 turns")
+
+      for {log, i} <- Enum.with_index(logs, 1) do
+        assert has_element?(view, "#turn-#{log.id} [data-speaker=You]", "Question #{i}")
+        assert has_element?(view, "#turn-#{log.id} [data-speaker=OpenAI]", "Answer #{i}")
+      end
+
+      refute has_element?(view, "[data-speaker=Gemini]")
+    end
+
     test "voice sessions open in reading mode and preserve the selected view when inspecting a log",
          %{
            conn: conn,
