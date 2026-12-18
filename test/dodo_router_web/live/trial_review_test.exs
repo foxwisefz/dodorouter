@@ -77,6 +77,32 @@ defmodule DodoRouterWeb.TrialReviewTest do
         %{"writer_log_id" => writer.id, "speech_log_id" => clip.id}
       end
 
+    for {c, n} <- Enum.with_index(cases) do
+      writer = Repo.get!(RequestLog, c["writer_log_id"])
+      clip = Repo.get!(RequestLog, c["speech_log_id"])
+      session = "story-#{n}"
+      writer |> Ecto.Changeset.change(session_id: session) |> Repo.update!()
+
+      clip
+      |> Ecto.Changeset.change(
+        session_id: session,
+        request_headers: Jason.encode!([["x-dodo-parent-span-id", writer.request_id]])
+      )
+      |> Repo.update!()
+    end
+
+    {:ok, editor, _} = live(conn, ~p"/experiments/pipelines/from-traffic")
+    render_async(editor, 5000)
+    assert has_element?(editor, "#experience-path", "writer-a")
+    assert has_element?(editor, "#experience-path", "Max")
+    editor |> form("#experience-form", plan: %{model: "writer-b"}) |> render_submit()
+    assert has_element?(editor, "#experience-proposal", "4 runs")
+    assert has_element?(editor, "#experience-proposal", "Red")
+    assert has_element?(editor, "#experience-proposal", "Blue")
+    refute Repo.exists?(Pipelines.Experiment)
+    editor |> element("#change-plan") |> render_click()
+    refute has_element?(editor, "#experience-proposal")
+
     d = %{
       "name" => "Try B",
       "cases" => cases,
@@ -126,7 +152,17 @@ defmodule DodoRouterWeb.TrialReviewTest do
       end
     end)
 
-    assert {:ok, %{id: id}} = Trials.submit(scope, ids, %{"experiment_id" => draft}, "run")
+    assert {:ok, %{candidates: 4}} =
+             Trials.submit(scope, ids, %{"experiment_id" => draft}, "estimate")
+
+    editor
+    |> form("#experience-form", plan: %{model: "writer-b", reasoning_effort: "low"})
+    |> render_submit()
+
+    assert {:error, {:live_redirect, %{to: path}}} =
+             editor |> element("#run-plan") |> render_click()
+
+    id = Path.basename(path)
     blind = wait(scope, ids, id, 200)
     assert blind["status"] == "completed", inspect(Pipelines.get(scope, ids, id, true))
 
@@ -145,6 +181,21 @@ defmodule DodoRouterWeb.TrialReviewTest do
 
     {:ok, result} = Pipelines.get(scope, ids, id, true)
     [control, challenger] = result["summary"]
+    {:ok, review, _} = live(conn, ~p"/experiments/pipelines/#{id}")
+    assert has_element?(review, "#experience-review")
+    refute render(review) =~ "writer-b"
+    assert {:error, _} = Pipelines.prefer(scope, ids, id, 2, challenger["run_id"])
+    assert {:error, _} = Pipelines.prefer(scope, [router.id], id, 1, challenger["run_id"])
+    review |> element("#prefer-#{challenger["run_id"]}") |> render_click()
+    review |> element("#tie-2") |> render_click()
+    {:ok, voted} = Pipelines.get(scope, ids, id, true)
+
+    assert [_, %{"paired" => 2, "wins" => 1, "ties" => 1, "losses" => 0, "rating" => 4.0}] =
+             voted["summary"]
+
+    review |> element("#pipeline-reveal") |> render_click()
+    assert has_element?(review, "#experience-decision", "Challenger")
+    refute render(review) =~ "preference · /5"
     assert {:error, _} = Trials.proposal(scope, ids, id, control["run_id"])
     run = challenger["run_id"]
     assert {:ok, %{"after" => %{"model" => "writer-b"}}} = Trials.proposal(scope, ids, id, run)

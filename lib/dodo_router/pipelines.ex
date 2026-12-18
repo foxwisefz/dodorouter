@@ -243,6 +243,48 @@ defmodule DodoRouter.Pipelines do
     end
   end
 
+  @doc "Record a single blind choice for the full scenario without inventing numerical ratings."
+  def prefer(scope, ids, id, scenario, choice) do
+    with {:ok, exp} <- find(scope, ids, id),
+         true <-
+           exp.source_router_ids != [] and exp.status in ["completed", "failed"] and
+             scenario in 1..20 do
+      Repo.transaction(fn ->
+        runs =
+          Repo.all(
+            from r in Run,
+              where: r.experiment_id == ^exp.id and r.scenario == ^scenario,
+              order_by: r.id,
+              lock: "FOR UPDATE"
+          )
+
+        unless length(runs) >= 2 and Enum.all?(runs, &(&1.status == "completed")) and
+                 (choice == "tie" or Enum.any?(runs, &(&1.id == choice))) do
+          Repo.rollback("Choose a completed pair from this scenario.")
+        end
+
+        Enum.each(runs, fn run ->
+          decision =
+            cond do
+              choice == "tie" -> "tie"
+              choice == run.id -> "preferred"
+              true -> "other"
+            end
+
+          ratings = [
+            %{"source" => "preference", "choice" => decision}
+            | Enum.reject(run.ratings, &(&1["source"] == "preference"))
+          ]
+
+          Repo.update!(Ecto.Changeset.change(run, ratings: ratings))
+        end)
+      end)
+    else
+      false -> @missing
+      error -> error
+    end
+  end
+
   def rate(scope, ids, id, run_id, score, note, source)
       when score in 1..5 and is_binary(note) and source in ["human", "automated"] do
     with {:ok, exp} <- find(scope, ids, id),

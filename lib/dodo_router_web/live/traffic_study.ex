@@ -32,6 +32,11 @@ defmodule DodoRouterWeb.TrafficStudy do
       socket
       |> assign(
         page_title: "Compare on real traffic",
+        saved_voice_id: definition["voice_log_id"],
+        saved_voice:
+          if(definition["voice_log_id"],
+            do: Sources.voice(a.current_scope, a.ids, definition["voice_log_id"])
+          ),
         estimate: nil,
         routers: Enum.map(routers, &{&1.slug, &1.id}),
         labels: Map.new(keys, &{&1.id, &1.label}),
@@ -190,6 +195,7 @@ defmodule DodoRouterWeb.TrafficStudy do
       "seconds" => number(p["seconds"])
     }
 
+    attrs = if a.saved_voice_id, do: Map.put(attrs, "voice_log_id", a.saved_voice_id), else: attrs
     action = if payload["action"] in ~w(save run), do: payload["action"], else: "estimate"
     Trials.submit(a.current_scope, a.ids, attrs, action)
   end
@@ -299,6 +305,15 @@ defmodule DodoRouterWeb.TrafficStudy do
       <div class="ex-surface pipe-form">
         <section :if={@selected != []} class="space-y-3">
           <h2 class="font-semibold">Recorded baseline · {length(@selected)} selected</h2>
+          <div :if={@saved_voice_id} id="saved-voice" class="text-sm">
+            <%= if @saved_voice do %>
+              Test voice · {@saved_voice["voice"]} · {@saved_voice["model"]} · {@saved_voice[
+                "connection"
+              ]} across all takes
+            <% else %>
+              Saved voice unavailable. Start a new comparison to choose another voice.
+            <% end %>
+          </div>
           <div :for={id <- @selected} class="study-case" id={"selected-#{id}"}>
             <% row = @sources[id] %>
             <div class="pipe-title">
@@ -316,7 +331,7 @@ defmodule DodoRouterWeb.TrafficStudy do
             </div>
             <p class="text-sm">{row["preview"]}</p>
             <.input
-              :if={row["speech"] != []}
+              :if={!@saved_voice_id && row["speech"] != []}
               type="select"
               name={"study[speech][#{id}]"}
               id={"speech-#{id}"}
@@ -509,17 +524,49 @@ defmodule DodoRouterWeb.TrafficStudy do
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
-    assigns = assign(assigns, rows: summary, baseline: baseline, speech: speech, sources: sources)
+    assigns =
+      assign(assigns,
+        rows: summary,
+        baseline: baseline,
+        speech: speech,
+        sources: sources,
+        challenger: if(length(summary) == 2, do: List.last(summary))
+      )
 
     ~H"""
     <section id="study-results" class="pipe-hero">
+      <header :if={@challenger} id="experience-decision" class="mb-6 space-y-3">
+        <p class="ex-kicker">Decision · {@challenger["name"]}</p>
+        <h2 class="font-semibold text-2xl tracking-tight">{decision(@challenger, @exp["status"])}</h2>
+        <p :if={@challenger["paired"] > 0} class="text-sm">
+          {@challenger["wins"]} for the challenger · {@challenger["losses"]} for the recorded writer · {@challenger[
+            "ties"
+          ]} tied · {@challenger["paired"]} of {@challenger["total"]} pairs reviewed
+        </p>
+        <div
+          :if={@audio && @baseline["mean_first_audio_ms"] && @challenger["mean_first_audio_ms"]}
+          class="xp-timing"
+        >
+          <h3 class="text-sm font-semibold">Wait for the first playable audio</h3>
+          <div :for={row <- [@baseline, @challenger]} class="xp-time">
+            <span>{row["name"]}</span>
+            <div>
+              <div style={"width: #{100*row["mean_first_audio_ms"]/max(1,max(@baseline["mean_first_audio_ms"],@challenger["mean_first_audio_ms"]))}%"}>
+              </div>
+            </div>
+            <strong>{value("mean_first_audio_ms", row["mean_first_audio_ms"])}</strong>
+          </div>
+        </div>
+      </header>
       <h2 class="font-semibold text-lg">Compared with the recorded baseline</h2>
       <p class="ex-note mt-1">
-        Wins count higher human ratings on the same input. Timing and list cost are means across completed runs.
+        Wins use blind choices, then paired human scores when there’s no choice. Timing and list cost are averages across completed runs.
       </p>
       <p :if={@speech != []} class="text-sm mt-2">
         <.icon name="hero-speaker-wave" class="size-4" />
-        Same narration within each pair · {Enum.join(@speech, ", ")}
+        {if Enum.any?(@sources, &(&1["relationship"] == "experiment_voice")),
+          do: "Selected test voice across all pairs",
+          else: "Same narration within each pair"} · {Enum.join(@speech, ", ")}
       </p>
       <div class="overflow-x-auto my-3">
         <table class="table table-sm">
@@ -593,6 +640,19 @@ defmodule DodoRouterWeb.TrafficStudy do
       </p>
     </section>
     """
+  end
+
+  defp decision(_, status) when status != "completed",
+    do: "Incomplete comparison. Check failed runs before deciding."
+
+  defp decision(%{"paired" => 0}, _), do: "No paired preferences yet"
+
+  defp decision(row, _) do
+    cond do
+      row["wins"] > row["losses"] -> "The challenger led on these examples"
+      row["wins"] < row["losses"] -> "The recorded writer led on these examples"
+      true -> "No clear preference on these examples"
+    end
   end
 
   defp candidate(_, 0), do: nil

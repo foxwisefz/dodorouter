@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.PipelineLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Pipelines, Providers, Routers}
 
-  alias DodoRouterWeb.TrafficStudy
+  alias DodoRouterWeb.{TrafficStudy, ExperiencePlan, ExperienceReview}
 
   @models ~w(kimi-k3 kimi-k3.1-pro gemini-4-carbon)
   @impl true
@@ -17,10 +17,15 @@ defmodule DodoRouterWeb.PipelineLive do
         ids: ids,
         reveal: false,
         error: nil,
+        planner: nil,
         experiment: nil
       )
 
     cond do
+      socket.assigns.live_action == :traffic and is_nil(params["experiment_id"]) and
+          params["manual"] != "1" ->
+        {:ok, ExperiencePlan.start(socket, routers, params)}
+
       socket.assigns.live_action == :traffic ->
         {:ok, TrafficStudy.start(socket, routers, params)}
 
@@ -131,6 +136,32 @@ defmodule DodoRouterWeb.PipelineLive do
   def handle_info(:poll, socket), do: {:noreply, refresh(socket)}
 
   @impl true
+  def handle_async(:journeys, result, socket),
+    do: {:noreply, ExperiencePlan.loaded(socket, result)}
+
+  @impl true
+  def handle_event("plan-filter", %{"filter" => params}, socket) do
+    filters =
+      params |> Map.take(~w(router_id session_id)) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
+
+    {:noreply, push_navigate(socket, to: ~p"/experiments/pipelines/from-traffic?#{filters}")}
+  end
+
+  def handle_event("plan-" <> action, payload, socket) do
+    case ExperiencePlan.change(socket, action, payload) do
+      {:launch, result} -> navigate(socket, result)
+      updated -> {:noreply, updated}
+    end
+  end
+
+  def handle_event(
+        "prefer",
+        %{"scenario" => n, "run" => run},
+        %{assigns: %{reveal: false} = a} = socket
+      ) do
+    updated(socket, Pipelines.prefer(a.current_scope, a.ids, a.id, number(n), run))
+  end
+
   def handle_event("study-submit", payload, socket) do
     socket = TrafficStudy.change(socket, "update", payload)
 
@@ -311,12 +342,12 @@ defmodule DodoRouterWeb.PipelineLive do
         <.link
           class="inline-flex items-center gap-1 text-sm text-base-content/65 hover:text-primary"
           navigate={
-            if @experiment || @live_action == :traffic,
+            if @experiment && !@experiment["study"],
               do: ~p"/experiments/pipelines",
               else: ~p"/experiments"
           }
         >
-          <.icon name="hero-arrow-left" class="size-4" /> {if @experiment || @live_action == :traffic,
+          <.icon name="hero-arrow-left" class="size-4" /> {if @experiment && !@experiment["study"],
             do: "Pipeline studio",
             else: "Experiments"}
         </.link>
@@ -329,10 +360,20 @@ defmodule DodoRouterWeb.PipelineLive do
           </span>
         </header>
         <%= cond do %>
+          <% @live_action == :traffic && @planner -> %>
+            <ExperiencePlan.editor plan={@planner} error={@error} />
           <% @live_action == :traffic -> %>
+            <.link
+              navigate={~p"/experiments/pipelines/from-traffic"}
+              class="link link-primary text-sm"
+            >
+              Use suggested scenarios
+            </.link>
             <TrafficStudy.editor
               streams={@streams}
               labels={@labels}
+              saved_voice={@saved_voice}
+              saved_voice_id={@saved_voice_id}
               writers={@writers}
               providers={@providers}
               catalog={@catalog}
@@ -355,9 +396,9 @@ defmodule DodoRouterWeb.PipelineLive do
               class="pipe-title pipe-hero transition-colors hover:border-primary"
             >
               <div>
-                <h2 class="font-semibold">Compare models on real traffic</h2>
+                <h2 class="font-semibold">Compare experiences</h2>
                 <p class="text-sm mt-1">
-                  Start with a request you served. Test a new model, rate the results blind and review a routing change.
+                  Discover linked requests, compare the wait and listen blind.
                 </p>
               </div>
               <span class="btn btn-primary btn-sm">
@@ -607,6 +648,9 @@ defmodule DodoRouterWeb.PipelineLive do
 
     assigns =
       assign(assigns,
+        blind:
+          exp["study"] == true and !assigns.reveal and
+            exp["status"] in ["completed", "failed", "cancelled"],
         study: exp["study"] == true,
         groups: runs |> Enum.group_by(& &1["scenario"]) |> Enum.sort(),
         runs: runs,
@@ -664,7 +708,7 @@ defmodule DodoRouterWeb.PipelineLive do
             {if @draft, do: "Run draft", else: "Run again"}
           </button>
           <button
-            :if={!@reveal and !(@study and @draft)}
+            :if={!@reveal and !(@study and (@draft or @working))}
             id="pipeline-reveal"
             class="btn btn-sm btn-primary"
             phx-click="reveal"
@@ -678,6 +722,7 @@ defmodule DodoRouterWeb.PipelineLive do
       <p :if={@study && @exp["objective"] not in [nil, ""]} class="text-sm font-medium">
         Review goal · {@exp["objective"]}
       </p>
+      <ExperienceReview.review :if={@blind} exp={@exp} />
       <TrafficStudy.results :if={@study and @reveal and !@draft} exp={@exp} audio={@audio} />
       <details :if={@exp["definition"] && !@study} class="ex-surface pipe-rail">
         <summary class="text-sm cursor-pointer font-medium">Experiment definition</summary>
@@ -690,8 +735,13 @@ defmodule DodoRouterWeb.PipelineLive do
         </.link>
         <pre class="p-3 rounded-lg bg-base-200 overflow-auto max-h-72 text-xs">{Jason.encode!(@exp["definition"],pretty: true)}</pre>
       </details>
-      <.summary :if={@reveal and !@draft} runs={@runs} audio={@audio} cost={@exp["cost_usd"]} />
-      <div :if={!@draft} class="pipe-title">
+      <.summary
+        :if={@reveal and !@draft and !@study}
+        runs={@runs}
+        audio={@audio}
+        cost={@exp["cost_usd"]}
+      />
+      <div :if={!@draft && !@blind} class="pipe-title">
         <p class="ex-note">
           {if @reveal,
             do: "Inspect each stage to see its output and timing.",
@@ -707,7 +757,7 @@ defmodule DodoRouterWeb.PipelineLive do
           />Keep position when switching
         </label>
       </div>
-      <section :for={{scenario, runs} <- @groups} :if={!@draft} id={"scenario-#{scenario}"}>
+      <section :for={{scenario, runs} <- @groups} :if={!@draft && !@blind} id={"scenario-#{scenario}"}>
         <div :if={@study} class="pipe-title mb-3">
           <h2 class="font-semibold">Scenario {scenario}</h2>
           <div :if={@reveal && @exp["sources"]} class="flex gap-3 text-sm text-primary">
@@ -726,7 +776,9 @@ defmodule DodoRouterWeb.PipelineLive do
               target="_blank"
               class="link link-hover"
             >
-              Original speech <.icon name="hero-arrow-up-right" class="size-4" />
+              {if source["relationship"] == "experiment_voice",
+                do: "Test voice",
+                else: "Original speech"} <.icon name="hero-arrow-up-right" class="size-4" />
             </.link>
           </div>
         </div>
@@ -956,7 +1008,17 @@ defmodule DodoRouterWeb.PipelineLive do
       </details>
       <div :if={@reveal} class="space-y-1">
         <p :for={rating <- @ratings} class="ex-note">
-          <strong class="capitalize">{rating["source"]} · {rating["score"]}/5</strong> {rating["note"]}
+          <%= if rating["source"] == "preference" do %>
+            Blind choice · {case rating["choice"] do
+              "preferred" -> "Preferred"
+              "tie" -> "No preference"
+              _ -> "Another sample preferred"
+            end}
+          <% else %>
+            <strong class="capitalize">{rating["source"]} · {rating["score"]}/5</strong> {rating[
+              "note"
+            ]}
+          <% end %>
         </p>
       </div>
     </article>

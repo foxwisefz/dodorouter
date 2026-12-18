@@ -16,13 +16,40 @@ Choose a router for the experiment. Each stage uses the provider connection and 
 
 > There’s a new Kimi model. Is it better for Walkbot?
 
-Start [from traffic](https://api.dodorouter.com/experiments/pipelines/from-traffic) or open a session timeline. Choose examples from one writing router, then select the speech request to use for each example. Include one speech request for every case or leave all of them blank for a writing comparison. DodoRouter can follow a parent span or request across routers. Two calls in the same session can belong to different stories, so check uncertain matches against the timeline.
+Open **Experiments → [Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** or start from a session timeline. Choose the recorded writer and narration you recognize. DodoRouter groups recent writing requests by configuration and follows direct links to speech, including across routers. Matching session IDs alone do not establish which story produced a clip.
+
+Pick a goal or enter the new model. Review the suggested examples, provider connections, clip length and estimated spend before running. You can also choose requests manually, including speech for every example or leaving all of them blank for a writing comparison.
 
 Each case supplies a real writing prompt and its conversation context. DodoRouter runs the recorded writer again as a control and sends the same input to each challenger. With speech selected, it synthesizes fresh audio using the chosen call’s speech settings. Only include prompts you can send to every selected provider. This measures writing and optional synthesis. Walkbot’s own buffering, tool calls, interruption policy and device playback are outside the test.
+
+**When the writing request has no linked speech**, call `compare_experiences` with `{"action":"discover"}`. Inspect `voices` for the router, speech model, voice and connection. Add `"voice_log_id":"<voices[].id>"` to the estimate and keep it in the approved request. Omit it for text only. The selected settings apply to every take. This choice simulates narration and makes no claim about what actually played. Review the returned `voice` and cost before proceeding.
+
+`trial_from_traffic` also accepts one top-level `voice_log_id` instead of individual `speech_log_id` fields. Reusing a saved trial rechecks the original speech request even after it leaves the recent list. The OAuth grant must still reach both routers.
+
+Automatic comparison groups directly linked speech by router, connection, model, voice and voice settings. It samples one writing request per session, treating each sessionless request separately. Ambiguous narration stays out of the automatic comparison.
 
 Discovery scans up to 250 matching writer logs and 500 related speech logs. Step and connection checks happen inside those windows. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
 
 ### Run it with an agent
+
+Ask your agent to try a new writer on five recent stories and show you the price first. It can call `compare_experiences` directly with the writer router slug and the exact challenger model ID.
+
+```json
+{
+  "action": "estimate",
+  "router": "walkbot-story",
+  "model": "<exact-new-model-id>",
+  "count": 5,
+  "seconds": 30,
+  "max_cost_usd": 3
+}
+```
+
+If several flows match, use `action: "discover"` and pass the chosen `journey_id` to the estimate. Use `source_model` to filter by the recorded writer. To explore a suggestion, omit `model` and select `goal: "speed"` or `goal: "cost"`. The recorded writer connection remains selected unless you explicitly supply a different `provider_key_id`.
+
+Review the returned `baseline`, `samples`, `proposal`, warnings and maximum estimated cost. Repeat the estimate arguments with `action: "save"` and the returned `estimate_id` for a draft. For paid execution, use `action: "run"`, the same `estimate_id` and `approved: true` only after authorization. If the selected requests or price change, review a fresh estimate. To pin the sample, supply the writer `log_ids` from the proposal.
+
+### Choose individual requests manually
 
 1. Call `list_routers` to find the writer router ID. Use `list_pipeline_sources` with `{"router_id":"<writer-router-id>","limit":10}`. Narrow by `session_id`, `step_id`, `recording_id`, `model` or `log_ids`. Review `sources[].preview` and the optional `speech` matches. Prefer `parent_span` or `parent_request` over `same_session`.
 2. Choose representative requests served by the same step. Look up the exact new model and connection ID with `list_eval_targets`. Use the connection ID, never the secret key. The OAuth grant must cover the writing and speech routers.
@@ -48,6 +75,10 @@ Discovery scans up to 250 matching writer logs and 500 related speech logs. Step
 Estimate makes no provider calls. Check the warnings and proposed spend. The example changes reasoning effort too. Omit that override to isolate a model change. Use `"action":"save"` for a draft or `"action":"run"` for a paid run. Reuse a trial with `{"action":"estimate","experiment_id":"<trial-id>"}`. Supply a new `candidates` array to test the next model on those same cases. Use `trial_from_traffic` for these reruns.
 
 ### Decide whether to switch
+
+Play each anonymous take before revealing the model. The player simulates the measured wait for first playable audio, then plays the generated WAV. You can skip the wait. The pause represents the trial’s writing and synthesis latency. It cannot reproduce Walkbot’s own playback queue, interruptions or the listener’s device.
+
+Vote for a take or mark a tie. A paired preference takes priority over individual human scores for the same comparison. When there is no preference vote, the summary compares human scores only if both takes were scored. Ties count as rated pairs. Automated ratings stay separate.
 
 Open the private review URL as the account owner. Listen and score within each scenario before revealing identities. Use `get_pipeline_results` to check for failures and `compare_pipeline_runs` with `reveal: true` to see the summary. Variant 0 is the control. Compare completed counts, mean cost and time to first playable audio. Report wins alongside the number of rated pairs. A single preference is weak evidence. Automated ratings are separate from human judgments.
 

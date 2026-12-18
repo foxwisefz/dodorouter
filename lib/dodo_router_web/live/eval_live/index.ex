@@ -21,8 +21,10 @@ defmodule DodoRouterWeb.EvalLive.Index do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="mx-auto max-w-6xl space-y-6">
         <div>
-          <p class="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Quality lab</p>
-          <h1 class="text-3xl font-semibold tracking-tight">Evaluations</h1>
+          <.link navigate={~p"/experiments"} class="text-sm text-primary">
+            <.icon name="hero-arrow-left" class="size-4" /> Experiments
+          </.link>
+          <h1 class="text-3xl font-semibold tracking-tight">Compare models</h1>
           <p class="mt-1 text-base-content/55">
             Reusable, judge-scored tests created from production requests.
           </p>

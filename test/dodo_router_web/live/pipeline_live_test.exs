@@ -14,6 +14,14 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     other = ProvidersFixtures.provider_key_fixture(DodoRouter.AccountsFixtures.user_fixture())
     {:ok, home, _} = live(conn, ~p"/experiments")
     assert has_element?(home, "#open-pipelines")
+    assert has_element?(home, "#compare-models[href='/evals']", "Compare models")
+
+    assert has_element?(
+             home,
+             "#compare-experiences[href='/experiments/pipelines/from-traffic']",
+             "Compare experiences"
+           )
+
     {:ok, v, _} = live(conn, ~p"/experiments/pipelines")
     assert has_element?(v, "#pipeline-story-form option[value='#{key.id}']")
     assert has_element?(v, "#pipeline-story-form option[value='#{tts.id}']")
@@ -102,6 +110,38 @@ defmodule DodoRouterWeb.PipelineLiveTest do
       })
 
     {:ok, v, _} = live(conn, ~p"/experiments/pipelines/from-traffic?session_id=lunchbox")
+    render_async(v, 5000)
+    assert has_element?(v, "#experience-path", "studio-control")
+    assert has_element?(v, "#experience-path", "Writing only")
+    refute has_element?(v, "#experience-path", "narrator")
+    assert has_element?(v, "#plan_voice_log_id option[value='#{clip.id}']", "narrator")
+    refute has_element?(v, "#plan_voice_log_id option[value='#{clip.id}'][selected]")
+
+    v
+    |> form("#experience-form", plan: %{voice_log_id: clip.id, model: "studio-new"})
+    |> render_submit()
+
+    assert has_element?(v, "#experience-proposal", "Test voice")
+
+    assert {:error, {:live_redirect, %{to: saved_path}}} =
+             v |> element("#save-plan") |> render_click()
+
+    {:ok, saved_view, _} = live(conn, saved_path)
+
+    assert {:error, {:live_redirect, %{to: edit_path}}} =
+             saved_view |> element("#study-reuse") |> render_click()
+
+    {:ok, manual, _} = live(conn, edit_path)
+    assert has_element?(manual, "#saved-voice", "narrator")
+    manual |> form("#study-form") |> put_submitter("button[value=estimate]") |> render_submit()
+    assert has_element?(manual, "#study-estimate")
+    {:ok, v, _} = live(conn, ~p"/experiments/pipelines/from-traffic?session_id=lunchbox")
+    render_async(v, 5000)
+
+    assert {:error, {:live_redirect, %{to: advanced}}} =
+             v |> element("#choose-manually") |> render_click()
+
+    {:ok, v, _} = live(conn, advanced)
     assert has_element?(v, "#study-inputs", "Write about a lunchbox")
     refute has_element?(v, "#study-inputs", "Write about a lighthouse")
     assert has_element?(v, "#study-inputs", "studio-control")

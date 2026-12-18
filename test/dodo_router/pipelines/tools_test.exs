@@ -73,7 +73,8 @@ defmodule DodoRouter.Pipelines.ToolsTest do
 
   test "traffic discovery and routing previews require body access and never apply changes",
        ctx do
-    for name <- ~w(list_pipeline_sources trial_from_traffic preview_routing_change) do
+    for name <-
+          ~w(compare_experiences list_pipeline_sources trial_from_traffic preview_routing_change) do
       assert %{scopes: scopes} = Tools.definition(name)
       assert "evals:read" in scopes
       assert {:denied, error} = Tools.call(ctx.writer, name, %{})
@@ -163,7 +164,7 @@ defmodule DodoRouter.Pipelines.ToolsTest do
     assert {:error, _} = Tools.call(ctx.owner, "trial_from_traffic", %{"action" => "apply"})
   end
 
-  test "a scoped reader can discover and price a case, and a writer can save and reuse it", ctx do
+  defp traffic(ctx) do
     for id <- ["traffic-control", "traffic-candidate"] do
       {:ok, _} =
         DodoRouter.Models.create_model(%{
@@ -195,6 +196,139 @@ defmodule DodoRouter.Pipelines.ToolsTest do
         request_body: Jason.encode!(%{messages: [%{role: "user", content: "Lunchbox train"}]})
       })
 
+    %{log: log}
+  end
+
+  test "speech without a direct link requires an explicit authorized voice and a fresh estimate",
+       ctx do
+    traffic(ctx)
+    both = %{ctx.owner | router_ids: [ctx.router.id, ctx.speech_router.id]}
+
+    speech =
+      ProvidersFixtures.provider_key_fixture(ctx.owner.user, %{provider_slug: "elevenlabs"})
+
+    clip =
+      DodoRouter.LogsFixtures.log_with_session(ctx.speech_router, "unrelated", %{
+        call_type: "speech",
+        final_provider: "elevenlabs",
+        final_model: "eleven_flash_v2_5",
+        attempted_steps: [%{"status" => "success", "provider_key_id" => speech.id}],
+        request_body: Jason.encode!(%{voice: "Max", input: "Do not return this text."})
+      })
+
+    assert {:ok, %{voices: []}, _} = Tools.call(ctx.owner, "compare_experiences", %{})
+
+    assert {:ok, %{voices: [voice], experiences: [%{"speech" => nil}]}, _} =
+             Tools.call(both, "compare_experiences", %{})
+
+    assert voice["id"] == clip.id
+    refute Jason.encode!(voice) =~ "Do not return"
+    args = %{"action" => "estimate", "model" => "traffic-candidate"}
+
+    assert {:ok, %{estimate_id: text_id, proposal: text}, _} =
+             Tools.call(both, "compare_experiences", args)
+
+    refute text["voice_log_id"]
+    args = Map.put(args, "voice_log_id", clip.id)
+    assert {:error, _} = Tools.call(ctx.owner, "compare_experiences", args)
+
+    assert {:ok, %{estimate_id: audio_id, voice: ^voice}, _} =
+             Tools.call(both, "compare_experiences", args)
+
+    refute audio_id == text_id
+
+    assert {:error, _} =
+             Tools.call(
+               both,
+               "compare_experiences",
+               Map.merge(args, %{"action" => "save", "estimate_id" => text_id})
+             )
+
+    assert {:ok, %{id: id}, _} =
+             Tools.call(
+               both,
+               "compare_experiences",
+               Map.merge(args, %{"action" => "save", "estimate_id" => audio_id})
+             )
+
+    newer = Ecto.put_meta(clip, state: :built)
+
+    Repo.insert!(%{
+      newer
+      | id: Ecto.UUID.generate(),
+        request_id: Ecto.UUID.generate(),
+        inserted_at: DateTime.add(clip.inserted_at, 1, :second)
+    })
+
+    assert {:ok, %{voices: [latest]}, _} = Tools.call(both, "compare_experiences", %{})
+    refute latest["id"] == clip.id
+
+    reuse = %{"action" => "estimate", "experiment_id" => id}
+    assert {:ok, %{voice: ^voice}, _} = Tools.call(both, "trial_from_traffic", reuse)
+    assert {:error, _} = Tools.call(ctx.owner, "trial_from_traffic", reuse)
+  end
+
+  test "experience estimates are scoped and tied to the approved comparison", ctx do
+    %{log: log} = traffic(ctx)
+    args = %{"router" => ctx.router.slug, "action" => "estimate", "model" => "traffic-candidate"}
+    assert {:denied, _} = Tools.call(ctx.other, "compare_experiences", args)
+
+    assert {:ok, %{experiences: [journey]}, %{returned_bodies: true}} =
+             Tools.call(ctx.reader, "compare_experiences", %{})
+
+    assert journey["model"] == "traffic-control"
+
+    assert {:ok,
+            %{
+              estimate_id: id,
+              candidates: 2,
+              cases: 1,
+              proposal: proposal,
+              samples: [%{"preview" => "Lunchbox train"}]
+            }, _} =
+             Tools.call(ctx.reader, "compare_experiences", args)
+
+    assert hd(proposal["candidates"])["provider_key_id"] == ctx.key.id
+    save = Map.merge(args, %{"estimate_id" => id, "action" => "save"})
+    run = Map.put(save, "action", "run")
+
+    for params <- [save, run],
+        do: assert({:denied, _} = Tools.call(ctx.reader, "compare_experiences", params))
+
+    assert {:error, _} = Tools.call(ctx.owner, "compare_experiences", run)
+
+    assert {:error, _} =
+             Tools.call(
+               ctx.owner,
+               "compare_experiences",
+               Map.merge(run, %{"approved" => true, "max_cost_usd" => 3})
+             )
+
+    assert {:ok, %{status: "draft"}, _} = Tools.call(ctx.owner, "compare_experiences", save)
+
+    other = Ecto.put_meta(log, state: :built)
+
+    Repo.insert!(%{
+      other
+      | id: Ecto.UUID.generate(),
+        request_id: Ecto.UUID.generate(),
+        session_id: "other",
+        final_model: "other-writer"
+    })
+
+    assert {:error, message} = Tools.call(ctx.reader, "compare_experiences", args)
+    assert message =~ "journey_id"
+
+    assert {:ok, %{estimate_id: ^id}, _} =
+             Tools.call(
+               ctx.reader,
+               "compare_experiences",
+               Map.put(args, "journey_id", journey["id"])
+             )
+  end
+
+  test "a scoped reader can discover and price a case, and a writer can save and reuse it", ctx do
+    %{log: log} = traffic(ctx)
     filter = %{"session_id" => "walk"}
     assert {:ok, %{sources: [row]}, _} = Tools.call(ctx.reader, "list_pipeline_sources", filter)
     assert row["id"] == log.id
