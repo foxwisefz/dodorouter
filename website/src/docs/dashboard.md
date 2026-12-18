@@ -105,7 +105,7 @@ When saved output matches reported playback segments, use **Device reconstructio
 
 The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. For live application searches across Gemini Live and GPT Realtime, use [continuous replay via MCP or Elixir](/docs/conversation-replay/#continuous-replay-with-live-tools). [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
 
-**Experiments** in the sidebar opens **Saved** with timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+Open **Experiments** to [compare models](/docs/evaluations/) on individual requests or [compare experiences](/docs/pipeline-experiments/) across writing and narration. **Saved** includes timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
 
 ### Inspect a single router
 
@@ -131,7 +131,7 @@ If a session's cache use changes, open the first diverging request and check **C
 
 Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
 
-To [try a new model on real requests](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), start [from traffic](https://api.dodorouter.com/experiments/pipelines/from-traffic) or a session timeline. Select distinct writing examples from one router and choose a challenger. Include narration for all examples or none. Choose **Estimate cost** before **Run experiment**. Use **Save draft** to come back later. Score the samples blind, then compare the challenger with the original writer. Review the proposed change separately before applying it to the live router.
+Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
 
 ## Evaluations
 

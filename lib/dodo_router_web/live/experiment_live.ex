@@ -23,9 +23,13 @@ defmodule DodoRouterWeb.ExperimentLive do
           &{"#{&1.label} · #{&1.provider_slug}", &1.id}
         )
 
+      recent = DodoRouter.Pipelines.list(scope, ids) |> Enum.take(5)
+
       {:ok,
        socket
+       |> stream(:comparisons, recent)
        |> assign(
+         has_comparisons: recent != [],
          keys: keys,
          batch: nil,
          selected: [],
@@ -328,7 +332,8 @@ defmodule DodoRouterWeb.ExperimentLive do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="ex-workspace space-y-5">
         <.link
-          navigate={if @run, do: ~p"/experiments", else: ~p"/conversations"}
+          :if={@run}
+          navigate={~p"/experiments"}
           class="inline-flex items-center gap-1.5 text-sm text-base-content/65 hover:text-primary"
         >
           <.icon name="hero-arrow-left" class="size-4" />{if @run,
@@ -348,10 +353,10 @@ defmodule DodoRouterWeb.ExperimentLive do
           <.link
             :if={!@run}
             id="open-pipelines"
-            class="btn btn-primary"
+            class="btn btn-sm btn-ghost"
             navigate={~p"/experiments/pipelines"}
           >
-            <.icon name="hero-adjustments-horizontal" class="size-4" /> Pipeline studio
+            <.icon name="hero-adjustments-horizontal" class="size-4" /> Custom pipelines
           </.link>
           <.link
             :if={@run}
@@ -364,6 +369,49 @@ defmodule DodoRouterWeb.ExperimentLive do
         <%= if @run do %>
           <.results replies={@replies} run={@run} highlight={@highlight} />
         <% else %>
+          <div class="grid gap-4 md:grid-cols-2">
+            <.link
+              id="compare-experiences"
+              navigate={~p"/experiments/pipelines/from-traffic"}
+              class="xp-entry pipe-hero"
+            >
+              <.icon name="hero-speaker-wave" class="size-6 text-primary" />
+              <h2>Compare experiences <.icon name="hero-arrow-right" class="size-4" /></h2>
+              <p>
+                Try a change on recent conversations. Hear the wait for the first word, listen blind and review the winning route.
+              </p>
+            </.link>
+            <.link id="compare-models" navigate={~p"/evals"} class="xp-entry ex-surface">
+              <.icon name="hero-beaker" class="size-6 text-primary" />
+              <h2>Compare models <.icon name="hero-arrow-right" class="size-4" /></h2>
+              <p>
+                Score individual answers against a rubric. Compare quality, cost and latency across models.
+              </p>
+            </.link>
+          </div>
+          <section :if={@has_comparisons} class="ex-surface p-5">
+            <div class="pipe-title mb-3">
+              <h2 class="font-semibold">Recent comparisons</h2>
+              <.link class="text-primary text-sm" navigate={~p"/experiments/pipelines"}>
+                All pipelines
+              </.link>
+            </div>
+            <div id="recent-comparisons" phx-update="stream" class="divide-y divide-base-300">
+              <.link
+                :for={{dom_id, c} <- @streams.comparisons}
+                id={dom_id}
+                navigate={~p"/experiments/pipelines/#{c.id}"}
+                class="pipe-title py-3 text-sm hover:text-primary"
+              >
+                <span>{c.name}</span><span class="ex-note"><span class="capitalize">{c.status}</span> · <.local_time
+                  id={"#{dom_id}-time"}
+                  datetime={c.inserted_at}
+                  format="datetime"
+                /></span>
+              </.link>
+            </div>
+          </section>
+          <h2 class="font-semibold text-lg">Conversation replays</h2>
           <nav class="ex-tabs" aria-label="Experiment views">
             <.link
               :for={

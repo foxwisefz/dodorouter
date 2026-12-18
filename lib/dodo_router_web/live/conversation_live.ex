@@ -426,7 +426,7 @@ defmodule DodoRouterWeb.ConversationLive do
               navigate={~p"/experiments/pipelines/from-traffic?#{[session_id: @session_id]}"}
               class="btn btn-sm btn-primary"
             >
-              <.icon name="hero-beaker" class="size-4" /> Compare models
+              <.icon name="hero-beaker" class="size-4" /> Compare experiences
             </.link>
           </div>
         </header>
