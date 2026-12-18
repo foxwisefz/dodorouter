@@ -247,7 +247,23 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
       {%{"type" => type}, _} when type in ["input_transcript", "output_transcript"] -> type
       {_, index} -> index
     end)
+    |> join_across_audio()
   end
+
+  # First audio is a timing observation, not a speaker change. Keep it inline
+  # only when it interrupts a transcript, so standalone markers stay visible.
+  defp join_across_audio([
+         [{%{"type" => type}, _} | _] = left,
+         [{%{"type" => "first_reply_audio"}, _}] = marker,
+         [{%{"type" => type}, _} | _] = right
+         | rest
+       ])
+       when type in ["input_transcript", "output_transcript"] do
+    join_across_audio([left ++ marker ++ right | rest])
+  end
+
+  defp join_across_audio([group | rest]), do: [group | join_across_audio(rest)]
+  defp join_across_audio([]), do: []
 
   defp untimed_remainder([], _transcript, _assistant), do: []
 
@@ -365,6 +381,12 @@ defmodule DodoRouterWeb.SessionLive.GeminiTurn do
   end
 
   defp context_excerpt(_), do: nil
+
+  defp fragment(%{event: %{"type" => "first_reply_audio"}} = assigns) do
+    ~H"""
+    <span class="voice-fragment" data-event-type="first_reply_audio" phx-no-format><.stamp id={@id} at={parse_at(@event["at"])} offset={@event["offset_ms"]} label="First reply audio received" /></span>
+    """
+  end
 
   defp fragment(assigns) do
     ~H"""

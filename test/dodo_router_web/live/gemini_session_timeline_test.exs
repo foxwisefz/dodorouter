@@ -185,6 +185,44 @@ defmodule DodoRouterWeb.GeminiSessionTimelineTest do
     assert has_element?(view, "#turn-#{next.id}", "First reply audio received")
   end
 
+  test "a first audio marker inside an OpenAI sentence preserves the speaker and event order",
+       ctx do
+    log =
+      turn(
+        ctx.router,
+        %{
+          "timeline" => [
+            event("input_transcript", 0, %{"text" => "Teach me."}),
+            event("output_transcript", 1096, %{"text" => "I scoop up"}),
+            event("first_reply_audio", 1197),
+            event("output_transcript", 1200, %{"text" => " soup with a ملعقة. Shoe or spoon?"}),
+            event("turn_completed", 1805)
+          ]
+        },
+        %{final_provider: "openai", final_model: "gpt-realtime-2.1"}
+      )
+
+    {:ok, view, _} = live(ctx.conn, ctx.path)
+    selector = "#turn-#{log.id}"
+    turn = view |> element(selector) |> render() |> LazyHTML.from_fragment()
+    assert [row] = turn |> LazyHTML.query("[data-speaker=OpenAI]") |> Enum.to_list()
+
+    assert row |> LazyHTML.query(".voice-words") |> Enum.map_join(&LazyHTML.text/1) ==
+             "I scoop up soup with a ملعقة. Shoe or spoon?"
+
+    view |> element("#view-events") |> render_click()
+    events = view |> element(selector) |> render() |> LazyHTML.from_fragment()
+
+    assert events |> LazyHTML.query("[data-event-type]") |> LazyHTML.attribute("data-event-type") ==
+             ~w(input_transcript output_transcript first_reply_audio output_transcript turn_completed)
+
+    assert has_element?(
+             view,
+             selector <>
+               " [data-event-type=first_reply_audio] time[datetime='2026-12-09T01:12:30.197Z']"
+           )
+  end
+
   test "consecutive transcript fragments share a speaker row and keep their exact event times",
        ctx do
     log =
