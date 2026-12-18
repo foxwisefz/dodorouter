@@ -1,0 +1,647 @@
+defmodule DodoRouterWeb.TrafficStudy do
+  @moduledoc false
+  use DodoRouterWeb, :html
+
+  import Phoenix.LiveView,
+    only: [stream_insert: 3, stream: 4, stream_configure: 3, put_flash: 3, redirect: 2]
+
+  alias DodoRouter.{Models, Pipelines, Providers}
+  alias DodoRouter.Pipelines.{Sources, Trials}
+  alias DodoRouter.Routers.RoutingStep
+
+  def start(socket, routers, params) do
+    a = socket.assigns
+    keys = Providers.list_provider_keys(a.current_scope.user)
+    writers = Enum.reject(keys, &(&1.provider_slug == "elevenlabs"))
+
+    with {:ok, definition, filters} <- setup(a, params) do
+      cases = definition["cases"] || []
+      candidates = definition["candidates"] || [%{}]
+
+      values =
+        %{"name" => "Model comparison", "concurrency" => 2, "seconds" => 30, "max_cost_usd" => 5}
+        |> Map.merge(Map.take(definition, ~w(name objective max_cost_usd seconds concurrency)))
+        |> Map.put(
+          "candidate",
+          Map.new(Enum.with_index(candidates, 1), fn {c, i} ->
+            {to_string(i), Map.update(c, "reasoning_effort", "", &(&1 || "default"))}
+          end)
+        )
+        |> Map.put("speech", Map.new(cases, &{&1["writer_log_id"], &1["speech_log_id"]}))
+
+      socket
+      |> assign(
+        page_title: "Compare on real traffic",
+        estimate: nil,
+        routers: Enum.map(routers, &{&1.slug, &1.id}),
+        labels: Map.new(keys, &{&1.id, &1.label}),
+        writers: Enum.map(writers, &{"#{&1.label} · #{&1.provider_slug}", &1.id}),
+        providers: Map.new(writers, &{&1.id, &1.provider_slug}),
+        candidate_ids: Enum.map(1..length(candidates), &to_string/1),
+        study: to_form(values, as: :study)
+      )
+      |> load_models(values)
+      |> stream_configure(:sources, dom_id: &"source-#{&1["id"]}")
+      |> discover(filters, Enum.map(cases, & &1["writer_log_id"]))
+    else
+      _ ->
+        socket
+        |> put_flash(:error, "Study unavailable.")
+        |> redirect(to: ~p"/experiments/pipelines")
+    end
+  end
+
+  defp setup(a, %{"experiment_id" => id}) do
+    with {:ok, %{"study" => true, "definition" => d, "router_id" => router}} <-
+           Pipelines.get(a.current_scope, a.ids, id, true) do
+      {:ok, d, %{"router_id" => router}}
+    end
+  end
+
+  defp setup(_, params), do: {:ok, %{}, Map.take(params, ~w(session_id router_id))}
+
+  defp discover(socket, filters, selected) do
+    a = socket.assigns
+    filters = Map.reject(filters, fn {_, v} -> v in ["", nil] end)
+
+    saved =
+      if selected == [],
+        do: {:ok, []},
+        else:
+          Sources.discover(
+            a.current_scope,
+            a.ids,
+            %{"log_ids" => selected},
+            a.study.params["speech"]
+          )
+
+    {rows, error} =
+      with {:ok, original} <- saved,
+           {:ok, recent} <- Sources.discover(a.current_scope, a.ids, filters) do
+        warning =
+          if length(original) != length(selected),
+            do: "Some saved inputs are unavailable. Check the selection before continuing."
+
+        remaining = Enum.reject(recent, &(&1["id"] in selected))
+        {original ++ remaining, warning}
+      else
+        {:error, msg} -> {[], msg}
+      end
+
+    sources = Map.new(rows, &{&1["id"], &1})
+    selected = Enum.filter(selected, &Map.has_key?(sources, &1))
+
+    socket
+    |> assign(
+      filters: to_form(filters, as: :filters),
+      sources: sources,
+      selected: selected,
+      error: error,
+      estimate: nil
+    )
+    |> stream(:sources, rows, reset: true)
+  end
+
+  def change(socket, "filter", %{"filters" => params}) do
+    socket |> discover(Map.take(params, ~w(router_id session_id)), [])
+  end
+
+  def change(socket, "select", %{"id" => id}) do
+    a = socket.assigns
+    source = a.sources[id]
+    first = a.sources[List.first(a.selected)]
+    socket = if source, do: stream_insert(socket, :sources, source), else: socket
+
+    cond do
+      !source ->
+        socket
+
+      id in a.selected ->
+        assign(socket, selected: List.delete(a.selected, id), estimate: nil, error: nil)
+
+      first && source["router_id"] != first["router_id"] ->
+        assign(socket, error: "Select inputs from a single writer router.")
+
+      length(a.selected) >= 20 ->
+        assign(socket, error: "Choose up to 20 inputs.")
+
+      true ->
+        assign(socket, selected: a.selected ++ [id], estimate: nil, error: nil)
+    end
+  end
+
+  def change(socket, "add", _) do
+    ids = socket.assigns.candidate_ids
+
+    if length(ids) < 5 do
+      next = to_string(String.to_integer(List.last(ids)) + 1)
+      assign(socket, candidate_ids: ids ++ [next], estimate: nil)
+    else
+      socket
+    end
+  end
+
+  def change(socket, "remove", %{"id" => id}) do
+    ids = socket.assigns.candidate_ids
+
+    if length(ids) > 1,
+      do: assign(socket, candidate_ids: List.delete(ids, id), estimate: nil),
+      else: socket
+  end
+
+  def change(socket, "update", %{"study" => p}) do
+    socket |> load_models(p) |> assign(study: to_form(p, as: :study), estimate: nil, error: nil)
+  end
+
+  def submit(socket, %{"study" => p} = payload) do
+    a = socket.assigns
+
+    cases =
+      for id <- a.selected do
+        case get_in(p, ["speech", id]) do
+          v when v in [nil, ""] -> %{"writer_log_id" => id}
+          speech -> %{"writer_log_id" => id, "speech_log_id" => speech}
+        end
+      end
+
+    candidates =
+      for i <- a.candidate_ids do
+        c =
+          Map.take(
+            get_in(p, ["candidate", i]) || %{},
+            ~w(model provider_key_id reasoning_effort system_prompt name)
+          )
+
+        c = Map.reject(c, fn {_, v} -> v in ["", nil] end)
+
+        c =
+          if c["reasoning_effort"] == "default", do: Map.put(c, "reasoning_effort", nil), else: c
+
+        Map.put_new(c, "name", c["model"])
+      end
+
+    attrs = %{
+      "name" => p["name"],
+      "objective" => p["objective"],
+      "cases" => cases,
+      "candidates" => candidates,
+      "concurrency" => number(p["concurrency"]),
+      "max_cost_usd" => number(p["max_cost_usd"]),
+      "seconds" => number(p["seconds"])
+    }
+
+    action = if payload["action"] in ~w(save run), do: payload["action"], else: "estimate"
+    Trials.submit(a.current_scope, a.ids, attrs, action)
+  end
+
+  defp number(value) do
+    case Jason.decode(to_string(value)) do
+      {:ok, n} when is_number(n) -> n
+      _ -> nil
+    end
+  end
+
+  defp speech_options(row, routers) do
+    for speech <- row["speech"] do
+      router =
+        Enum.find_value(routers, fn {name, id} -> if id == speech["router_id"], do: name end)
+
+      relation =
+        if speech["relationship"] == "same_session", do: "Same session only", else: "Linked"
+
+      {"#{relation} · #{router} · #{speech["model"]} · #{speech["voice"]} · #{String.slice(speech["id"], 0, 6)}",
+       speech["id"]}
+    end
+  end
+
+  def editor(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :candidate_label,
+        if(length(assigns.candidate_ids) == 1, do: "candidate", else: "candidates")
+      )
+
+    ~H"""
+    <section class="ex-surface pipe-rail">
+      <h2 class="pipe-step"><span class="pipe-letter">1</span>Choose real requests</h2>
+      <p class="text-sm">
+        Each request becomes a test case. Replay its prompt on the recorded model and every candidate, then rate the results blind.
+      </p>
+      <.form for={@filters} id="study-filters" phx-submit="study-filter" class="pipe-row my-4">
+        <.input
+          field={@filters[:router_id]}
+          type="select"
+          options={@routers}
+          prompt="All routers"
+          label="Writer router"
+        />
+        <.input field={@filters[:session_id]} label="Session ID" placeholder="Any session" />
+        <button
+          class="btn btn-sm mb-1"
+          data-confirm={if @selected != [], do: "Replace selected inputs with a new search?"}
+        >
+          Find requests
+        </button>
+      </.form>
+      <p :if={map_size(@sources) == 0} class="pipe-hero text-sm">
+        No replayable text requests found. Try another session or router.
+      </p>
+      <div id="study-inputs" phx-update="stream" class="study-inputs">
+        <div :for={{id, row} <- @streams.sources} id={id} class="study-input">
+          <button
+            type="button"
+            phx-click="study-select"
+            phx-value-id={row["id"]}
+            class="text-left w-full"
+            aria-pressed={to_string(row["id"] in @selected)}
+          >
+            <.icon
+              name={
+                if row["id"] in @selected, do: "hero-check-circle-solid", else: "hero-plus-circle"
+              }
+              class="size-5 text-primary mr-1"
+            />
+            <span class="font-medium text-sm">{row["preview"]}</span>
+            <span class="block ex-note mt-1">
+              {row["router"]} · {row["model"]} · {@labels[row["provider_key_id"]]} {row[
+                "reasoning_effort"
+              ]} <span :if={row["session_id"]}>· {row["session_id"]}</span>
+              ·
+              <.local_time
+                id={"#{id}-at"}
+                datetime={elem(DateTime.from_iso8601(row["inserted_at"]), 1)}
+                format="datetime"
+              />
+              <span :if={row["speech"] != []} class="text-primary">
+                · <.icon name="hero-speaker-wave" class="size-4" /> Speech available
+              </span>
+            </span>
+          </button>
+          <.link
+            href={~p"/logs/#{row["id"]}"}
+            target="_blank"
+            class="btn btn-xs btn-ghost"
+            aria-label="Inspect original request"
+          >
+            <.icon name="hero-arrow-up-right" class="size-4" />
+          </.link>
+        </div>
+      </div>
+    </section>
+    <.form
+      for={@study}
+      id="study-form"
+      phx-change="study-update"
+      phx-submit="study-submit"
+      class="pipe-layout"
+    >
+      <div class="ex-surface pipe-form">
+        <section :if={@selected != []} class="space-y-3">
+          <h2 class="font-semibold">Recorded baseline · {length(@selected)} selected</h2>
+          <div :for={id <- @selected} class="study-case" id={"selected-#{id}"}>
+            <% row = @sources[id] %>
+            <div class="pipe-title">
+              <span class="text-sm font-medium">
+                {row["model"]} · {@labels[row["provider_key_id"]]} {row["reasoning_effort"]}
+              </span>
+              <button
+                type="button"
+                phx-click="study-select"
+                phx-value-id={id}
+                class="btn btn-ghost btn-xs"
+              >
+                Remove
+              </button>
+            </div>
+            <p class="text-sm">{row["preview"]}</p>
+            <.input
+              :if={row["speech"] != []}
+              type="select"
+              name={"study[speech][#{id}]"}
+              id={"speech-#{id}"}
+              label="Use the same speech settings for every take"
+              prompt="Text only"
+              options={speech_options(row, @routers)}
+              value={get_in(@study.params, ["speech", id])}
+            />
+          </div>
+        </section>
+        <section class="space-y-4">
+          <h2 class="pipe-step"><span class="pipe-letter">2</span>Challenge the baseline</h2>
+          <div
+            :for={{i, index} <- Enum.with_index(@candidate_ids, 1)}
+            id={"challenger-#{i}"}
+            class="space-y-3"
+          >
+            <% candidate =
+              to_form(get_in(@study.params, ["candidate", i]) || %{},
+                as: "study[candidate][#{i}]",
+                id: "candidate_#{i}"
+              ) %>
+            <div class="pipe-title">
+              <h3 class="font-medium text-sm text-primary">Candidate {index}</h3>
+              <button
+                :if={length(@candidate_ids) > 1}
+                class="btn btn-ghost btn-xs"
+                type="button"
+                phx-click="study-remove"
+                phx-value-id={i}
+              >
+                Remove
+              </button>
+            </div>
+            <div class="pipe-split">
+              <.input
+                field={candidate[:provider_key_id]}
+                label="Connection"
+                type="select"
+                options={@writers}
+                prompt="Choose connection"
+                required
+              />
+              <.input
+                field={candidate[:model]}
+                label="Model ID"
+                placeholder="Select or enter a model"
+                list={"models-#{i}"}
+                required
+              />
+              <datalist id={"models-#{i}"}>
+                <option
+                  :for={model <- @catalog[@providers[candidate[:provider_key_id].value]] || []}
+                  value={model}
+                />
+              </datalist>
+              <.input
+                field={candidate[:reasoning_effort]}
+                label="Reasoning"
+                type="select"
+                options={[{"Provider default", "default"} | RoutingStep.reasoning_efforts()]}
+                prompt="Keep recorded setting"
+              />
+              <.input
+                field={candidate[:name]}
+                label="Label after reveal"
+                placeholder="Use model ID"
+              />
+            </div>
+            <details open={candidate[:system_prompt].value not in ["", nil]}>
+              <summary class="cursor-pointer text-sm">Override system instructions</summary>
+              <.input
+                field={candidate[:system_prompt]}
+                type="textarea"
+                rows="3"
+                label="Candidate instructions"
+                placeholder="Leave blank to keep each recorded prompt"
+              />
+            </details>
+          </div>
+          <button
+            :if={length(@candidate_ids) < 5}
+            id="study-add"
+            class="btn btn-sm btn-ghost text-primary"
+            type="button"
+            phx-click="study-add"
+          >
+            <.icon name="hero-plus" class="size-4" />Add candidate
+          </button>
+        </section>
+        <section class="space-y-3">
+          <h2 class="pipe-step"><span class="pipe-letter">3</span>Set the review criteria</h2>
+          <.input field={@study[:name]} label="Experiment name" required />
+          <.input
+            field={@study[:objective]}
+            label="What makes a winner?"
+            placeholder="Keep the story engaging while cutting time to first audio."
+          />
+          <div class="pipe-row">
+            <.input
+              field={@study[:max_cost_usd]}
+              type="number"
+              label="Budget (USD)"
+              step="any"
+              min="0.01"
+              required
+            />
+            <.input
+              field={@study[:concurrency]}
+              type="number"
+              label="Concurrent runs"
+              min="1"
+              max="4"
+              required
+            />
+            <.input
+              field={@study[:seconds]}
+              type="number"
+              label="Clip length (s)"
+              min="1"
+              max="60"
+              required
+            />
+          </div>
+        </section>
+      </div>
+      <aside class="pipe-hero space-y-4 study-recap">
+        <h2 class="font-semibold text-lg" id="study-count">
+          {length(@selected) * (length(@candidate_ids) + 1)} runs
+        </h2>
+        <p class="text-sm">
+          {length(@selected)} of 20 inputs · 1 baseline + {length(@candidate_ids)} {@candidate_label}
+        </p>
+        <p class="ex-note">
+          Running sends selected prompts to the chosen providers. For spoken comparisons, select a speech request for every input. Leave all on text only to skip synthesis.
+        </p>
+        <p :if={@error} role="alert" id="pipeline-error" class="alert alert-error">{@error}</p>
+        <div :if={@estimate} id="study-estimate" class="space-y-2 text-sm">
+          <p>Estimated maximum <strong>${Float.round(@estimate.estimated_max_usd / 1, 4)}</strong></p>
+          <p :if={@estimate.estimated_max_usd > @estimate.max_cost_usd} class="text-error">
+            Over budget. Select fewer requests or adjust your limit.
+          </p>
+          <p :for={warning <- @estimate.warnings} class="ex-note">{warning}</p>
+        </div>
+        <div class="grid gap-2">
+          <button
+            type="submit"
+            name="action"
+            value="estimate"
+            class="btn"
+            disabled={@selected == []}
+          >
+            Estimate cost
+          </button>
+          <button
+            type="submit"
+            name="action"
+            value="save"
+            phx-disable-with="Saving…"
+            class="btn"
+            disabled={@selected == []}
+          >
+            Save draft
+          </button>
+          <button
+            type="submit"
+            name="action"
+            value="run"
+            phx-disable-with="Starting…"
+            class="btn btn-primary"
+            data-confirm="Run this comparison now? Provider charges may apply."
+            disabled={@selected == []}
+          >
+            Run experiment
+          </button>
+        </div>
+      </aside>
+    </.form>
+    """
+  end
+
+  def results(assigns) do
+    summary = assigns.exp["summary"] || []
+    baseline = Enum.find(summary, &(&1["variant"] == 0)) || %{}
+    sources = assigns.exp["sources"] || []
+
+    speech =
+      sources
+      |> Enum.map(&get_in(&1, ["speech", "model"]))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    assigns = assign(assigns, rows: summary, baseline: baseline, speech: speech, sources: sources)
+
+    ~H"""
+    <section id="study-results" class="pipe-hero">
+      <h2 class="font-semibold text-lg">Compared with the recorded baseline</h2>
+      <p class="ex-note mt-1">
+        Wins count higher human ratings on the same input. Timing and list cost are means across completed runs.
+      </p>
+      <p :if={@speech != []} class="text-sm mt-2">
+        <.icon name="hero-speaker-wave" class="size-4" />
+        Same narration within each pair · {Enum.join(@speech, ", ")}
+      </p>
+      <div class="overflow-x-auto my-3">
+        <table class="table table-sm">
+          <thead>
+            <tr>
+              <th>Variation</th>
+              <th>Completed</th>
+              <th>Wins vs baseline</th>
+              <th :if={@audio}>First audio</th>
+              <th>Total time</th>
+              <th>Cost per run</th>
+              <th>Next step</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- @rows}>
+              <% candidate = candidate(@exp, row["variant"]) %>
+              <th scope="row">
+                {row["name"]}
+                <span :for={line <- descriptions(@sources, candidate)} class="ex-note block">
+                  {line}
+                </span>
+              </th>
+              <td>{row["completed"]} / {row["total"]}</td>
+              <td>
+                <%= cond do %>
+                  <% row["variant"] == 0 -> %>
+                    —
+                  <% row["paired"] in [0,nil] -> %>
+                    No paired ratings
+                  <% true -> %>
+                    <strong>{round(100 * row["wins"] / row["paired"])}%</strong>
+                    <span class="ex-note block">{row["wins"]} of {row["paired"]} pairs</span>
+                <% end %>
+              </td>
+              <td :for={
+                key <-
+                  if @audio,
+                    do: ~w(mean_first_audio_ms mean_elapsed_ms mean_cost_usd),
+                    else: ~w(mean_elapsed_ms mean_cost_usd)
+              }>
+                {value(key, row[key])}
+                <span :if={row["variant"] != 0} class="ex-note block">
+                  {delta(row[key], @baseline[key])}
+                </span>
+              </td>
+              <td>
+                <.link
+                  :if={
+                    row["variant"] != 0 && row["run_id"] && @exp["status"] == "completed" &&
+                      !candidate["system_prompt"]
+                  }
+                  id={"study-review-#{row["variant"]}"}
+                  class="btn btn-sm btn-primary btn-soft"
+                  navigate={
+                    ~p"/routers/#{@exp["router_id"]}?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}" <> "#routing-draft"
+                  }
+                >
+                  Review routing change
+                </.link>
+                <span :if={candidate["system_prompt"]} class="ex-note">
+                  Test routing separately from prompt changes.
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="ex-note">
+        Review opens a draft. Your live route stays unchanged until you approve it.
+      </p>
+    </section>
+    """
+  end
+
+  defp candidate(_, 0), do: nil
+  defp candidate(exp, v), do: Enum.at(exp["definition"]["candidates"] || [], v - 1, %{})
+
+  defp descriptions(sources, nil) do
+    for source <- sources, uniq: true do
+      writer = source["writer"]
+      "#{writer["model"]} · #{writer["reasoning_effort"] || "Provider default"}"
+    end
+  end
+
+  defp descriptions(_, candidate) do
+    effort = Map.get(candidate, "reasoning_effort", "Recorded reasoning") || "Provider default"
+
+    [
+      Enum.join(
+        Enum.reject(
+          [if(candidate["name"] != candidate["model"], do: candidate["model"]), effort],
+          &is_nil/1
+        ),
+        " · "
+      )
+    ]
+  end
+
+  defp value(_, v) when not is_number(v), do: "—"
+  defp value("mean_cost_usd", v), do: "$" <> :erlang.float_to_binary(v / 1, decimals: 4)
+  defp value(_, v), do: :erlang.float_to_binary(v / 1000, decimals: 2) <> " s"
+
+  defp delta(v, b) when is_number(v) and is_number(b) and b > 0 do
+    diff = round((v - b) * 100 / b)
+    if diff > 0, do: "+#{diff}%", else: "#{diff}%"
+  end
+
+  defp delta(_, _), do: nil
+
+  defp load_models(socket, p) do
+    a = socket.assigns
+
+    models =
+      Enum.reduce(a.candidate_ids, a[:catalog] || %{}, fn i, acc ->
+        provider = a.providers[get_in(p, ["candidate", i, "provider_key_id"])]
+
+        if provider,
+          do: Map.put_new_lazy(acc, provider, fn -> Models.offerable_model_ids(provider, []) end),
+          else: acc
+      end)
+
+    assign(socket, :catalog, models)
+  end
+end

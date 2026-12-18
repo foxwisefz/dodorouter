@@ -37,6 +37,12 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     assert has_element?(view, "#workspace-entries a", ctx.writer.slug)
     {:ok, v, html} = live(ctx.conn, ~p"/sessions/kids/timeline")
     assert html =~ "Kids bedtime story"
+
+    assert has_element?(
+             v,
+             "#compare-session[href='/experiments/pipelines/from-traffic?session_id=kids']"
+           )
+
     assert html =~ "speech.detected"
     refute html =~ "hidden.name"
     assert has_element?(v, "#conversation-player[phx-hook='ConversationTimeline']")

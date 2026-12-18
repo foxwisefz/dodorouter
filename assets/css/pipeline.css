@@ -61,3 +61,12 @@
 .pipe-start { display:grid; gap:.15rem; min-width:9rem; }
 .pipe-track { height:.4rem; margin-top:.25rem; overflow:hidden; border-radius:1rem; background:var(--color-base-200); }
 .pipe-track div { height:100%; transition:width .2s ease; }
+.study-inputs { max-height: 22rem; overflow-y:auto; scrollbar-width:thin; margin-inline:-.5rem; }
+.study-input { display:flex; gap:1rem; align-items:center; border-radius:.65rem; padding:.8rem; transition:background .15s; }
+.study-input:hover { background:var(--color-base-200); }
+.study-input button { cursor:pointer; }
+.study-input:has([aria-pressed=true]), .study-case { background:color-mix(in srgb,var(--color-primary) 6%,transparent); }
+.study-case { display:grid; gap:.5rem; padding:.85rem; border-radius:.65rem; }
+@container pipeline (min-width:54rem) {
+  .study-recap { position:sticky; top:5rem; }
+}

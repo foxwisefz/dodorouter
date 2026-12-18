@@ -19,6 +19,7 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     assert has_element?(v, "#pipeline-story-form option[value='#{tts.id}']")
     refute has_element?(v, "#pipeline-story-form option[value='#{other.id}']")
     assert has_element?(v, "#pipeline-story-form", "6 variations")
+    assert has_element?(v, "#from-traffic[href='/experiments/pipelines/from-traffic']")
 
     v
     |> form("#pipeline-story-form",
@@ -49,6 +50,166 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     {:ok, draft, _} = live(conn, path)
     assert has_element?(draft, "#pipeline-rerun", "Run draft")
     assert has_element?(draft, "#pipeline-reveal", "Review setup")
+  end
+
+  test "traffic is scoped by session and an explicit connection is required", %{
+    conn: conn,
+    user: user
+  } do
+    {router, _} = RoutersFixtures.router_fixture(user)
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+    other = ProvidersFixtures.provider_key_fixture(DodoRouter.AccountsFixtures.user_fixture())
+
+    for model <- ~w(studio-control studio-new) do
+      {:ok, _} =
+        DodoRouter.Models.create_model(%{
+          provider_slug: "openai",
+          model_id: model,
+          display_name: model,
+          input_price_per_million: 1,
+          output_price_per_million: 1
+        })
+    end
+
+    [first, _] =
+      for session <- ~w(lunchbox lighthouse) do
+        DodoRouter.LogsFixtures.log_with_session(router, session, %{
+          final_provider: "openai",
+          final_model: "studio-control",
+          attempted_steps: [
+            %{
+              "provider_key_id" => key.id,
+              "status" => "success",
+              "provider" => "openai",
+              "model" => "studio-control"
+            }
+          ],
+          request_body:
+            Jason.encode!(%{messages: [%{role: "user", content: "Write about a #{session}"}]})
+        })
+      end
+
+    {narration, _} = RoutersFixtures.router_fixture(user)
+    tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
+
+    clip =
+      DodoRouter.LogsFixtures.log_with_session(narration, "lunchbox", %{
+        call_type: "speech",
+        final_provider: "elevenlabs",
+        final_model: "eleven_flash_v2_5",
+        attempted_steps: [%{"provider_key_id" => tts.id, "status" => "success"}],
+        request_body: Jason.encode!(%{voice: "narrator", input: "Once upon a time"})
+      })
+
+    {:ok, v, _} = live(conn, ~p"/experiments/pipelines/from-traffic?session_id=lunchbox")
+    assert has_element?(v, "#study-inputs", "Write about a lunchbox")
+    refute has_element?(v, "#study-inputs", "Write about a lighthouse")
+    assert has_element?(v, "#study-inputs", "studio-control")
+    assert has_element?(v, "#study-form option[value='#{key.id}']")
+    refute has_element?(v, "#study-form option[value='#{other.id}']")
+    v |> element("#study-inputs button") |> render_click()
+    assert has_element?(v, "#study-count", "2 runs")
+    assert has_element?(v, ".study-case option[value='#{clip.id}']", "Same session only")
+    refute has_element?(v, ".study-case option[value='#{clip.id}'][selected]")
+    v |> element("#study-add") |> render_click()
+    assert has_element?(v, "#study-count", "3 runs")
+    v |> element("#challenger-2 button") |> render_click()
+
+    fields = %{
+      "study" => %{
+        "speech" => %{first.id => clip.id},
+        "objective" => "Hear a livelier voice",
+        "candidate" => %{"1" => %{"provider_key_id" => key.id, "model" => "studio-new"}}
+      }
+    }
+
+    v |> form("#study-form", fields) |> put_submitter("button[value=estimate]") |> render_submit()
+    assert has_element?(v, "#study-estimate")
+
+    assert {:error, {:live_redirect, %{to: path}}} =
+             v
+             |> form("#study-form", fields)
+             |> put_submitter("button[value=save]")
+             |> render_submit()
+
+    {:ok, draft, _} = live(conn, path)
+    assert has_element?(draft, "#study-reuse")
+    refute has_element?(draft, "#pipeline-rerun")
+
+    assert {:error, {:live_redirect, %{to: copy}}} =
+             draft |> element("#study-reuse") |> render_click()
+
+    # The saved clip is no longer one of the ten most recent suggestions.
+    for i <- 1..12 do
+      newer = Ecto.put_meta(clip, state: :built)
+
+      Repo.insert!(%{
+        newer
+        | id: Ecto.UUID.generate(),
+          request_id: Ecto.UUID.generate(),
+          inserted_at: DateTime.add(clip.inserted_at, i, :second)
+      })
+    end
+
+    {:ok, reused, _} = live(conn, copy)
+    assert has_element?(reused, ".study-case option[value='#{clip.id}'][selected]")
+    assert has_element?(reused, "#study-count", "2 runs")
+    assert has_element?(reused, "#candidate_1_model[value=studio-new]")
+    assert has_element?(reused, "#study-inputs", "Write about a lighthouse")
+  end
+
+  test "traffic review groups scenarios, conceals challengers and opens a draft after reveal", %{
+    conn: conn,
+    user: user
+  } do
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    exp =
+      Repo.insert!(%Experiment{
+        router_id: router.id,
+        source_router_ids: [router.id],
+        name: "Blind review",
+        definition: %{"max_cost_usd" => 2},
+        status: "completed"
+      })
+
+    for scenario <- 1..2, variant <- 0..1 do
+      Repo.insert!(%Run{
+        experiment_id: exp.id,
+        scenario: scenario,
+        variant: variant,
+        name: if(variant == 0, do: "Baseline", else: "New model"),
+        label: "#{scenario}-#{variant}",
+        status: "completed",
+        ratings: [%{"source" => "human", "score" => 3 + variant}],
+        stages: [
+          %{
+            "execution_id" => Ecto.UUID.generate(),
+            "type" => "text",
+            "elapsed_ms" => 1000 - 500 * variant,
+            "cost_usd" => 0.001,
+            "output" => "A story"
+          }
+        ]
+      })
+    end
+
+    {:ok, v, html} = live(conn, ~p"/experiments/pipelines/#{exp.id}")
+    assert has_element?(v, "#scenario-1")
+    assert has_element?(v, "#scenario-2")
+    refute html =~ "New model"
+    refute has_element?(v, "#study-results")
+    v |> element("#pipeline-reveal") |> render_click()
+    assert has_element?(v, "#study-results", "New model")
+    assert has_element?(v, "#study-results", "2 of 2 pairs")
+    assert has_element?(v, "#study-results", "-50%")
+
+    assert has_element?(
+             v,
+             "#study-review-1[href*='#{router.id}'][href*='#{exp.id}'][href$='#routing-draft']"
+           )
+
+    refute has_element?(v, "#pipeline-copy")
   end
 
   test "invalid JSON keeps the editor open", %{conn: conn, user: user} do
