@@ -30,24 +30,9 @@ NEW_VERSION="${MAJOR}.${MINOR}.${NEW_PATCH}"
 sed -i.bak -E "s/(version: \")[0-9]+\.[0-9]+\.[0-9]+(\",)/\1${NEW_VERSION}\2/" "$MIX_FILE"
 rm -f "$MIX_FILE.bak"
 
-# Generate appup.ex automatically from git diff
-if command -v elixir >/dev/null 2>&1; then
-  echo "Generating appup.ex from changed modules..."
-  elixir scripts/generate_appup.exs "$CURRENT_VERSION" "$NEW_VERSION" > "$APPUP_FILE"
-else
-  echo "WARNING: elixir not available, generating empty appup.ex"
-  cat > "$APPUP_FILE" << EOF
-{
-  ~c"${NEW_VERSION}",
-  [
-    {~c"${CURRENT_VERSION}", []}
-  ],
-  [
-    {~c"${CURRENT_VERSION}", []}
-  ]
-}
-EOF
-fi
+# Never publish an empty appup if the generator is unavailable.
+echo "Generating appup.ex from changed modules..."
+elixir scripts/generate_appup.exs "$CURRENT_VERSION" "$NEW_VERSION" > "$APPUP_FILE"
 
 echo "Bumped version: ${CURRENT_VERSION} -> ${NEW_VERSION}"
 echo "$NEW_VERSION"
