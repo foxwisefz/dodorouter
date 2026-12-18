@@ -38,6 +38,12 @@ defmodule DodoRouter.Pipelines.ToolsTest do
     all = ~w(evals:read evals:write logs:read logs:read_bodies logs:read_audio)
 
     %{
+      router: router,
+      speech_router: other,
+      key: key,
+      eval_only: principal.(router, ~w(evals:read)),
+      reader: principal.(router, ~w(evals:read logs:read logs:read_bodies)),
+      writer: principal.(router, ~w(evals:read evals:write logs:read)),
       args: %{"definition" => definition},
       owner: principal.(router, all),
       other: principal.(other, all),
@@ -63,6 +69,163 @@ defmodule DodoRouter.Pipelines.ToolsTest do
                "run_pipeline_experiment",
                Map.put(ctx.args, "experiment_id", Ecto.UUID.generate())
              )
+  end
+
+  test "traffic discovery and routing previews require body access and never apply changes",
+       ctx do
+    for name <- ~w(list_pipeline_sources trial_from_traffic preview_routing_change) do
+      assert %{scopes: scopes} = Tools.definition(name)
+      assert "evals:read" in scopes
+      assert {:denied, error} = Tools.call(ctx.writer, name, %{})
+      assert error =~ "logs:read_bodies"
+    end
+
+    assert {:error, _} =
+             Tools.call(ctx.reader, "list_pipeline_sources", %{"router" => "unrecognized slug"})
+
+    assert {:ok, %{sources: []}, %{returned_bodies: true}} =
+             Tools.call(ctx.reader, "list_pipeline_sources", %{})
+
+    args = %{"experiment_id" => Ecto.UUID.generate(), "run_id" => Ecto.UUID.generate()}
+    assert {:error, _} = Tools.call(ctx.reader, "preview_routing_change", args)
+    refute Map.has_key?(Tools.definition("preview_routing_change").schema["properties"], "apply")
+  end
+
+  test "evaluation access alone cannot read a trial, reveal its prompt or download audio", ctx do
+    args = %{
+      "experiment_id" => Ecto.UUID.generate(),
+      "run_id" => Ecto.UUID.generate(),
+      "reveal" => true
+    }
+
+    for name <-
+          ~w(list_pipeline_experiments list_pipeline_sources trial_from_traffic preview_routing_change get_pipeline_results compare_pipeline_runs get_pipeline_artifact) do
+      assert {:denied, _} = Tools.call(ctx.eval_only, name, Map.put(args, "action", "estimate"))
+    end
+
+    for name <- ~w(get_pipeline_results compare_pipeline_runs) do
+      assert {:denied, message} = Tools.call(ctx.limited, name, args)
+      assert message =~ "logs:read_bodies"
+    end
+
+    assert {:denied, message} = Tools.call(ctx.reader, "get_pipeline_artifact", args)
+    assert message =~ "logs:read_audio"
+  end
+
+  test "a grant narrowed to the writing router loses even generated audio from a cross-router trial",
+       ctx do
+    exp =
+      Repo.insert!(%DodoRouter.Pipelines.Experiment{
+        name: "Private",
+        router_id: ctx.router.id,
+        source_router_ids: [ctx.router.id, ctx.speech_router.id],
+        definition: %{},
+        status: "completed"
+      })
+
+    run =
+      Repo.insert!(%DodoRouter.Pipelines.Run{
+        experiment_id: exp.id,
+        name: "Reader",
+        label: "A",
+        status: "completed",
+        wav: "RIFF"
+      })
+
+    args = %{"experiment_id" => exp.id, "run_id" => run.id}
+    both = %{ctx.owner | router_ids: exp.source_router_ids}
+    assert {:ok, {:audio, "RIFF", _}, _} = Tools.call(both, "get_pipeline_artifact", args)
+    assert {:ok, %{experiments: []}, _} = Tools.call(ctx.owner, "list_pipeline_experiments", %{})
+
+    for name <- ~w(get_pipeline_results compare_pipeline_runs get_pipeline_artifact) do
+      assert {:error, _} = Tools.call(ctx.owner, name, args)
+    end
+  end
+
+  test "readers can estimate, but only writers can save or run traffic trials", ctx do
+    for action <- ~w(save run) do
+      assert {:denied, error} =
+               Tools.call(ctx.reader, "trial_from_traffic", %{"action" => action})
+
+      assert error =~ "evals:write"
+    end
+
+    for action <- ~w(estimate save run) do
+      grant = if action == "estimate", do: ctx.reader, else: ctx.owner
+
+      assert {:error, _} =
+               Tools.call(grant, "trial_from_traffic", %{
+                 "action" => action,
+                 "experiment_id" => Ecto.UUID.generate()
+               })
+    end
+
+    assert {:error, _} = Tools.call(ctx.owner, "trial_from_traffic", %{"action" => "apply"})
+  end
+
+  test "a scoped reader can discover and price a case, and a writer can save and reuse it", ctx do
+    for id <- ["traffic-control", "traffic-candidate"] do
+      {:ok, _} =
+        DodoRouter.Models.create_model(%{
+          provider_slug: "openai",
+          model_id: id,
+          display_name: id,
+          input_price_per_million: 1,
+          output_price_per_million: 2
+        })
+    end
+
+    log =
+      Repo.insert!(%DodoRouter.Logs.RequestLog{
+        inserted_at: DateTime.utc_now(),
+        router_id: ctx.router.id,
+        request_id: Ecto.UUID.generate(),
+        status: "success",
+        final_provider: "openai",
+        final_model: "traffic-control",
+        session_id: "walk",
+        call_type: "completion",
+        attempted_steps: [
+          %{
+            "status" => "success",
+            "step_id" => Ecto.UUID.generate(),
+            "provider_key_id" => ctx.key.id
+          }
+        ],
+        request_body: Jason.encode!(%{messages: [%{role: "user", content: "Lunchbox train"}]})
+      })
+
+    filter = %{"session_id" => "walk"}
+    assert {:ok, %{sources: [row]}, _} = Tools.call(ctx.reader, "list_pipeline_sources", filter)
+    assert row["id"] == log.id
+    assert row["preview"] == "Lunchbox train"
+    assert {:ok, %{sources: []}, _} = Tools.call(ctx.other, "list_pipeline_sources", filter)
+
+    args = %{
+      "action" => "estimate",
+      "name" => "Compare writers",
+      "objective" => "Prefer a faster start",
+      "max_cost_usd" => 2,
+      "cases" => [%{"writer_log_id" => log.id}],
+      "candidates" => [
+        %{"name" => "Challenger", "model" => "traffic-candidate", "provider_key_id" => ctx.key.id}
+      ]
+    }
+
+    assert {:error, _} = Tools.call(ctx.other, "trial_from_traffic", args)
+    assert {:ok, %{candidates: 2}, _} = Tools.call(ctx.reader, "trial_from_traffic", args)
+
+    assert {:ok, %{id: id, status: "draft"}, %{target_id: id}} =
+             Tools.call(ctx.owner, "trial_from_traffic", %{args | "action" => "save"})
+
+    assert {:ok, %{candidates: 2}, _} =
+             Tools.call(ctx.reader, "trial_from_traffic", %{
+               "action" => "estimate",
+               "experiment_id" => id
+             })
+
+    assert {:error, _} =
+             Tools.call(ctx.writer, "run_pipeline_experiment", %{"experiment_id" => id})
   end
 
   test "a read-only grant can preview six samples without starting a job", ctx do

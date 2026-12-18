@@ -66,6 +66,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:prices, prices(router.routing_steps))
       |> assign(:history, RoutingVersion.history(socket.assigns.current_scope, router.id))
       |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+      |> assign(:trial, nil)
       |> assign(:draft, nil)
       |> assign(:new_api_key, Phoenix.Flash.get(socket.assigns.flash, :new_api_key))
       |> stream(:routing_steps, router.routing_steps)
@@ -77,6 +78,30 @@ defmodule DodoRouterWeb.RouterLive.Show do
   @impl true
   def handle_params(params, _url, socket) do
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp apply_action(socket, :show, %{"experiment_id" => id, "run_id" => run}) do
+    %{current_scope: scope, baseline: baseline, router: router} = socket.assigns
+    socket = assign(socket, :page_title, router.name)
+    ids = Enum.map(Routers.list_routers(scope.user), & &1.id)
+
+    case DodoRouter.Pipelines.Trials.draft(scope, ids, id, run) do
+      {:ok, %{baseline: ^baseline, draft: draft, proposal: proposal}} ->
+        socket
+        |> assign(:trial, %{
+          id: id,
+          rows: Enum.filter(proposal["summary"], &(&1["variant"] in [0, proposal["variant"]])),
+          warnings: proposal["warnings"]
+        })
+        |> assign(:draft, draft)
+        |> show_steps(RoutingVersion.steps(draft))
+
+      {:ok, _} ->
+        put_flash(socket, :error, "The experiment does not match this router configuration.")
+
+      {:error, msg} ->
+        put_flash(socket, :error, msg)
+    end
   end
 
   defp apply_action(socket, :show, _params) do
@@ -336,6 +361,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     |> assign(:history, RoutingVersion.history(scope, router.id))
     |> assign(:provider_keys, Providers.list_model_keys(scope.user))
     |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+    |> assign(:trial, nil)
     |> assign(:draft, nil)
     |> show_steps(router.routing_steps)
   end
@@ -355,6 +381,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       )
 
     socket
+    |> assign(:trial, nil)
     |> assign(:draft, if(draft != socket.assigns.baseline, do: draft))
     |> show_steps(steps)
   end
@@ -752,6 +779,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
             <.routing_review
               baseline={@baseline}
               draft={@draft}
+              trial={@trial}
               history={@history}
               keys={@provider_keys}
             />
@@ -1313,6 +1341,30 @@ defmodule DodoRouterWeb.RouterLive.Show do
       phx-hook="ScrollIntoView"
     >
       <h3 class="font-semibold">Review routing draft</h3>
+      <section :if={@trial} id="trial-evidence" class="my-4 rounded-xl bg-base-100 p-4 text-sm">
+        <.link navigate={~p"/experiments/pipelines/#{@trial.id}"} class="link link-primary">
+          View blind comparison
+        </.link>
+        <div class="grid grid-cols-2 gap-5 mt-3">
+          <div :for={row <- @trial.rows}>
+            <strong>{row["name"]}</strong>
+            <p>
+              {row["completed"]} completed · ${:erlang.float_to_binary(row["mean_cost_usd"],
+                decimals: 4
+              )} mean list cost
+            </p>
+            <p :if={row["mean_first_audio_ms"]}>
+              {round(row["mean_first_audio_ms"])} ms to first audio on average
+            </p>
+            <p :if={row["variant"] != 0}>
+              {if row["paired"] > 0,
+                do: "Preferred in #{row["wins"]} of #{row["paired"]} human-rated pairs",
+                else: "No paired human ratings"}
+            </p>
+          </div>
+        </div>
+        <p :for={warning <- @trial.warnings} class="mt-2 text-base-content/75">{warning}</p>
+      </section>
       <p class="text-sm mt-1 text-base-content/70">
         Changes take effect together on the next request after you apply them. This draft lasts only while the page stays connected.
       </p>

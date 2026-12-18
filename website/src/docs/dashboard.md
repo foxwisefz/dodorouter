@@ -131,6 +131,8 @@ If a session's cache use changes, open the first diverging request and check **C
 
 Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
 
+To [try a new model on real requests](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), start [from traffic](https://api.dodorouter.com/experiments/pipelines/from-traffic) or a session timeline. Select distinct writing examples from one router and choose a challenger. Include narration for all examples or none. Choose **Estimate cost** before **Run experiment**. Use **Save draft** to come back later. Score the samples blind, then compare the challenger with the original writer. Review the proposed change separately before applying it to the live router.
+
 ## Evaluations
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.

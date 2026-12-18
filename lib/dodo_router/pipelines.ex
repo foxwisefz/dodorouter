@@ -6,10 +6,16 @@ defmodule DodoRouter.Pipelines do
   @missing {:error, "Pipeline experiment or sample unavailable."}
 
   defp owned(scope, ids) do
+    accessible =
+      Repo.all(
+        from r in Router, where: r.user_id == ^scope.user.id and r.id in ^ids, select: r.id
+      )
+
     from e in Experiment,
       join: r in Router,
       on: e.router_id == r.id,
-      where: r.user_id == ^scope.user.id and e.router_id in ^ids
+      where: r.user_id == ^scope.user.id and e.router_id in ^accessible,
+      where: fragment("? <@ ?", e.source_router_ids, type(^accessible, {:array, :binary_id}))
   end
 
   def list(scope, ids) do
@@ -17,11 +23,13 @@ defmodule DodoRouter.Pipelines do
       from e in owned(scope, ids),
         order_by: [desc: e.inserted_at],
         limit: 100,
-        select: map(e, [:id, :router_id, :name, :status, :inserted_at])
+        select: map(e, [:id, :router_id, :name, :status, :inserted_at]),
+        select_merge: %{study: fragment("cardinality(?) > 0", e.source_router_ids)}
     )
   end
 
-  defp find(scope, ids, id) do
+  @doc false
+  def find(scope, ids, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          %Experiment{} = exp <- Repo.get(owned(scope, ids), uuid) do
       {:ok, exp}
@@ -61,7 +69,8 @@ defmodule DodoRouter.Pipelines do
     end
   end
 
-  defp link(exp),
+  @doc false
+  def link(exp),
     do:
       {:ok,
        %{
@@ -80,25 +89,33 @@ defmodule DodoRouter.Pipelines do
 
   def run(scope, id, d) do
     with {:ok, router, plan} <- prepare(scope, id, d),
-         {:ok, reserves, total} <- Runner.reserve(scope, router, plan),
+         do:
+           launch(scope, router, plan, %Experiment{
+             router_id: router.id,
+             name: plan.name,
+             definition: d
+           })
+  end
+
+  @doc false
+  def launch(scope, router, plan, experiment) do
+    with {:ok, reserves, total} <- Runner.reserve(scope, router, plan),
          true <- total <= plan.budget do
       {:ok, {exp, jobs}} =
         Repo.transaction(fn ->
           exp =
-            Repo.insert!(%Experiment{
-              router_id: router.id,
-              name: plan.name,
-              definition: d,
-              status: "running"
-            })
+            Repo.insert!(%{experiment | status: "running"})
 
           jobs =
-            for {candidate, i} <- Enum.with_index(Enum.shuffle(plan.candidates)) do
+            for {scenario, batch} <- Enum.group_by(plan.candidates, &Map.get(&1, :scenario)),
+                {candidate, i} <- Enum.with_index(Enum.shuffle(batch)) do
               run =
                 Repo.insert!(%Run{
                   experiment_id: exp.id,
                   name: candidate.name,
-                  label: <<?A + i>>,
+                  scenario: scenario,
+                  variant: Map.get(candidate, :variant),
+                  label: if(scenario, do: "#{scenario}-" <> <<?A + i>>, else: <<?A + i>>),
                   status: "running"
                 })
 
@@ -117,7 +134,11 @@ defmodule DodoRouter.Pipelines do
   end
 
   def rerun(scope, ids, id) do
-    with {:ok, exp} <- find(scope, ids, id), do: run(scope, exp.router_id, exp.definition)
+    with {:ok, exp} <- find(scope, ids, id) do
+      if exp.source_router_ids == [],
+        do: run(scope, exp.router_id, exp.definition),
+        else: {:error, "Use trial_from_traffic to recheck the source requests."}
+    end
   end
 
   def get(scope, ids, id, reveal) do
@@ -126,7 +147,7 @@ defmodule DodoRouter.Pipelines do
         Repo.all(
           from r in Run,
             where: r.experiment_id == ^exp.id,
-            order_by: r.label,
+            order_by: [r.scenario, r.label],
             select: {r, not is_nil(r.wav)}
         )
 
@@ -144,6 +165,18 @@ defmodule DodoRouter.Pipelines do
         "runs" => Enum.map(rows, &sample(&1, reveal))
       }
 
+      study = exp.source_router_ids != []
+      result = Map.merge(result, %{"study" => study, "objective" => exp.definition["objective"]})
+
+      result =
+        if reveal and study,
+          do:
+            Map.merge(result, %{
+              "summary" => DodoRouter.Pipelines.Trials.summary(result["runs"]),
+              "sources" => get_in(exp.baseline, ["sources"])
+            }),
+          else: result
+
       {:ok, if(reveal, do: Map.put(result, "definition", exp.definition), else: result)}
     end
   end
@@ -157,6 +190,7 @@ defmodule DodoRouter.Pipelines do
     result = %{
       "id" => r.id,
       "label" => r.label,
+      "scenario" => r.scenario,
       "status" => r.status,
       "ratings" => r.ratings,
       "audio" => audio,
@@ -186,7 +220,13 @@ defmodule DodoRouter.Pipelines do
       end
 
     if reveal,
-      do: Map.merge(result, %{"name" => r.name, "stages" => r.stages, "error" => r.error}),
+      do:
+        Map.merge(result, %{
+          "name" => r.name,
+          "variant" => r.variant,
+          "stages" => r.stages,
+          "error" => r.error
+        }),
       else: result
   end
 

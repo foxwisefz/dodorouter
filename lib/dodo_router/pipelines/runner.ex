@@ -14,7 +14,7 @@ defmodule DodoRouter.Pipelines.Runner do
     Enum.reduce_while(prefixes, {:ok, %{}, 0}, fn prefix, {:ok, prices, total} ->
       bytes =
         case Enum.at(prefix, -2) do
-          nil -> byte_size(plan.input)
+          nil -> byte_size(input(plan, hd(prefix)))
           prev -> Map.get(prev, "max_tokens", 800) * 8
         end
 
@@ -24,6 +24,9 @@ defmodule DodoRouter.Pipelines.Runner do
       end
     end)
   end
+
+  defp input(plan, %{scenario: n}), do: Map.fetch!(plan.inputs, n)
+  defp input(plan, _), do: plan.input
 
   def start(scope, router, id, plan, jobs, reserves) do
     context = %{
@@ -37,7 +40,12 @@ defmodule DodoRouter.Pipelines.Runner do
 
     case Task.Supervisor.start_child(@supervisor, fn ->
            try do
-             wave(context, [{jobs, [], [], plan.input}])
+             paths =
+               for {_, batch} <- Enum.group_by(jobs, &Map.get(&1, :scenario)) do
+                 {batch, [], [], input(plan, hd(hd(batch).stages))}
+               end
+
+             wave(context, paths)
 
              failed =
                Repo.exists?(

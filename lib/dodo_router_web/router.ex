@@ -190,6 +190,7 @@ defmodule DodoRouterWeb.Router do
 
       live "/experiments", ExperimentLive, :index
       live "/experiments/pipelines", PipelineLive, :index
+      live "/experiments/pipelines/from-traffic", PipelineLive, :traffic
       live "/experiments/pipelines/:id", PipelineLive, :show
       live "/experiments/:id", ExperimentLive, :show
       live "/conversations", WorkspaceActivityLive, :conversations

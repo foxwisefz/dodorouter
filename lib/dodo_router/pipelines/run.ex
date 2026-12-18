@@ -5,6 +5,8 @@ defmodule DodoRouter.Pipelines.Run do
   schema "pipeline_runs" do
     field :experiment_id, :binary_id
     field :name, :string
+    field :scenario, :integer
+    field :variant, :integer
     field :label, :string
     field :status, :string
     field :stages, {:array, :map}, default: [], redact: true

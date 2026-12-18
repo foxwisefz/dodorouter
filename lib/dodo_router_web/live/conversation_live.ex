@@ -421,8 +421,12 @@ defmodule DodoRouterWeb.ConversationLive do
             >
               <.icon name="hero-arrow-down-tray" class="size-4" /> Export trace
             </.link>
-            <.link navigate={~p"/experiments"} class="btn btn-sm btn-primary">
-              <.icon name="hero-beaker" class="size-4" /> Experiments
+            <.link
+              id="compare-session"
+              navigate={~p"/experiments/pipelines/from-traffic?#{[session_id: @session_id]}"}
+              class="btn btn-sm btn-primary"
+            >
+              <.icon name="hero-beaker" class="size-4" /> Compare models
             </.link>
           </div>
         </header>
