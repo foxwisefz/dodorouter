@@ -63,7 +63,7 @@ Keep identities out of the trial name and objective, both visible in blind revie
 
 Poll `get_pipeline_results` and give the owner the private review URL. Compare blind labels within each `scenario`. Keep automated scores separate. After blind review, pass `reveal: true` to `compare_pipeline_runs` for the summary. Variant 0 is the control. Report completion counts, cost, mean first playable audio and human wins with the paired count. Check failures and missing ratings before recommending a switch. A routing draft requires a completed trial, an unchanged route and one matching live writer step across all cases. Apply system prompt changes in the application and retest without a prompt override. Only the writer step changes. Call `preview_routing_change` with `experiment_id` and a challenger `run_id` to inspect the diff and warnings. Give the owner the review URL. No MCP call applies this change.
 
-Discovery scans up to 250 matching writer logs and 500 related speech logs. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
+Discovery scans up to 250 matching writer logs and 500 related speech logs. Step and connection checks happen inside those windows. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
 
 ## Run a blind pipeline comparison
 

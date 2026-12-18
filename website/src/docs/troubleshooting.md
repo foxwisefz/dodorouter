@@ -209,6 +209,10 @@ different API format may still be incompatible with native Responses items.
 
 If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, check the selected provider key and model access in Logs.
 
+## Traffic search timed out or lost its connection
+
+Retry **Find requests** with a writer router or a session ID. Search only reads logs. Retrying it cannot start a paid trial.
+
 ## A traffic trial is missing a story or its narration
 
 Check that the OAuth grant covers both routers and includes `logs:read`, `logs:read_bodies` and `evals:read`. Try `list_pipeline_sources` with the session ID. Use a successful production text completion with a retained prompt and an available provider connection. Playground requests and unsupported multimodal inputs are excluded. Look for an ElevenLabs call in the same session. A shared session alone cannot prove which narration belongs to a story. Send the writing span as the parent of the speech call to make the link explicit.

@@ -20,7 +20,7 @@ Start [from traffic](https://api.dodorouter.com/experiments/pipelines/from-traff
 
 Each case supplies a real writing prompt and its conversation context. DodoRouter runs the recorded writer again as a control and sends the same input to each challenger. With speech selected, it synthesizes fresh audio using the chosen call’s speech settings. Only include prompts you can send to every selected provider. This measures writing and optional synthesis. Walkbot’s own buffering, tool calls, interruption policy and device playback are outside the test.
 
-Discovery scans up to 250 matching writer logs and 500 related speech logs. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
+Discovery scans up to 250 matching writer logs and 500 related speech logs. Step and connection checks happen inside those windows. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
 
 ### Run it with an agent
 
