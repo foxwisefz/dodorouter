@@ -12,7 +12,14 @@ defmodule DodoRouter.Pipelines.Sources do
 
   def discover(scope, router_ids, filters), do: discover(scope, router_ids, filters, %{})
 
-  def discover(scope, router_ids, filters, saved_clips) do
+  def discover(scope, router_ids, filters, saved_clips),
+    do: discover(scope, router_ids, filters, saved_clips, &suggestions/3)
+
+  @doc false
+  def discover_paths(scope, router_ids, filters),
+    do: discover(scope, router_ids, filters, %{}, &linked/3)
+
+  defp discover(scope, router_ids, filters, saved_clips, speech) do
     limit = Map.get(filters, "limit", 20)
 
     if limit in 1..50 and valid_filters?(filters) do
@@ -54,7 +61,7 @@ defmodule DodoRouter.Pipelines.Sources do
       rows =
         for w <- writers do
           saved = saved_clips[w.log.id]
-          row = summary(w, Map.get(clips, w.log.session_id, []), saved)
+          row = summary(w, speech.(w.log, Map.get(clips, w.log.session_id, []), saved))
           if is_nil(saved) or Enum.any?(row["speech"], &(&1["id"] == saved)), do: row
         end
 
@@ -66,6 +73,54 @@ defmodule DodoRouter.Pipelines.Sources do
     DBConnection.ConnectionError ->
       {:error,
        "Traffic search timed out or lost its connection. Try again with a specific router or session."}
+  end
+
+  @doc "Distinct recent ElevenLabs configurations eligible for an explicit listening test."
+  def voices(scope, ids) do
+    authorized(scope, ids)
+    |> speech()
+    |> pages(250, nil)
+    |> Stream.map(&clip/1)
+    |> Stream.reject(&is_nil/1)
+    |> Stream.uniq_by(&{&1.log.router_id, &1.stage})
+    |> Stream.map(&voice_summary/1)
+    |> Enum.take(20)
+  rescue
+    DBConnection.ConnectionError -> []
+  end
+
+  def voice(scope, ids, id) do
+    case voice_reference(scope, ids, id) do
+      {:ok, reference} -> reference.summary
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def voice_reference(scope, ids, id) do
+    with true <- uuid?(id),
+         %{log: log, stage: stage, warnings: warnings} = clip <-
+           authorized(scope, ids)
+           |> speech()
+           |> where([l], l.id == ^id)
+           |> details()
+           |> Repo.one()
+           |> clip() do
+      {:ok,
+       %{summary: voice_summary(clip), router_id: log.router_id, stage: stage, warnings: warnings}}
+    else
+      _ -> {:error, "Select an accessible test voice with its original ElevenLabs connection."}
+    end
+  end
+
+  defp voice_summary(%{log: log, stage: stage}) do
+    %{
+      "id" => log.id,
+      "router" => log.router,
+      "model" => log.model,
+      "voice" => stage["voice"],
+      "connection" => log.key_label
+    }
   end
 
   def load(scope, router_ids, writer_id, speech_id) do
@@ -196,6 +251,7 @@ defmodule DodoRouter.Pipelines.Sources do
         provider: l.final_provider,
         key_id: k.id,
         key_slug: k.provider_slug,
+        key_label: k.label,
         headers: l.request_headers,
         body: l.request_body,
         step_id: fragment("?->-1->>'step_id'", l.attempted_steps),
@@ -226,9 +282,30 @@ defmodule DodoRouter.Pipelines.Sources do
     |> Stream.flat_map(fn ids -> Repo.all(where(details, [l], l.id in ^ids)) end)
   end
 
-  defp summary(w, clips, saved) do
-    l = w.log
+  # Compare the whole discovery window before truncating suggestions for the picker.
+  # A cast or a change of voice settings cannot be replayed as a single narrator.
+  defp linked(writer, clips, _saved) do
+    clips
+    |> Enum.filter(&(relationship(writer, &1.log) in ~w(parent_span parent_request)))
+    |> Enum.uniq_by(&{&1.log.router_id, &1.stage})
+    |> case do
+      [clip] ->
+        %{
+          "id" => clip.log.id,
+          "router_id" => clip.log.router_id,
+          "model" => clip.log.model,
+          "voice" => clip.stage["voice"],
+          "connection" => clip.log.key_label,
+          "fingerprint" =>
+            :crypto.hash(:sha256, :erlang.term_to_binary(clip.stage, [:deterministic]))
+        }
 
+      _ ->
+        nil
+    end
+  end
+
+  defp suggestions(l, clips, saved) do
     suggestions =
       for c <- clips do
         %{
@@ -242,6 +319,14 @@ defmodule DodoRouter.Pipelines.Sources do
 
     ranks = %{"parent_span" => 0, "parent_request" => 1, "same_session" => 2}
 
+    suggestions
+    |> Enum.sort_by(&{&1["id"] != saved, ranks[&1["relationship"]]})
+    |> Enum.take(10)
+  end
+
+  defp summary(w, speech) do
+    l = w.log
+
     %{
       "id" => l.id,
       "router_id" => l.router_id,
@@ -253,10 +338,7 @@ defmodule DodoRouter.Pipelines.Sources do
       "reasoning_effort" => w.stage["reasoning_effort"],
       "inserted_at" => DateTime.to_iso8601(l.inserted_at),
       "preview" => String.slice(w.input, 0, 160),
-      "speech" =>
-        suggestions
-        |> Enum.sort_by(&{&1["id"] != saved, ranks[&1["relationship"]]})
-        |> Enum.take(10)
+      "speech" => speech
     }
   end
 

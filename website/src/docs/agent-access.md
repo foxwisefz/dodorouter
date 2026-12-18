@@ -99,6 +99,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
 | `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `compare_experiences` | Discover linked writing and speech, estimate a comparison and save or run an approved plan | `evals:read` + `logs:read` + `logs:read_bodies` (+ `evals:write` to save or run) |
 | `list_pipeline_sources` | Discover eligible writing prompts and related speech requests | `evals:read` + `logs:read` + `logs:read_bodies` |
 | `trial_from_traffic` | Estimate a comparison, save a draft or start a paid trial | `evals:read` + `logs:read` + `logs:read_bodies` (+ `evals:write` to save or run) |
 | `preview_routing_change` | Reveal a candidate’s proposed change and get a dashboard review link | `evals:read` + `logs:read` + `logs:read_bodies` |
@@ -151,7 +152,7 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
 
-To [try a new writer on real stories](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), call `list_pipeline_sources` and select writer and optional speech log IDs from the results. Give the grant access to both routers. Use `trial_from_traffic` to estimate before spending, run a blind test and reuse the same cases for later challengers. After review, `preview_routing_change` returns a link for the owner to check the diff. MCP cannot apply that proposal.
+To [try a new writer on real stories](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), use `compare_experiences` with `action: "estimate"`, a writer router slug and a challenger model. Review the selected requests, settings and price. Repeat with the matching `estimate_id`, `action: "run"` and `approved: true` only after authorization. For writing without linked speech, use `action: "discover"` and explicitly choose a `voice_log_id` from `voices` for synthesis. Omit it for text only. For manual selection call `list_pipeline_sources` and choose writer and optional speech log IDs. Give the grant access to both routers. Use `trial_from_traffic` to estimate before spending, run a blind test and reuse the same cases for later challengers. After review, `preview_routing_change` returns a link for the owner to check the diff. MCP cannot apply that proposal.
 
 To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. Use `compare_pipeline_runs` to compare first-sentence and first-audio latency, queue waits and estimated playback gaps for streamed samples. This uses separate experiment settings and leaves production routing unchanged.
 

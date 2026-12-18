@@ -727,7 +727,8 @@ defmodule DodoRouter.MCP.Tools do
       tool ->
         scopes =
           case {name, args} do
-            {"trial_from_traffic", %{"action" => action}} when action in ~w(save run) ->
+            {trial, %{"action" => action}}
+            when trial in ~w(trial_from_traffic compare_experiences) and action in ~w(save run) ->
               ["evals:write" | tool.scopes]
 
             _ ->

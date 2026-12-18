@@ -155,7 +155,13 @@ defmodule DodoRouter.Pipelines.Tools do
     "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 50, "default" => 20}
   }
 
+  @voice_log Map.put(
+               @uuid,
+               "description",
+               "For writers without linked speech, explicitly reuse one discovered voices[].id for narration across all cases. Omit for text only. Never combine with per-case speech_log_id."
+             )
   @trial %{
+    "voice_log_id" => @voice_log,
     "action" => %{"type" => "string", "enum" => ~w(estimate save run)},
     "experiment_id" =>
       Map.put(
@@ -205,12 +211,60 @@ defmodule DodoRouter.Pipelines.Tools do
     }
   }
 
+  @experience Map.merge(Map.drop(@filters, ~w(model limit)), %{
+                "voice_log_id" => @voice_log,
+                "router" =>
+                  Map.put(@text, "description", "Writer router slug. Use instead of router_id."),
+                "action" => %{
+                  "type" => "string",
+                  "enum" => ~w(discover estimate save run),
+                  "default" => "discover"
+                },
+                "source_model" => Map.put(@text, "description", "Filter by recorded model."),
+                "journey_id" =>
+                  Map.put(
+                    @text,
+                    "description",
+                    "Select one discovery result. Required for multiple matches."
+                  ),
+                "goal" => %{"type" => "string", "enum" => ~w(model speed cost)},
+                "model" =>
+                  Map.put(
+                    @text,
+                    "description",
+                    "Challenger model ID. Omit for a suggested variation."
+                  ),
+                "provider_key_id" =>
+                  Map.put(
+                    @uuid,
+                    "description",
+                    "Challenger connection. Defaults to recorded writer connection."
+                  ),
+                "reasoning_effort" => @text,
+                "count" => %{"type" => "integer", "minimum" => 1, "maximum" => 20, "default" => 5},
+                "seconds" => @seconds,
+                "max_cost_usd" => @trial["max_cost_usd"],
+                "estimate_id" =>
+                  Map.put(
+                    @text,
+                    "description",
+                    "Repeat the estimate inputs and include this ID for save or run."
+                  ),
+                "approved" => %{
+                  "type" => "boolean",
+                  "description" => "Set true only after the user authorizes the paid comparison."
+                }
+              })
+
   @tools [
+    {"compare_experiences", "Try a new model on real experiences",
+     "Discover recorded writing flows, directly linked speech and reusable voices. For an unlinked writer, select voice_log_id explicitly or compare text only. Estimate a blind comparison with one challenger and representative cases, save a draft or run after user approval. Save and run require evals:write and a matching estimate_id. Run also requires approved=true. No routing changes. Use get_pipeline_results for progress.",
+     @results, @experience, []},
     {"list_pipeline_sources", "Find real requests for a comparison",
      "Scan the latest 250 matching writer logs and 500 related speech logs for eligible prompts and up to ten ElevenLabs suggestions per writer. Step and connection checks happen within those windows. Inspect same_session matches before pairing. Use returned IDs in trial_from_traffic.",
      @results, @filters, []},
     {"trial_from_traffic", "Compare writers on captured requests",
-     "Estimate without provider calls, save a draft, or run a paid blind comparison on real prompts with optional narration. Save and run also require evals:write. Reuse a trial via experiment_id. Poll get_pipeline_results. Production routing stays unchanged.",
+     "Estimate without provider calls, save a draft, or run a paid blind comparison on real prompts with optional narration. Choose per-case linked speech or one top-level voice_log_id from compare_experiences. Save and run also require evals:write. Reuse a trial via experiment_id. Poll get_pipeline_results. Production routing stays unchanged.",
      @results, @trial, ~w(action)},
     {"preview_routing_change", "Review a candidate routing change",
      "After blind review, use a challenger run_id to inspect the production diff, evidence, warnings and dashboard review link. Requires a completed trial, one unchanged writer step and no system prompt override. Reveals identities. Never applies changes.",
@@ -228,7 +282,7 @@ defmodule DodoRouter.Pipelines.Tools do
      "Saved experiments on authorized routers, including drafts, plus your ElevenLabs connection IDs. Reuse entries marked study with trial_from_traffic. Use list_eval_targets for writers.",
      @read, %{}, []},
     {"get_pipeline_results", "Get pipeline results",
-     "Read blind outputs, timing, costs and ratings. In traffic trials, group by scenario. Reveal to see variant 0 (control), challengers and paired summary. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
+     "Read blind outputs, timing, costs and ratings. In traffic trials, group by scenario. Reveal to see variant 0 (control), challengers and paired wins, losses and ties. Explicit preference votes take priority over paired human scores. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
      @results, @result, ~w(experiment_id)},
     {"compare_pipeline_runs", "Compare pipeline runs",
      "Compare all candidates in one experiment by scenario (traffic trials), blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
@@ -294,10 +348,34 @@ defmodule DodoRouter.Pipelines.Tools do
             else: args["experiment_id"] || id
           ),
         returned_bodies:
-          name in ~w(list_pipeline_sources get_pipeline_results compare_pipeline_runs preview_routing_change)
+          name in ~w(compare_experiences list_pipeline_sources get_pipeline_results compare_pipeline_runs preview_routing_change)
       }
 
       {:ok, value, meta}
+    end
+  end
+
+  @plan_options ~w(voice_log_id goal model provider_key_id reasoning_effort count seconds max_cost_usd)
+  defp dispatch("compare_experiences", scope, ids, args, resolve) do
+    action = Map.get(args, "action", "discover")
+
+    cond do
+      Map.keys(args) -- Map.keys(@experience) != [] or
+          action not in ~w(discover estimate save run) ->
+        {:error, "Check compare_experiences arguments."}
+
+      action == "run" and args["approved"] != true ->
+        {:error, "Obtain approval for the estimated provider charges before running."}
+
+      true ->
+        with {:ok, filters} <- experience_filters(args, resolve),
+             {:ok, journeys} <- Pipelines.Experiences.discover(scope, ids, filters) do
+          if action == "discover" do
+            {:ok, %{experiences: journeys, voices: Pipelines.Sources.voices(scope, ids)}}
+          else
+            compare(scope, ids, journeys, args, action)
+          end
+        end
     end
   end
 
@@ -410,4 +488,66 @@ defmodule DodoRouter.Pipelines.Tools do
 
   defp uuid?(id),
     do: is_binary(id) and byte_size(id) == 36 and match?({:ok, _}, Ecto.UUID.cast(id))
+
+  defp experience_filters(args, resolve) do
+    filters =
+      Map.take(args, Map.keys(@filters) -- ["model"]) |> Map.put("model", args["source_model"])
+
+    cond do
+      not Map.has_key?(args, "router") ->
+        {:ok, filters}
+
+      Map.has_key?(args, "router_id") or not is_binary(args["router"]) ->
+        {:error, "Specify one writer router slug or router_id."}
+
+      true ->
+        with {:ok, router} <- resolve.(args), do: {:ok, Map.put(filters, "router_id", router.id)}
+    end
+  end
+
+  defp compare(scope, ids, journeys, args, action) do
+    matches =
+      Enum.filter(journeys, &(is_nil(args["journey_id"]) or &1["id"] == args["journey_id"]))
+
+    with [journey] <- matches,
+         {:ok, attrs} <- Pipelines.Experiences.plan(journey, Map.take(args, @plan_options)),
+         {:ok, estimate} <- Pipelines.Trials.submit(scope, ids, attrs, "estimate") do
+      # Bind approval to the exact sample, target and price even if new traffic arrives.
+      digest =
+        :crypto.hash(
+          :sha256,
+          :erlang.term_to_binary({scope.user.id, journey["id"], attrs, estimate}, [:deterministic])
+        )
+        |> Base.url_encode64(padding: false)
+
+      cond do
+        action == "estimate" ->
+          {:ok,
+           Map.merge(estimate, %{
+             estimate_id: digest,
+             journey_id: journey["id"],
+             samples: Enum.take(journey["cases"], length(attrs["cases"])),
+             proposal: attrs,
+             baseline: Map.drop(journey, ~w(cases suggestions))
+           })}
+
+        args["estimate_id"] != digest ->
+          {:error,
+           "A matching estimate_id is required. Estimate again and review the cases and price."}
+
+        true ->
+          Pipelines.Trials.submit(scope, ids, attrs, action)
+      end
+    else
+      [] ->
+        {:error,
+         "No matching experience. Discover again or select individual requests with list_pipeline_sources."}
+
+      [_ | _] ->
+        {:error, "Several experiences match. Use action discover and select a journey_id."}
+
+      error ->
+        error
+    end
+  end
 end

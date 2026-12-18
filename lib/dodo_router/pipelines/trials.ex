@@ -3,7 +3,7 @@ defmodule DodoRouter.Pipelines.Trials do
   alias DodoRouter.{Pipelines, Repo, Routers, Replays}
   alias DodoRouter.Pipelines.{Definition, Experiment, Runner, Sources}
   alias DodoRouter.Routers.RoutingVersion
-  @fields ~w(name objective max_cost_usd concurrency cases candidates seconds)
+  @fields ~w(name objective max_cost_usd concurrency cases candidates seconds voice_log_id)
 
   def submit(scope, ids, attrs, action) when is_map(attrs) and action in ~w(estimate save run) do
     check(Map.keys(attrs) -- ["experiment_id" | @fields] == [], "Unknown trial option.")
@@ -28,6 +28,10 @@ defmodule DodoRouter.Pipelines.Trials do
 
     check(Map.get(d, "seconds", 30) in 1..60, "Choose 1 to 60 seconds.")
 
+    voice =
+      if Map.has_key?(d, "voice_log_id"),
+        do: unwrap(Sources.voice_reference(scope, ids, d["voice_log_id"]))
+
     sources =
       for item <- d["cases"] do
         check(
@@ -35,7 +39,13 @@ defmodule DodoRouter.Pipelines.Trials do
           "Check the source log IDs."
         )
 
-        unwrap(Sources.load(scope, ids, item["writer_log_id"], item["speech_log_id"]))
+        check(
+          is_nil(voice) or not Map.has_key?(item, "speech_log_id"),
+          "Choose linked narration or one test voice, not both."
+        )
+
+        source = unwrap(Sources.load(scope, ids, item["writer_log_id"], item["speech_log_id"]))
+        if voice, do: attach_voice(source, voice), else: source
       end
 
     check(
@@ -110,14 +120,15 @@ defmodule DodoRouter.Pipelines.Trials do
     case action do
       "estimate" ->
         with {:ok, _, total} <- Runner.reserve(scope, router, plan) do
-          {:ok,
-           %{
-             estimated_max_usd: total,
-             max_cost_usd: plan.budget,
-             candidates: length(jobs),
-             cases: length(plans),
-             warnings: warnings
-           }}
+          estimate = %{
+            estimated_max_usd: total,
+            max_cost_usd: plan.budget,
+            candidates: length(jobs),
+            cases: length(plans),
+            warnings: warnings
+          }
+
+          {:ok, if(voice, do: Map.put(estimate, :voice, voice.summary), else: estimate)}
         end
 
       "save" ->
@@ -131,6 +142,21 @@ defmodule DodoRouter.Pipelines.Trials do
   end
 
   def submit(_, _, _, _), do: {:error, "Choose estimate, save or run."}
+
+  defp attach_voice(source, voice) do
+    provenance = %{
+      source.source
+      | "relationship" => "experiment_voice",
+        "speech_log_id" => voice.summary["id"],
+        "router_ids" => Enum.uniq([source.router_id, voice.router_id]),
+        "warnings" => [
+          "This test voice was selected for the experiment. No production narration link was inferred."
+          | source.source["warnings"] ++ voice.warnings
+        ]
+    }
+
+    %{source | source: provenance, speech: voice.stage}
+  end
 
   defp compile(s, d, variations) do
     stages =
@@ -173,11 +199,11 @@ defmodule DodoRouter.Pipelines.Trials do
 
   def summary(rows) do
     groups = Enum.group_by(rows, & &1["variant"])
-    control = Map.new(Map.get(groups, 0, []), &{&1["scenario"], score(&1)})
+    control = Map.new(Map.get(groups, 0, []), &{&1["scenario"], &1})
 
     for {v, samples} <- Enum.sort(groups) do
       done = Enum.filter(samples, &(&1["status"] == "completed"))
-      pairs = for r <- done, a = score(r), b = control[r["scenario"]], do: {a, b}
+      pairs = for r <- done, v != 0, verdict = compare(r, control[r["scenario"]]), do: verdict
 
       %{
         "variant" => v,
@@ -188,12 +214,47 @@ defmodule DodoRouter.Pipelines.Trials do
         "mean_elapsed_ms" => mean(done, & &1["elapsed_ms"]),
         "mean_cost_usd" => mean(done, & &1["cost_usd"]),
         "rating" => mean(done, &score/1),
-        "wins" => Enum.count(pairs, fn {a, b} -> a > b end),
+        "wins" => Enum.count(pairs, &(&1 == :win)),
+        "losses" => Enum.count(pairs, &(&1 == :loss)),
+        "ties" => Enum.count(pairs, &(&1 == :tie)),
         "paired" => if(v == 0, do: 0, else: length(pairs)),
         "run_id" => get_in(List.first(done), ["id"])
       }
     end
   end
+
+  defp compare(row, %{"status" => "completed"} = control) do
+    case {preference(row), preference(control)} do
+      {"preferred", "other"} ->
+        :win
+
+      {"other", "preferred"} ->
+        :loss
+
+      {"tie", "tie"} ->
+        :tie
+
+      {nil, nil} ->
+        a = score(row)
+        b = score(control)
+
+        cond do
+          is_nil(a) or is_nil(b) -> nil
+          a > b -> :win
+          a < b -> :loss
+          true -> :tie
+        end
+
+      # With three or more choices the reviewer may have picked neither.
+      _ ->
+        nil
+    end
+  end
+
+  defp compare(_, _), do: nil
+
+  defp preference(r),
+    do: Enum.find_value(r["ratings"], fn x -> if x["source"] == "preference", do: x["choice"] end)
 
   defp score(r),
     do: Enum.find_value(r["ratings"], fn x -> if x["source"] == "human", do: x["score"] end)
