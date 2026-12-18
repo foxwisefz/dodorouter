@@ -209,6 +209,12 @@ different API format may still be incompatible with native Responses items.
 
 If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, check the selected provider key and model access in Logs.
 
+## A traffic trial is missing a story or its narration
+
+Check that the OAuth grant covers both routers and includes `logs:read`, `logs:read_bodies` and `evals:read`. Try `list_pipeline_sources` with the session ID. Use a successful production text completion with a retained prompt and an available provider connection. Playground requests and unsupported multimodal inputs are excluded. Look for an ElevenLabs call in the same session. A shared session alone cannot prove which narration belongs to a story. Send the writing span as the parent of the speech call to make the link explicit.
+
+To repeat a [traffic trial](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), use `trial_from_traffic` with the saved `experiment_id`. Save and run also need `evals:write`. If the live step has changed, check the current settings and compare again on fresh examples before switching.
+
 ## A pipeline draft saves but the run will not start
 
 [Pipeline experiments](/docs/pipeline-experiments/) check estimated spend before dispatch. If a price is missing, check the provider and model ID, then supply verified rates for unpriced stages. If the estimate exceeds the budget, reduce the number of variations or lower the text and speech limits. Check the updated definition with `estimate_pipeline_cost` before running it.

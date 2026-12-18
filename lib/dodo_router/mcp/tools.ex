@@ -725,6 +725,15 @@ defmodule DodoRouter.MCP.Tools do
         {:error, "No tool named #{name}. Call tools/list to see what exists."}
 
       tool ->
+        scopes =
+          case {name, args} do
+            {"trial_from_traffic", %{"action" => action}} when action in ~w(save run) ->
+              ["evals:write" | tool.scopes]
+
+            _ ->
+              tool.scopes
+          end
+
         cond do
           not DodoRouter.Billing.subscribed?(principal.user) ->
             # The proxy answers 402 for an unpaid owner; a valid OAuth token
@@ -734,12 +743,12 @@ defmodule DodoRouter.MCP.Tools do
              "The account that owns this token has no active subscription, so tools cannot run. " <>
                "Ask the account owner to visit their DodoRouter billing page to subscribe."}
 
-          Principal.allows?(principal, tool.scopes) ->
+          Principal.allows?(principal, scopes) ->
             tool.name |> run(principal, args) |> normalize()
 
           true ->
             {:denied,
-             "This token is missing the #{Enum.join(tool.scopes -- principal.scopes, " ")} scope, which #{name} requires."}
+             "This token is missing the #{Enum.join(scopes -- principal.scopes, " ")} scope, which #{name} requires."}
         end
     end
   end

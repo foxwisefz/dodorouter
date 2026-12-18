@@ -12,6 +12,47 @@ Open [Pipeline experiments](https://api.dodorouter.com/experiments/pipelines) to
 
 Choose a router for the experiment. Each stage uses the provider connection and model in its definition. Running a candidate leaves the router’s production steps and speech connection unchanged. Provider calls can incur charges.
 
+## Try a new model on real stories
+
+> There’s a new Kimi model. Is it better for Walkbot?
+
+Start [from traffic](https://api.dodorouter.com/experiments/pipelines/from-traffic) or open a session timeline. Choose examples from one writing router, then select the speech request to use for each example. Include one speech request for every case or leave all of them blank for a writing comparison. DodoRouter can follow a parent span or request across routers. Two calls in the same session can belong to different stories, so check uncertain matches against the timeline.
+
+Each case supplies a real writing prompt and its conversation context. DodoRouter runs the recorded writer again as a control and sends the same input to each challenger. With speech selected, it synthesizes fresh audio using the chosen call’s speech settings. Only include prompts you can send to every selected provider. This measures writing and optional synthesis. Walkbot’s own buffering, tool calls, interruption policy and device playback are outside the test.
+
+Discovery scans up to 250 matching writer logs and 500 related speech logs. Narrow the search by session for older examples. Reusing a saved trial checks the original request IDs and connections again. For custom pipelines, a text stage can supply `history` as a list of messages with a `role` of `user` or `assistant` and string `content`. These precede the current input.
+
+### Run it with an agent
+
+1. Call `list_routers` to find the writer router ID. Use `list_pipeline_sources` with `{"router_id":"<writer-router-id>","limit":10}`. Narrow by `session_id`, `step_id`, `recording_id`, `model` or `log_ids`. Review `sources[].preview` and the optional `speech` matches. Prefer `parent_span` or `parent_request` over `same_session`.
+2. Choose representative requests served by the same step. Look up the exact new model and connection ID with `list_eval_targets`. Use the connection ID, never the secret key. The OAuth grant must cover the writing and speech routers.
+3. Pass this example to `trial_from_traffic` after replacing the placeholders. Include 1–20 distinct writing requests and 1–5 challengers. The control is automatic. Reviewers can see the trial name and objective, so keep model names out of both.
+
+```json
+{
+  "action": "estimate",
+  "name": "Walkbot bedtime stories",
+  "objective": "Get to the first word faster without losing the listener’s preference.",
+  "max_cost_usd": 3,
+  "seconds": 30,
+  "cases": [
+    {"writer_log_id": "<first-source-id>", "speech_log_id": "<first-speech-id>"},
+    {"writer_log_id": "<second-source-id>", "speech_log_id": "<second-speech-id>"}
+  ],
+  "candidates": [
+    {"name": "New Kimi", "provider_key_id": "<writer-connection-id>", "model": "<exact-kimi-model-id>", "reasoning_effort": "low"}
+  ]
+}
+```
+
+Estimate makes no provider calls. Check the warnings and proposed spend. The example changes reasoning effort too. Omit that override to isolate a model change. Use `"action":"save"` for a draft or `"action":"run"` for a paid run. Reuse a trial with `{"action":"estimate","experiment_id":"<trial-id>"}`. Supply a new `candidates` array to test the next model on those same cases. Use `trial_from_traffic` for these reruns.
+
+### Decide whether to switch
+
+Open the private review URL as the account owner. Listen and score within each scenario before revealing identities. Use `get_pipeline_results` to check for failures and `compare_pipeline_runs` with `reveal: true` to see the summary. Variant 0 is the control. Compare completed counts, mean cost and time to first playable audio. Report wins alongside the number of rated pairs. A single preference is weak evidence. Automated ratings are separate from human judgments.
+
+A routing draft requires a completed trial, an unchanged route and one matching live writer step across all cases. Apply system prompt changes in the application and retest without a prompt override. Only the writer step changes. For a promising challenger, call `preview_routing_change` with its `experiment_id` and `run_id`. Inspect the current and proposed settings, warnings and review URL. In the dashboard, **Review routing change** opens a draft. Compare **Live** and **Draft**, then choose **Apply changes** or **Discard draft**. An experiment, a rating or a preview leaves live routing untouched.
+
 ## Three writers, two casts, six samples
 
 Choose **Storytelling**. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and two character voice IDs from your ElevenLabs account. Custom definitions accept one to eight character voices in the storytelling template. Use the same settings across writers.

@@ -99,6 +99,9 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
 | `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `list_pipeline_sources` | Discover eligible writing prompts and related speech requests | `evals:read` + `logs:read` + `logs:read_bodies` |
+| `trial_from_traffic` | Estimate a comparison, save a draft or start a paid trial | `evals:read` + `logs:read` + `logs:read_bodies` (+ `evals:write` to save or run) |
+| `preview_routing_change` | Reveal a candidate’s proposed change and get a dashboard review link | `evals:read` + `logs:read` + `logs:read_bodies` |
 | `list_pipeline_experiments` | Saved pipelines and ElevenLabs connection IDs | `evals:read` + `logs:read` |
 | `estimate_pipeline_cost` | Preview an inline definition | `evals:read` + `logs:read` |
 | `create_pipeline_experiment`, `run_pipeline_experiment`, `cancel_pipeline_experiment` | Save, execute or stop isolated pipelines | `evals:write` + `logs:read` |
@@ -147,6 +150,8 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 ## Investigate a conversation across routers
 
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
+
+To [try a new writer on real stories](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), call `list_pipeline_sources` and select writer and optional speech log IDs from the results. Give the grant access to both routers. Use `trial_from_traffic` to estimate before spending, run a blind test and reuse the same cases for later challengers. After review, `preview_routing_change` returns a link for the owner to check the diff. MCP cannot apply that proposal.
 
 To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. Use `compare_pipeline_runs` to compare first-sentence and first-audio latency, queue waits and estimated playback gaps for streamed samples. This uses separate experiment settings and leaves production routing unchanged.
 

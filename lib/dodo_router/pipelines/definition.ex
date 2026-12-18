@@ -3,7 +3,7 @@ defmodule DodoRouter.Pipelines.Definition do
   @base ~w(name input concurrency max_cost_usd)
   @target ~w(provider_key_id model)
   @text @target ++
-          ~w(max_tokens system_prompt reasoning_effort usd_per_million_input_tokens usd_per_million_output_tokens)
+          ~w(history max_tokens system_prompt reasoning_effort usd_per_million_input_tokens usd_per_million_output_tokens)
   @speech @target ++
             ~w(max_characters seconds interrupt_after_ms voice voices voice_settings usd_per_1000_characters)
   @rates ~w(usd_per_million_input_tokens usd_per_million_output_tokens usd_per_1000_characters)
@@ -146,6 +146,19 @@ defmodule DodoRouter.Pipelines.Definition do
     case stage["type"] do
       "text" ->
         prompt = Map.get(stage, "system_prompt", "")
+        history = Map.get(stage, "history", [])
+
+        check(
+          is_list(history) and
+            Enum.all?(history, fn
+              %{"role" => role, "content" => body} = msg ->
+                map_size(msg) == 2 and role in ["assistant", "user"] and is_binary(body)
+
+              _ ->
+                false
+            end),
+          "History must contain text user and assistant messages."
+        )
 
         check(
           is_binary(prompt) and byte_size(prompt) <= 16384 and

@@ -12,6 +12,15 @@ defmodule DodoRouter.Pipelines.Tools do
             "usd_per_million_input_tokens" => @rate,
             "usd_per_million_output_tokens" => @rate,
             "reasoning_effort" => @text,
+            "history" => %{
+              "type" => "array",
+              "items" => %{
+                "type" => "object",
+                "additionalProperties" => false,
+                "required" => ~w(role content),
+                "properties" => %{"role" => %{"enum" => ~w(user assistant)}, "content" => @text}
+              }
+            },
             "system_prompt" => @text,
             "max_tokens" => %{"type" => "integer", "minimum" => 1, "maximum" => 4096}
           })
@@ -131,7 +140,81 @@ defmodule DodoRouter.Pipelines.Tools do
     "definition" => @definition
   }
 
+  @filters %{
+    "router_id" =>
+      Map.put(
+        @uuid,
+        "description",
+        "Writer router ID. Related speech may be on another authorized router."
+      ),
+    "recording_id" => @uuid,
+    "step_id" => @uuid,
+    "model" => @text,
+    "session_id" => @text,
+    "log_ids" => %{"type" => "array", "items" => @uuid, "maxItems" => 50},
+    "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 50, "default" => 20}
+  }
+
+  @trial %{
+    "action" => %{"type" => "string", "enum" => ~w(estimate save run)},
+    "experiment_id" =>
+      Map.put(
+        @uuid,
+        "description",
+        "Reuse an existing traffic trial. Supplied fields override saved settings."
+      ),
+    "name" => @text,
+    "objective" =>
+      Map.put(
+        @text,
+        "description",
+        "Review goal, up to 2,000 bytes. Visible during blind review."
+      ),
+    "max_cost_usd" => @definition["properties"]["max_cost_usd"],
+    "concurrency" => @definition["properties"]["concurrency"],
+    "seconds" => @seconds,
+    "cases" => %{
+      "type" => "array",
+      "minItems" => 1,
+      "maxItems" => 20,
+      "description" =>
+        "Choose distinct writer logs from one router. Include speech_log_id on every case or none.",
+      "items" => %{
+        "type" => "object",
+        "additionalProperties" => false,
+        "properties" => %{"writer_log_id" => @uuid, "speech_log_id" => @uuid},
+        "required" => ["writer_log_id"]
+      }
+    },
+    "candidates" => %{
+      "type" => "array",
+      "minItems" => 1,
+      "maxItems" => 5,
+      "description" => "Challengers only. DodoRouter includes the recorded writer as control.",
+      "items" => %{
+        "type" => "object",
+        "additionalProperties" => false,
+        "properties" =>
+          Map.merge(@target, %{
+            "name" => @text,
+            "reasoning_effort" => @text,
+            "system_prompt" => @text
+          }),
+        "required" => ~w(name provider_key_id model)
+      }
+    }
+  }
+
   @tools [
+    {"list_pipeline_sources", "Find real requests for a comparison",
+     "Scan the latest 250 matching writer logs and 500 related speech logs for eligible prompts and up to ten ElevenLabs suggestions per writer. Inspect same_session matches before pairing. Use returned IDs in trial_from_traffic.",
+     @results, @filters, []},
+    {"trial_from_traffic", "Compare writers on captured requests",
+     "Estimate without provider calls, save a draft, or run a paid blind comparison on real prompts with optional narration. Save and run also require evals:write. Reuse a trial via experiment_id. Poll get_pipeline_results. Production routing stays unchanged.",
+     @results, @trial, ~w(action)},
+    {"preview_routing_change", "Review a candidate routing change",
+     "After blind review, use a challenger run_id to inspect the production diff, evidence, warnings and dashboard review link. Requires a completed trial, one unchanged writer step and no system prompt override. Reveals identities. Never applies changes.",
+     @results, @run, ~w(experiment_id run_id)},
     {"create_pipeline_experiment", "Save a pipeline draft",
      "Freeze a definition without calling providers or changing routing.", @write, @incoming,
      ~w(definition)},
@@ -139,16 +222,16 @@ defmodule DodoRouter.Pipelines.Tools do
      "Estimate the maximum list cost and candidate count without calling providers.", @read,
      @incoming, ~w(definition)},
     {"run_pipeline_experiment", "Run a pipeline experiment",
-     "Paid. Supply exactly one of definition (with router if needed) or experiment_id (fresh copy). Returns id and a blind review URL. When a Wafer, Google, Moonshot or OpenAI writer feeds speech, synthesis queues after the first sentence. Poll get_pipeline_results. Production routing stays unchanged.",
+     "Paid. Supply exactly one of definition (with router if needed) or experiment_id (fresh copy). For traffic trials use trial_from_traffic instead. Returns id and a blind review URL. When a Wafer, Google, Moonshot or OpenAI writer feeds speech, synthesis queues after the first sentence. Poll get_pipeline_results. Production routing stays unchanged.",
      @write, Map.merge(@incoming, @id), []},
     {"list_pipeline_experiments", "List pipeline experiments",
-     "Saved experiments on authorized routers, including drafts, plus your ElevenLabs connection IDs. Use list_eval_targets for writers.",
+     "Saved experiments on authorized routers, including drafts, plus your ElevenLabs connection IDs. Reuse entries marked study with trial_from_traffic. Use list_eval_targets for writers.",
      @read, %{}, []},
     {"get_pipeline_results", "Get pipeline results",
-     "Read blind outputs, timing, costs and ratings. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
+     "Read blind outputs, timing, costs and ratings. In traffic trials, group by scenario. Reveal to see variant 0 (control), challengers and paired summary. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
      @results, @result, ~w(experiment_id)},
     {"compare_pipeline_runs", "Compare pipeline runs",
-     "Compare all candidates in one experiment by blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
+     "Compare all candidates in one experiment by scenario (traffic trials), blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
      @results, @result, ~w(experiment_id)},
     {"get_pipeline_artifact", "Get pipeline audio",
      "Fetch a candidate WAV as one audio content block. Select a run whose audio flag is true.",
@@ -175,13 +258,22 @@ defmodule DodoRouter.Pipelines.Tools do
       }
 
       schema =
-        if name == "run_pipeline_experiment",
-          do:
+        case name do
+          "run_pipeline_experiment" ->
             Map.put(schema, "oneOf", [
               %{"required" => ["experiment_id"]},
               %{"required" => ["definition"]}
-            ]),
-          else: schema
+            ])
+
+          "trial_from_traffic" ->
+            Map.put(schema, "anyOf", [
+              %{"required" => ["experiment_id"]},
+              %{"required" => ~w(name max_cost_usd cases candidates)}
+            ])
+
+          _ ->
+            schema
+        end
 
       %{name: name, title: title, description: description, scopes: scopes, schema: schema}
     end
@@ -197,11 +289,43 @@ defmodule DodoRouter.Pipelines.Tools do
       meta = %{
         target_type: "pipeline_experiment",
         target_id:
-          if(name == "run_pipeline_experiment", do: id, else: args["experiment_id"] || id),
-        returned_bodies: name in ~w(get_pipeline_results compare_pipeline_runs)
+          if(name in ~w(run_pipeline_experiment trial_from_traffic),
+            do: id || args["experiment_id"],
+            else: args["experiment_id"] || id
+          ),
+        returned_bodies:
+          name in ~w(list_pipeline_sources get_pipeline_results compare_pipeline_runs preview_routing_change)
       }
 
       {:ok, value, meta}
+    end
+  end
+
+  defp dispatch("list_pipeline_sources", scope, ids, args, _) do
+    with [] <- Map.keys(args) -- Map.keys(@filters),
+         {:ok, sources} <- Pipelines.Sources.discover(scope, ids, args) do
+      {:ok, %{sources: sources}}
+    else
+      [_ | _] ->
+        {:error, "Use supported source filters. Select the writer router with router_id."}
+
+      error ->
+        error
+    end
+  end
+
+  defp dispatch("trial_from_traffic", scope, ids, %{"action" => action} = args, _)
+       when action in ~w(estimate save run) do
+    Pipelines.Trials.submit(scope, ids, Map.delete(args, "action"), action)
+  end
+
+  defp dispatch("trial_from_traffic", _, _, _, _), do: {:error, "Choose estimate, save or run."}
+
+  defp dispatch("preview_routing_change", scope, ids, args, _) do
+    if uuid?(args["experiment_id"]) and uuid?(args["run_id"]) do
+      Pipelines.Trials.proposal(scope, ids, args["experiment_id"], args["run_id"])
+    else
+      {:error, "Supply experiment_id and run_id from a traffic trial."}
     end
   end
 

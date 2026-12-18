@@ -72,6 +72,7 @@ defmodule DodoRouter.Pipelines.Executor do
            step: step,
            limit: limit,
            system: system,
+           history: Map.get(stage, "history", []),
            input: input,
            output: output
          }}
@@ -126,7 +127,9 @@ defmodule DodoRouter.Pipelines.Executor do
 
   # One token per UTF-8 byte plus overhead for chat framing. Actual costs
   # depend on provider tokenization and are reconciled with reported usage.
-  defp reserve(%{type: :text} = t, bytes), do: cost(t, bytes + byte_size(t.system) + 256, t.limit)
+  defp reserve(%{type: :text} = t, bytes),
+    do: cost(t, bytes + byte_size(t.system) + history_bytes(t.history) + 256, t.limit)
+
   defp reserve(%{type: :speech} = t, _), do: t.rate * t.limit / 1000
   defp cost(t, input, output), do: (t.input * input + t.output * output) / 1_000_000
 
@@ -146,11 +149,15 @@ defmodule DodoRouter.Pipelines.Executor do
 
   defp cap(request, _, limit), do: Map.put(request, "max_tokens", limit)
 
+  defp history_bytes([]), do: 0
+  defp history_bytes(messages), do: byte_size(Jason.encode!(messages))
+
   defp run(%{type: :text} = t, secret, input, started, cancelled?, opening) do
     user = %{"role" => "user", "content" => input}
 
     messages =
-      if t.system == "", do: [user], else: [%{"role" => "system", "content" => t.system}, user]
+      if(t.system == "", do: [], else: [%{"role" => "system", "content" => t.system}]) ++
+        t.history ++ [user]
 
     request =
       %{
