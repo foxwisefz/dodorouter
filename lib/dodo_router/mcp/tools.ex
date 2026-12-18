@@ -37,6 +37,7 @@ defmodule DodoRouter.MCP.Tools do
       "Exact ID from the proxy request’s X-Dodo-User-Id header. Pass null for untagged traffic. Omit for every user."
   }
 
+  @pipeline_tools DodoRouter.Pipelines.Tools.names()
   @trace_tools DodoRouter.Traces.Tools.names()
   @definitions [
     %{
@@ -678,7 +679,8 @@ defmodule DodoRouter.MCP.Tools do
     }
   ]
 
-  @definitions @definitions ++ DodoRouter.Traces.Tools.definitions()
+  @definitions @definitions ++
+                 DodoRouter.Traces.Tools.definitions() ++ DodoRouter.Pipelines.Tools.definitions()
 
   @doc "Tool definitions in MCP `tools/list` shape."
   def list(%Principal{} = principal) do
@@ -786,6 +788,9 @@ defmodule DodoRouter.MCP.Tools do
   # prose whose value is in the argument it makes — "include the incumbent or
   # you have no baseline" is not a parameter, and shredding it into a schema
   # would leave the caller with the parts and not the point.
+  defp run(name, principal, args) when name in @pipeline_tools,
+    do: DodoRouter.Pipelines.Tools.call(name, principal, args, &resolve_router(principal, &1))
+
   defp run(name, principal, args) when name in @trace_tools,
     do: DodoRouter.Traces.Tools.call(name, principal, args)
 

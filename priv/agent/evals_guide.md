@@ -39,6 +39,33 @@ may advertise `client_secret_post` while rejecting it, or fail to store the issu
 client secret correctly. Update the server and re-add the connector to register
 fresh credentials. See https://www.dodorouter.com/docs/agent-access/ for setup details.
 
+## Run a blind pipeline comparison
+
+Use `list_eval_targets` for writer connection IDs and `list_pipeline_experiments` for saved experiments and ElevenLabs `speech_connections`. Never pass secrets. Pipeline stages use their own settings and leave production routing unchanged.
+
+For six samples, replace the placeholder IDs in this input to `run_pipeline_experiment`. The same input to `estimate_pipeline_cost` previews the maximum estimated list cost without provider calls. `create_pipeline_experiment` saves a draft. Use a router slug if the grant includes several routers.
+
+```json
+{"router":"walkbot-voice","definition":{
+  "name":"Blind bedtime stories","template":"storytelling",
+  "input":"Write a story about a fox and owl who find a moon button.",
+  "writers":[
+    {"provider_key_id":"<kimi-id>","model":"kimi-k3"},
+    {"provider_key_id":"<kimi-id>","model":"kimi-k3.1-pro"},
+    {"provider_key_id":"<google-id>","model":"gemini-4-carbon"}
+  ],
+  "speech":{"provider_key_id":"<speech-id>","model":"eleven_flash_v2_5",
+    "voice":"<narrator-id>","voices":{"fox":"<fox-id>","owl":"<owl-id>"}},
+  "seconds":30,"concurrency":2,"max_cost_usd":5
+}}
+```
+
+Storytelling reserves up to 4,096 output tokens per writer by default to allow for reasoning. Custom text stages default to 800. Set `max_tokens` on a writer to override it. The concurrency limit applies to writing. Speech samples run one at a time within an experiment. Timing excludes queue delays between stages.
+
+A paid run returns `id` and a private review `url`. Poll `get_pipeline_results` with `experiment_id` set to that ID. Use `compare_pipeline_runs` for a summary. Keep `reveal` false until review ends. `first_audio_ms` includes writing and time to first playable audio at the router, excluding device playback. Writing completes before synthesis. Both casts use the same script from each writer. Candidate timings and estimated list costs include shared initial stages. Use the top-level `cost_usd` for spend because it counts each execution once. Stage details are visible with `reveal: true`. A cap on estimated spend cannot guarantee the final invoice. Cancel remaining work with `cancel_pipeline_experiment`.
+
+Pass `experiment_id` and `run_id` to `get_pipeline_artifact` for a WAV when `audio` is true. Use `rate_pipeline_run` with those IDs, an integer `score` from 1 to 5 and optional `note` for an automated rating. Record human ratings on the review page. Ask for `reveal: true` on the results call to inspect configuration and candidate names. To rerun a saved definition, pass only `experiment_id` to `run_pipeline_experiment`. Each invocation starts a fresh paid experiment. Custom pipelines use ordered `stages` and per-stage `variations`. [Examples and limits](https://www.dodorouter.com/docs/pipeline-experiments/).
+
 ## Diagnose a conversation across routers
 
 Start with `list_conversations` using a name or router in `q` and a `limit`

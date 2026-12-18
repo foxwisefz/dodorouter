@@ -99,6 +99,12 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `get_playback_history` | Device delivery and playback reports, including interruption and discard. Positions require body access. | `logs:read` |
 | `save_application_experiment` | Score and save a local adapter simulation against the exported source. | `logs:read` + `logs:read_bodies` + `evals:write` |
 | `compare_experiments` | Compare two saved application simulations for one source and mode. | `logs:read` |
+| `list_pipeline_experiments` | Saved pipelines and ElevenLabs connection IDs | `evals:read` + `logs:read` |
+| `estimate_pipeline_cost` | Preview an inline definition | `evals:read` + `logs:read` |
+| `create_pipeline_experiment`, `run_pipeline_experiment`, `cancel_pipeline_experiment` | Save, execute or stop isolated pipelines | `evals:write` + `logs:read` |
+| `get_pipeline_results`, `compare_pipeline_runs` | Inspect candidate outputs or compare summary metrics | `evals:read` + `logs:read` + `logs:read_bodies` |
+| `get_pipeline_artifact` | Download one generated WAV | `evals:read` + `logs:read` + `logs:read_audio` |
+| `rate_pipeline_run` | Record an automated score | `evals:write` + `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
 | `replay_voice_session` | Paid historical or counterfactual replay of a complete Gemini microphone track on Gemini Live or OpenAI Realtime with fresh history and live application tools. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
@@ -141,6 +147,8 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 ## Investigate a conversation across routers
 
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
+
+To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. This uses separate experiment settings and leaves production routing unchanged.
 
 For [conversation experiments](/docs/conversation-replay/), pass `session_id`, `log_ids`, `provider_key_id`, `model` and optional `system_prompt` to `fork_session`. Independent calls overlap within a 20-second window. Stateful calls carry new answers into consecutive plain text turns. Use the returned `experiment_id` as `id` with `get_experiment` to read results without spending again.
 

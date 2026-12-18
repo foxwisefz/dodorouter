@@ -208,3 +208,11 @@ different API format may still be incompatible with native Responses items.
 ## Gemini Live setup fails on an OpenAI step
 
 If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, check the selected provider key and model access in Logs.
+
+## A pipeline draft saves but the run will not start
+
+[Pipeline experiments](/docs/pipeline-experiments/) check estimated spend before dispatch. If a price is missing, check the provider and model ID, then supply verified rates for unpriced stages. If the estimate exceeds the budget, reduce the number of variations or lower the text and speech limits. Check the updated definition with `estimate_pipeline_cost` before running it.
+
+For a missing audio sample, poll `get_pipeline_results` and check the run’s `audio` field. A text-only pipeline produces no WAV. To fetch generated audio over MCP, grant `logs:read_audio` in addition to `evals:read` and `logs:read`.
+
+If a writer fails, reveal the comparison to inspect its error. For HTTP 401 or 403, verify the provider connection and model access. For a timeout, check provider availability before retrying. If the writer returned no text, check the reasoning settings and output token limit. Retrying starts a fresh paid experiment.

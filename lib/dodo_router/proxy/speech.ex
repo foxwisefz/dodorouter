@@ -283,7 +283,8 @@ defmodule DodoRouter.Proxy.Speech do
 
   # Published API list rates in USD per input character, separate from
   # subscription-specific credits or the owner's actual bill.
-  defp list_price(model, n) do
+  @doc "List price in USD for a character count, or nil when the model is unpriced."
+  def list_price(model, n) do
     cond do
       model in ~w(eleven_flash_v2_5 eleven_turbo_v2_5 eleven_flash_v2 eleven_turbo_v2) ->
         Decimal.mult(Decimal.new("0.00004"), n)

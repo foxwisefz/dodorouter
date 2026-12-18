@@ -3,12 +3,26 @@ defmodule DodoRouterWeb.VoiceClipController do
   alias DodoRouter.Logs.VoiceClip
 
   def show(conn, %{"id" => id, "side" => side}) do
+    respond(conn, VoiceClip.get(conn.assigns.current_scope, id, side))
+  end
+
+  def pipeline(conn, %{"id" => id, "run_id" => run_id}) do
+    scope = conn.assigns.current_scope
+    ids = Enum.map(DodoRouter.Routers.list_routers(scope.user), & &1.id)
+
+    case DodoRouter.Pipelines.audio(scope, ids, id, run_id) do
+      {:ok, wav} -> respond(conn, wav)
+      _ -> respond(conn, nil)
+    end
+  end
+
+  defp respond(conn, clip) do
     conn =
       conn
       |> put_resp_header("cache-control", "private, no-store")
       |> put_resp_header("cross-origin-resource-policy", "same-origin")
 
-    case VoiceClip.get(conn.assigns.current_scope, id, side) do
+    case clip do
       nil ->
         send_resp(conn, 404, "")
 
