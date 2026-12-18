@@ -88,8 +88,13 @@ heex_modules =
     end
   end)
 
+# MCP.Tools embeds the guide and other modules' tool definitions at compile
+# time. Its BEAM can change without a diff in tools.ex. Include this stateless
+# module on every transition, including rollbacks and guide-only releases.
+catalog = [{"DodoRouter.MCP.Tools", false}]
+
 modules =
-  (ex_modules ++ heex_modules)
+  (ex_modules ++ heex_modules ++ catalog)
   |> Enum.map(fn
     {mod, added} when is_boolean(added) -> {mod, added}
     mod -> {mod, false}

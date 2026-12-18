@@ -62,7 +62,7 @@ event does not trigger another workflow. Open **Deploy to Production** on
 stable release GitHub marks **Latest**. You can start the deploy as soon as
 you merge. It waits up to five minutes for the build of the selected `main`
 commit before looking up the release. If production already serves the
-target version, a normal deploy skips installation and checks health. To target
+target version, a normal deploy skips installation and verifies health and the live MCP catalog. To target
 a specific published release, enter its version with or without the `v`
 prefix. Leave **Force full install** disabled for a normal hot upgrade.
 Enable it when required by an OTP/ERTS change or when crossing the Decimal
@@ -75,6 +75,15 @@ when it cannot download the previous archive to generate upgrade instructions.
 Rerun with **Force full install** to install the target version directly.
 Later releases can use hot upgrades again. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
+
+The MCP catalog embeds the agent guide and tool definitions at compile time.
+The release generator reloads `DodoRouter.MCP.Tools` on every hot upgrade
+and downgrade. After the health check, deployment uses release RPC to compare
+the running version and loaded catalog module with the target release on disk.
+A mismatch or unavailable RPC fails verification. Check the running node and
+upgrade instructions before retrying. A same-version deploy checks the
+loaded code without reinstalling it. After a successful check, refresh
+`tools/list` and read `get_guide` in your MCP client.
 
 OAuth configuration caches are cleared during the application's hot-upgrade
 configuration callback. After an OAuth policy update, check

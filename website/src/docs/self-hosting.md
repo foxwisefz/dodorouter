@@ -110,6 +110,10 @@ If you use the repository's GitHub Actions deployment workflows, follow
 [GitHub Actions and Tailscale](/docs/deployment/#github-actions-and-tailscale)
 for the supported action version, OAuth setup, and release deployment steps.
 
+For manual hot upgrades, include `DodoRouter.MCP.Tools` even when only the
+agent guide or a tool definition in another module changed. Verify the
+[loaded catalog](/docs/deployment/) on each node before refreshing clients.
+
 ## Gemini Live audio storage
 
 Run database migrations before enabling [optional audio capture](/docs/api/gemini-live/#save-audio-for-playback). The `gemini_voice_clips` table stores WAV files in PostgreSQL. Allow up to 32 MiB of PCM per opted-in connection plus headers and database overhead. Deleting a request log also deletes its clips. Include audio in your database access, backup and retention policies.

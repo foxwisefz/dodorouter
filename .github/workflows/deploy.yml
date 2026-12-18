@@ -331,3 +331,23 @@ jobs:
           done
           echo "ERROR: Health check failed"
           exit 1
+
+      - name: Verify live MCP catalog
+        run: |
+          set -eo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          # Check the actual loaded module. Reading the BEAM via get_object_code
+          # alone would only check the copy on disk after a partial upgrade.
+          if ! ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+            ${{ secrets.APP_DEPLOY_USER }}@${{ secrets.APP_DEPLOY_HOST }} \
+            "~/dodorouter/current/dodo_router/bin/dodo_router rpc '
+              version = ~s(${VERSION})
+              ^version = to_string(Application.spec(:dodo_router, :vsn))
+              path = Path.expand(~s(~/dodorouter/current/dodo_router/lib/dodo_router-${VERSION}/ebin/Elixir.DodoRouter.MCP.Tools.beam))
+              {:ok, {DodoRouter.MCP.Tools, expected}} = :beam_lib.md5(String.to_charlist(path))
+              ^expected = DodoRouter.MCP.Tools.module_info(:md5)
+              IO.puts(~s(mcp_catalog_verified))
+            '" | grep -Fx mcp_catalog_verified; then
+            echo "::error::Could not verify the running MCP catalog against v${VERSION}. Check release RPC and the MCP.Tools upgrade instruction."
+            exit 1
+          fi

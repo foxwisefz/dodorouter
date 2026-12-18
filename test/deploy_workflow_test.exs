@@ -64,7 +64,7 @@ defmodule DodoRouter.DeployWorkflowTest do
     end
   end
 
-  test "a repeat deploy only checks health", context do
+  test "a repeat deploy skips installation and verifies health", context do
     assert {message, 0, ""} = plan(context, "0.1.152", "0.1.152")
     assert message =~ "already running"
 
@@ -73,6 +73,76 @@ defmodule DodoRouter.DeployWorkflowTest do
     end
 
     refute Map.has_key?(Map.fetch!(context.steps, "Health check"), "if")
+  end
+
+  test "catalog RPC detects stale embedded literals and rejects a mismatched release version",
+       ctx do
+    script = ctx.steps["Verify live MCP catalog"]["run"]
+    [_, rpc] = Regex.run(~r/rpc '(.*?)'/s, script)
+    # Exercise actual release instructions against a disposable node with
+    # identical source structure and two different embedded guide literals.
+    rpc = String.replace(rpc, "~/dodorouter/current/dodo_router", ctx.tmp_dir)
+
+    code = ~S"""
+    :ok = :application.load({:application,:dodo_router,[vsn: ~c"0.1.182"]})
+    Code.compiler_options(ignore_module_conflict: true)
+    module=DodoRouter.MCP.Tools
+    [{^module,beam}]=Code.compile_string("defmodule DodoRouter.MCP.Tools do def guide, do: :new end")
+    path="lib/dodo_router-0.1.182/ebin/Elixir.DodoRouter.MCP.Tools.beam"
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path,beam)
+    Code.compile_string("defmodule DodoRouter.MCP.Tools do def guide, do: :old end")
+    check=fn version ->
+      try do
+        System.fetch_env!("RPC")
+        |> String.replace("${VERSION}",version)
+        |> Code.eval_string()
+        :ok
+      rescue
+        MatchError -> :refused
+      end
+    end
+    :refused=check.("0.1.183")
+    :refused=check.("0.1.182")
+    :old=module.guide()
+    true=:code.soft_purge(module)
+    {:module,^module}=:code.load_binary(module,String.to_charlist(path),beam)
+    :new=module.guide()
+    :ok=check.("0.1.182")
+    """
+
+    assert {_, 0} =
+             System.cmd("elixir", ["-e", code],
+               cd: ctx.tmp_dir,
+               env: [{"RPC", rpc}, {"ERL_FLAGS", "+S 2:2"}],
+               stderr_to_stdout: true
+             )
+  end
+
+  test "a healthy endpoint cannot mask stale MCP code", ctx do
+    check = Map.fetch!(ctx.steps, "Verify live MCP catalog")
+    refute Map.has_key?(check, "if")
+    script = check["run"] |> String.replace(~r/\$\{\{ [^}]+ \}\}/, "test")
+
+    stub(ctx.tmp_dir, "ssh", ~S"""
+    echo "$RPC_OUTPUT"
+    exit "$RPC_STATUS"
+    """)
+
+    run = fn output, status ->
+      System.cmd("bash", ["-e", "-c", script],
+        env: [
+          {"PATH", ctx.tmp_dir <> ":" <> System.fetch_env!("PATH")},
+          {"RPC_OUTPUT", output},
+          {"RPC_STATUS", to_string(status)}
+        ],
+        stderr_to_stdout: true
+      )
+    end
+
+    assert {_, 0} = run.("mcp_catalog_verified", 0)
+    assert {_, 1} = run.("stale", 0)
+    assert {_, 1} = run.("mcp_catalog_verified", 1)
   end
 
   test "an older release is rejected", context do
