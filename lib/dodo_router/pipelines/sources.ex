@@ -22,8 +22,7 @@ defmodule DodoRouter.Pipelines.Sources do
         logs
         |> writers()
         |> filtered(filters)
-        |> pages()
-        |> Stream.take(250)
+        |> pages(250, filters["step_id"])
         |> Stream.map(&writer/1)
         |> Stream.reject(&is_nil/1)
         |> Enum.take(limit)
@@ -38,14 +37,14 @@ defmodule DodoRouter.Pipelines.Sources do
         logs
         |> speech()
         |> where([l], l.id in ^pinned_ids and l.session_id in ^sessions)
+        |> details()
         |> Repo.all()
 
       clips =
         logs
         |> speech()
         |> where([l], l.session_id in ^sessions)
-        |> pages()
-        |> Stream.take(500)
+        |> pages(500, nil)
         |> Stream.concat(pinned)
         |> Stream.uniq_by(& &1.id)
         |> Stream.map(&clip/1)
@@ -63,6 +62,10 @@ defmodule DodoRouter.Pipelines.Sources do
     else
       {:error, "Use valid source IDs, text filters and a limit of 1–50."}
     end
+  rescue
+    DBConnection.ConnectionError ->
+      {:error,
+       "Traffic search timed out or lost its connection. Try again with a specific router or session."}
   end
 
   def load(scope, router_ids, writer_id, speech_id) do
@@ -70,7 +73,12 @@ defmodule DodoRouter.Pipelines.Sources do
 
     with true <- uuid?(writer_id),
          %{log: log} = w <-
-           logs |> writers() |> where([l], l.id == ^writer_id) |> Repo.one() |> writer(),
+           logs
+           |> writers()
+           |> details()
+           |> where([l], l.id == ^writer_id)
+           |> Repo.one()
+           |> writer(),
          {:ok, clip, relationship} <- selected(logs, log, speech_id) do
       speech = clip && clip.stage
       warnings = w.warnings ++ if(clip, do: clip.warnings, else: [])
@@ -116,6 +124,7 @@ defmodule DodoRouter.Pipelines.Sources do
            logs
            |> speech()
            |> where([l], l.id == ^id and l.session_id == ^log.session_id)
+           |> details()
            |> Repo.one()
            |> clip() do
       {:ok, clip, relationship(log, audio)}
@@ -148,28 +157,34 @@ defmodule DodoRouter.Pipelines.Sources do
       {"router_id", id}, q -> where(q, [l], l.router_id == ^id)
       {"recording_id", id}, q -> where(q, [l], l.recording_id == ^id)
       {"model", model}, q -> where(q, [l], l.final_model == ^model)
-      {"step_id", id}, q -> where(q, [l], fragment("?->-1->>'step_id'", l.attempted_steps) == ^id)
       _, q -> q
     end)
   end
 
-  # Only the final successful attempt identifies the serving connection. Avoid
-  # hydrating provider payloads, key material and earlier failed attempts.
   defp authorized(scope, router_ids) do
     from l in RequestLog,
       join: r in Router,
       on: r.id == l.router_id,
+      where:
+        r.user_id == ^scope.user.id and l.router_id in ^router_ids and l.traffic_type == "proxy" and
+          l.status in ["success", "fallback"] and is_nil(l.replayed_from_id) and
+          is_nil(l.idempotent_replay_of_id) and not is_nil(l.request_body),
+      order_by: [desc: l.inserted_at, desc: l.id]
+  end
+
+  # Only inspect large JSON payloads after the database has returned a bounded
+  # list of IDs. A LIMIT on the joined query still parses attempts across history.
+  defp details(query) do
+    from [l, r] in query,
       join: k in ProviderKey,
       on:
         k.user_id == r.user_id and
           fragment("?::text = ?->-1->>'provider_key_id'", k.id, l.attempted_steps),
       where:
-        r.user_id == ^scope.user.id and l.router_id in ^router_ids and l.traffic_type == "proxy" and
-          l.status in ["success", "fallback"] and is_nil(l.replayed_from_id) and
-          is_nil(l.idempotent_replay_of_id) and
-          fragment("?->-1->>'status' = 'success'", l.attempted_steps) and
-          fragment("octet_length(?) <= 262144", l.request_body),
-      order_by: [desc: l.inserted_at, desc: l.id],
+        fragment("?->-1->>'status' = 'success'", l.attempted_steps) and
+          fragment("octet_length(?) <= 262144", l.request_body) and
+          ((l.call_type == "speech" and k.provider_slug == "elevenlabs") or
+             (l.call_type == "completion" and k.provider_slug != "elevenlabs")),
       select: %{
         id: l.id,
         request_id: l.request_id,
@@ -191,41 +206,24 @@ defmodule DodoRouter.Pipelines.Sources do
       }
   end
 
-  defp writers(q),
-    do: where(q, [l, _, k], l.call_type == "completion" and k.provider_slug != "elevenlabs")
+  defp writers(q), do: where(q, [l], l.call_type == "completion")
 
-  defp speech(q),
-    do:
-      where(
-        q,
-        [l, _, k],
-        l.call_type == "speech" and l.final_provider == "elevenlabs" and
-          k.provider_slug == "elevenlabs"
-      )
+  defp speech(q), do: where(q, [l], l.call_type == "speech" and l.final_provider == "elevenlabs")
 
-  defp pages(query) do
-    Stream.unfold(query, fn
-      nil ->
-        nil
+  defp pages(query, count, step_id) do
+    details = details(query)
 
-      q ->
-        rows = Repo.all(limit(q, 50))
+    details =
+      if step_id,
+        do: where(details, [l], fragment("?->-1->>'step_id'", l.attempted_steps) == ^step_id),
+        else: details
 
-        next =
-          if length(rows) == 50 do
-            last = List.last(rows)
-
-            where(
-              q,
-              [l],
-              l.inserted_at < ^last.inserted_at or
-                (l.inserted_at == ^last.inserted_at and l.id < ^last.id)
-            )
-          end
-
-        {rows, next}
-    end)
-    |> Stream.flat_map(& &1)
+    query
+    |> select([l], l.id)
+    |> limit(^count)
+    |> Repo.all()
+    |> Stream.chunk_every(50)
+    |> Stream.flat_map(fn ids -> Repo.all(where(details, [l], l.id in ^ids)) end)
   end
 
   defp summary(w, clips, saved) do

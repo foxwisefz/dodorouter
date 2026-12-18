@@ -82,6 +82,34 @@ defmodule DodoRouter.Pipelines.SourcesTest do
     })
   end
 
+  test "caps recent writer candidates before processing attempts and still loads explicit older IDs",
+       c do
+    rows =
+      for i <- 1..250 do
+        %{
+          id: Ecto.UUID.generate(),
+          request_id: Ecto.UUID.generate(),
+          router_id: c.writer.router_id,
+          inserted_at: DateTime.add(c.writer.inserted_at, i, :second),
+          call_type: "completion",
+          traffic_type: "proxy",
+          status: "success",
+          final_provider: "openai",
+          final_model: "writer",
+          request_body: "{}",
+          attempted_steps: []
+        }
+      end
+
+    Repo.insert_all(RequestLog, rows)
+    assert {:ok, []} = Sources.discover(c.scope, c.ids, %{})
+
+    assert {:ok, [%{"id" => id}]} =
+             Sources.discover(c.scope, c.ids, %{"log_ids" => [c.writer.id]})
+
+    assert id == c.writer.id
+  end
+
   test "client effort and token limits take precedence over routing defaults", c do
     body =
       Jason.encode!(%{

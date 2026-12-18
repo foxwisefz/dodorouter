@@ -207,7 +207,7 @@ defmodule DodoRouter.Pipelines.Tools do
 
   @tools [
     {"list_pipeline_sources", "Find real requests for a comparison",
-     "Scan the latest 250 matching writer logs and 500 related speech logs for eligible prompts and up to ten ElevenLabs suggestions per writer. Inspect same_session matches before pairing. Use returned IDs in trial_from_traffic.",
+     "Scan the latest 250 matching writer logs and 500 related speech logs for eligible prompts and up to ten ElevenLabs suggestions per writer. Step and connection checks happen within those windows. Inspect same_session matches before pairing. Use returned IDs in trial_from_traffic.",
      @results, @filters, []},
     {"trial_from_traffic", "Compare writers on captured requests",
      "Estimate without provider calls, save a draft, or run a paid blind comparison on real prompts with optional narration. Save and run also require evals:write. Reuse a trial via experiment_id. Poll get_pipeline_results. Production routing stays unchanged.",
