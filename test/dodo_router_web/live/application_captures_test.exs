@@ -10,8 +10,57 @@ defmodule DodoRouterWeb.ApplicationCapturesTest do
     {route, _} = RoutersFixtures.router_fixture(user)
     {other, _} = RoutersFixtures.router_fixture(user)
     {:ok, app} = Applications.save(scope, nil, "Walkbot", [route.id])
-    {:ok, v, _} = live(conn, "/applications/#{app.id}/conversations?filter=captures")
+    {:ok, v, _} = live(conn, "/applications/#{app.id}/collections?filter=captures")
     %{scope: scope, route: route, other: other, app: app, v: v}
+  end
+
+  test "collections provide one home for selecting conversations and capturing requests", c do
+    {:ok, directory, _} = live(c.conn, ~p"/applications/#{c.app.id}/conversations")
+    refute has_element?(directory, "#view-captures")
+
+    assert has_element?(
+             directory,
+             "#open-collections[href='/applications/#{c.app.id}/collections']"
+           )
+
+    {:ok, collections, _} = live(c.conn, ~p"/applications/#{c.app.id}/collections")
+    assert has_element?(collections, "#save-collection")
+    collections |> element("#open-captures") |> render_click()
+    assert_patch(collections, ~p"/applications/#{c.app.id}/collections?filter=captures")
+    assert has_element?(collections, "#start-capture")
+    refute has_element?(collections, "#save-collection")
+    collections |> element("#open-saved") |> render_click()
+    assert has_element?(collections, "#save-collection")
+    render_submit(collections, "start_capture", %{"capture" => %{"route" => c.route.id}})
+    refute Recordings.get_active_recording(c.route)
+  end
+
+  test "legacy conversation filters keep capture search and pagination", c do
+    path = ~p"/applications/#{c.app.id}/conversations?filter=captures&page=2&q=first+scene"
+    assert {:error, {:live_redirect, %{to: destination}}} = live(c.conn, path)
+    assert URI.parse(destination).path == ~p"/applications/#{c.app.id}/collections"
+
+    assert URI.decode_query(URI.parse(destination).query) == %{
+             "filter" => "captures",
+             "page" => "2",
+             "q" => "first scene"
+           }
+  end
+
+  test "history pages keep the search and never include another application's captures", c do
+    for n <- 1..31 do
+      {:ok, _} = Recordings.start_recording(c.route, %{name: "Scene #{n}"})
+    end
+
+    {:ok, _} = Recordings.start_recording(c.other, %{name: "Scene elsewhere"})
+
+    c.v |> form("#app-search", q: "Scene") |> render_submit()
+    refute has_element?(c.v, "#app-captures", "Scene elsewhere")
+    c.v |> element("nav[aria-label='Capture pages'] a", "Older") |> render_click()
+    assert_patch(c.v, ~p"/applications/#{c.app.id}/collections?filter=captures&q=Scene&page=2")
+    assert has_element?(c.v, "#app-captures", "Scene 1")
+    refute has_element?(c.v, "#app-captures", "Scene 31")
+    assert has_element?(c.v, "nav[aria-label='Capture pages'] a", "Newer")
   end
 
   test "capture controls and links stay in the selected application", c do

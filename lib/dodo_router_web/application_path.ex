@@ -72,7 +72,7 @@ defmodule DodoRouterWeb.ApplicationPath do
         ~p"/applications/#{app.id}/costs/details?#{options}"
 
       "recordings" ->
-        ~p"/applications/#{app.id}/conversations?#{Map.put(query, "filter", "captures")}"
+        ~p"/applications/#{app.id}/collections?#{Map.put(query, "filter", "captures")}"
 
       "conversations" ->
         ~p"/applications/#{app.id}/conversations?#{query}"

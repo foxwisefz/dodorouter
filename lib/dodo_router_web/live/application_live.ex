@@ -1,6 +1,6 @@
 defmodule DodoRouterWeb.ApplicationLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Applications, Recordings, Routers, Traces.Conversations}
+  alias DodoRouter.{Applications, Routers, Traces.Conversations}
 
   alias DodoRouter.Applications.Investigation
   alias DodoRouterWeb.InvestigationComponents
@@ -101,6 +101,17 @@ defmodule DodoRouterWeb.ApplicationLive do
   end
 
   @impl true
+  def handle_params(
+        %{"filter" => "captures"} = params,
+        _,
+        %{assigns: %{live_action: :conversations}} = socket
+      ) do
+    destination =
+      DodoRouterWeb.ApplicationPath.destination(socket.assigns.app, params, "recordings")
+
+    {:noreply, push_navigate(socket, to: destination, replace: true)}
+  end
+
   def handle_params(params, _, socket) do
     %{current_scope: scope, ids: ids, live_action: action} = socket.assigns
 
@@ -136,7 +147,7 @@ defmodule DodoRouterWeb.ApplicationLive do
             end
 
           view =
-            if params["filter"] in ["captures" | Conversations.filters()],
+            if params["filter"] in Conversations.filters(),
               do: params["filter"],
               else: "all"
 
@@ -151,15 +162,11 @@ defmodule DodoRouterWeb.ApplicationLive do
               previews: previews
             )
 
-          if view == "captures" do
-            load_captures(socket)
-          else
-            rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20, view)
+          rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20, view)
 
-            socket
-            |> assign(more: length(rows) > 20)
-            |> show_rows(scope, ids, Enum.take(rows, 20), previews)
-          end
+          socket
+          |> assign(more: length(rows) > 20)
+          |> show_rows(scope, ids, Enum.take(rows, 20), previews)
 
         :overview ->
           overview(socket, scope, ids, params)
@@ -258,91 +265,6 @@ defmodule DodoRouterWeb.ApplicationLive do
      push_patch(socket,
        to: directory(socket.assigns.app, q, 1, socket.assigns.view, socket.assigns.previews)
      )}
-  end
-
-  def handle_event(
-        "start_capture",
-        %{"capture" => %{"route" => id} = attrs},
-        %{assigns: %{live_action: :conversations, view: "captures"}} = socket
-      ) do
-    %{current_scope: scope, app: app} = socket.assigns
-
-    with %{routers: routes} <- Applications.get(scope, app.id),
-         %{} = route <- Enum.find(routes, &(&1.id == id)),
-         name when is_binary(name) <- Map.get(attrs, "name", ""),
-         nil <- Recordings.get_active_recording(route),
-         {:ok, _} <- Recordings.start_recording(route, %{name: String.trim(name)}) do
-      {:noreply,
-       socket |> put_flash(:info, "Capture started on #{route.name}.") |> load_captures()}
-    else
-      _ ->
-        {:noreply,
-         socket
-         |> put_flash(:error, "Could not start capture. Check the route and active captures.")
-         |> load_captures()}
-    end
-  end
-
-  def handle_event(
-        "stop_capture",
-        %{"id" => id},
-        %{assigns: %{live_action: :conversations, view: "captures"}} = socket
-      ) do
-    %{current_scope: scope, app: app} = socket.assigns
-
-    with %{routers: routes} <- Applications.get(scope, app.id),
-         %{status: "recording"} = capture <- Recordings.get_recording(scope.user, id),
-         true <- Enum.any?(routes, &(&1.id == capture.router_id)),
-         {:ok, _} <- Recordings.stop_recording(capture) do
-      {:noreply, socket |> put_flash(:info, "Capture stopped.") |> load_captures()}
-    else
-      _ ->
-        {:noreply,
-         socket |> put_flash(:error, "This capture is no longer available.") |> load_captures()}
-    end
-  end
-
-  def handle_event(event, _, socket) when event in ["start_capture", "stop_capture"],
-    do: {:noreply, socket}
-
-  defp load_captures(socket) do
-    import Ecto.Query, only: [from: 2]
-    %{current_scope: scope, app: app, q: q, page: page} = socket.assigns
-
-    case Applications.get(scope, app.id) do
-      nil ->
-        redirect(socket, to: ~p"/applications")
-
-      current ->
-        ids = Enum.map(current.routers, & &1.id)
-
-        active =
-          DodoRouter.Repo.all(
-            from c in Recordings.Recording,
-              where: c.router_id in ^ids and c.status == "recording",
-              select: {c.router_id, c}
-          )
-          |> Map.new()
-
-        available = for route <- current.routers, !active[route.id], do: {route.name, route.id}
-        rows = DodoRouter.WorkspaceActivity.captures(scope, ids, q, page)
-        counts = Recordings.log_counts(Enum.map(rows, & &1.id))
-
-        socket
-        |> assign(
-          app: current,
-          ids: ids,
-          more: length(rows) > 30,
-          active: active,
-          available_routes: available,
-          capture_form: to_form(%{"name" => ""}, as: :capture)
-        )
-        |> stream(
-          :captures,
-          Enum.take(rows, 30) |> Enum.map(&Map.put(&1, :requests, Map.get(counts, &1.id, 0))),
-          reset: true
-        )
-    end
   end
 
   defp query(q, page, view, previews) do
@@ -638,7 +560,19 @@ defmodule DodoRouterWeb.ApplicationLive do
                 </details>
                 <h1 class="text-3xl font-semibold tracking-tight break-all">{@app.name}</h1>
               </div>
-              <.link navigate={~p"/applications/#{@app.id}/edit"} class="btn btn-outline btn-sm">
+              <.link
+                :if={@live_action == :experiments and @ids != []}
+                id="new-experiment"
+                navigate={~p"/experiments/pipelines/from-traffic?application_id=#{@app.id}"}
+                class="btn btn-primary"
+              >
+                <.icon name="hero-plus" class="size-4" /> New experiment
+              </.link>
+              <.link
+                :if={@live_action != :experiments}
+                navigate={~p"/applications/#{@app.id}/edit"}
+                class="btn btn-outline btn-sm"
+              >
                 Edit application
               </.link>
             </div>
@@ -760,10 +694,6 @@ defmodule DodoRouterWeb.ApplicationLive do
                   </div>
                 </div>
               </div>
-              <DodoRouterWeb.ExperimentGoals.chooser
-                :if={@live_action == :experiments && @history_page == 1}
-                application_id={@app.id}
-              />
               <DodoRouterWeb.ExperimentHistory.history
                 :if={@live_action == :experiments}
                 app={@app}
@@ -777,7 +707,7 @@ defmodule DodoRouterWeb.ApplicationLive do
               >
                 <div class="flex flex-wrap gap-3 items-center justify-between">
                   <h2 class="text-lg font-semibold">
-                    {if @view == "captures", do: "Captures", else: "Recent conversations"}
+                    Recent conversations
                   </h2>
                   <.link
                     :if={@live_action == :overview}
@@ -795,11 +725,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                   >
                     <.input
                       field={@search[:q]}
-                      placeholder={
-                        if @view == "captures",
-                          do: "Name, route or capture ID",
-                          else: "Name, route or session ID"
-                      }
+                      placeholder="Name, route or session ID"
                       aria-label="Search conversations"
                     />
                     <button class="btn">Find</button>
@@ -813,8 +739,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                         {"errors", "Errors"},
                         {"interruptions", "Interruptions"},
                         {"playback", "Playback"},
-                        {"multiple_routers", "Multiple routes"},
-                        {"captures", "Captures"}
+                        {"multiple_routers", "Multiple routes"}
                       ]
                     }
                     id={"view-"<>key}
@@ -827,7 +752,6 @@ defmodule DodoRouterWeb.ApplicationLive do
                     {label}
                   </.link>
                   <.link
-                    :if={@view != "captures"}
                     id="toggle-excerpts"
                     class="btn btn-sm btn-ghost ml-auto"
                     patch={directory(@app, @q, @page, @view, !@previews)}
@@ -845,89 +769,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                   </details>
                   <span id="request-copy-result"></span>
                 </div>
-                <div :if={@view == "captures"}>
-                  <div class="my-4 rounded-xl bg-base-200/60 p-4 space-y-3">
-                    <p class="text-sm text-base-content/70">
-                      Capture all requests on one route until you stop it. Shared routes include traffic from every application using them.
-                    </p>
-                    <div
-                      :for={r <- @app.routers}
-                      :if={@active[r.id]}
-                      class="flex items-center gap-3 flex-wrap"
-                    >
-                      <% capture = @active[r.id] %>
-                      <span class="size-2 rounded-full bg-error"></span>
-                      <span class="grow text-sm">
-                        {r.name} · {capture.name || "Capturing requests"}
-                      </span>
-                      <button
-                        id={"stop-capture-"<>capture.id}
-                        class="btn btn-sm"
-                        phx-click="stop_capture"
-                        phx-value-id={capture.id}
-                        phx-disable-with="Stopping…"
-                      >
-                        Stop capture
-                      </button>
-                    </div>
-                    <.form
-                      :if={@available_routes != []}
-                      id="start-capture"
-                      for={@capture_form}
-                      phx-submit="start_capture"
-                      class="flex items-end flex-wrap gap-3"
-                    >
-                      <.input
-                        field={@capture_form[:route]}
-                        type="select"
-                        label="Route"
-                        options={@available_routes}
-                        required
-                      />
-                      <.input
-                        field={@capture_form[:name]}
-                        label="Capture name (optional)"
-                        maxlength="255"
-                      />
-                      <button class="btn btn-primary" phx-disable-with="Starting…">
-                        Start capture
-                      </button>
-                    </.form>
-                  </div>
-                  <div id="app-captures" phx-update="stream">
-                    <p id="no-captures" class="hidden only:block py-4">No matching captures.</p>
-                    <div
-                      :for={{dom, row} <- @streams.captures}
-                      id={dom}
-                      class="flex flex-wrap items-center gap-3 py-3 border-b border-base-300"
-                    >
-                      <.link
-                        data-entry-id={row.id}
-                        navigate={
-                          ~p"/logs?#{[application_id: @app.id, router_id: row.router_id, recording_id: row.id]}"
-                        }
-                        class="grow min-w-0 hover:text-primary"
-                      >
-                        <p class="font-medium break-all">{row.name || row.id}</p>
-                        <p class="text-sm text-base-content/70">
-                          {row.router} · {pluralize(row.requests, "request")} · {row.status} ·
-                          <.local_time id={dom<>"-time"} datetime={row.at} format="datetime" />
-                        </p>
-                      </.link>
-                      <.link
-                        :if={row.status == "stopped"}
-                        class="btn btn-sm btn-ghost"
-                        navigate={
-                          ~p"/routers/#{row.router_id}/recordings/#{row.id}/evals/new?#{[application_id: @app.id]}"
-                        }
-                      >
-                        Score responses
-                      </.link>
-                    </div>
-                  </div>
-                </div>
                 <div
-                  :if={@view != "captures"}
                   id="app-conversations"
                   class="cv-directory"
                   phx-update="stream"

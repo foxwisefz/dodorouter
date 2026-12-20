@@ -94,6 +94,8 @@ Discovery scans up to 250 matching writer logs and 500 related speech logs. Step
 
 ## Run a blind pipeline comparison
 
+Use MCP to author custom stage definitions. The dashboard’s **New experiment** starts from recorded traffic. Return the private review URL for listening and scoring. The owner can reopen the result from **Experiments → History**. In the dashboard, scored evaluations are called **Automated review**, and recordings are **Request captures** under **Saved collections**.
+
 Use `list_eval_targets` for writer connection IDs and `list_pipeline_experiments` for saved experiments and ElevenLabs `speech_connections`. Never pass secrets. Pipeline stages use their own settings and leave production routing unchanged.
 
 For six samples, replace the placeholder IDs in this input to `run_pipeline_experiment`. The same input to `estimate_pipeline_cost` previews the maximum estimated list cost without provider calls. `create_pipeline_experiment` saves a draft. Use a router slug if the grant includes several routers.

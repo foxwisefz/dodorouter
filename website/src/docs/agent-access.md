@@ -8,6 +8,8 @@ order: 17
 
 # Agent access over MCP
 
+The dashboard groups automated reviews, blind comparisons and replays under **Experiments**. The API keeps its existing tool names. Create custom stage definitions through MCP and open the returned private review URL. [Compare experiences](/docs/pipeline-experiments/) covers both dashboard and agent workflows.
+
 Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up a session's spend or benchmark a candidate model on your traffic. The server is at `/mcp` on your DodoRouter instance. Sign in with OAuth and choose the permissions the agent can use. To send the coding client's own model calls through DodoRouter, configure its proxy connection separately. [Coding client integrations](/docs/integrations/).
 
 ## Connect an agent

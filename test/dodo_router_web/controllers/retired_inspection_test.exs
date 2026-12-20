@@ -21,7 +21,7 @@ defmodule DodoRouterWeb.RetiredInspectionTest do
              "/applications/#{c.app.id}/conversations?previews=off"
 
     assert redirected_to(get(c.conn, base <> "/recordings")) ==
-             "/applications/#{c.app.id}/conversations?filter=captures"
+             "/applications/#{c.app.id}/collections?filter=captures"
   end
 
   test "old details point to the scoped timeline or capture search", c do

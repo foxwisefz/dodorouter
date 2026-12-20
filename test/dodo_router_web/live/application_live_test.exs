@@ -99,7 +99,7 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
           {"/dashboard", "/costs/details?router_id=#{c.a.id}"},
           {"/evals", "/experiments"},
           {"/conversations", "/conversations"},
-          {"/recordings", "/conversations?filter=captures"}
+          {"/recordings", "/collections?filter=captures"}
         ] do
       assert redirected_to(get(c.conn, path <> "?router_id=" <> c.a.id)) ==
                "/applications/#{app.id}" <> suffix

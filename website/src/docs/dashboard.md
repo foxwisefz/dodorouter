@@ -17,7 +17,7 @@ One application represents one product. A voice assistant might have Conversatio
 
 - **Overview** shows completed production requests over the last 24 hours alongside the previous day's volume. Each bar opens one hour of requests. Direct successes and requests recovered by fallback both count as successes. Choose **Investigate** to [follow an incident into a conversation](/docs/investigate/#start-with-an-incident). Recent conversations and an optional writing comparison appear below production health.
 - **Conversations** groups related requests and events by exact session ID across the selected routers. Send a unique conversation ID on each participating route. Use parent or cause IDs for links and application events for playback evidence. Open a timeline, download its trace or compare the captured session.
-- **Experiments** brings together saved comparisons, scored evaluations and conversation experiments from the application’s routes. Historical results stay at their original URLs. Choose Speed, Quality, Cost, Model or Custom to start a comparison.
+- **Experiments** brings together saved comparisons, scored evaluations and conversation experiments from the application’s routes. Historical results stay at their original URLs. Choose **New experiment** to start a blind review. Open **Change review method** for automated scoring or a replay of selected requests. Saved results share navigation back to Experiments and links to the decision and evidence when available.
 - **Routing** shows your [application URL](/docs/api/application-routes/) and named routes. Choose **Add route** to add one, **Try it** to test a model, or **Review routing** to configure the primary model and optional fallbacks.
 - **Costs** shows estimated production spend by router for 24 hours and how many requests have pricing. Playground activity and replays are excluded. Conversation totals cover the displayed session and can span a longer period.
 
@@ -115,7 +115,7 @@ For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation
 
 ## Sessions & Recordings
 
-**Conversations** combines related activity across the application’s routes by session ID. **Captures** searches existing recording windows and lets you start or stop a capture on a selected route. **Saved collections** bookmarks individual conversations.
+**Conversations** combines related activity across the application’s routes by session ID. **Saved collections** holds bookmarked conversations and **Request captures**, where you can find recording windows or start and stop a capture on a selected route.
 
 Open a conversation to inspect its cross-route timeline. Old route-specific session links open this timeline. If the route belongs to several applications, choose the application first. For the original per-route request totals and token attribution, use [MCP](/docs/agent-access/) with `get_session`.
 
@@ -141,13 +141,13 @@ When saved output matches reported playback segments, use **Device reconstructio
 
 The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. For live application searches across Gemini Live and GPT Realtime, use [continuous replay via MCP or Elixir](/docs/conversation-replay/#continuous-replay-with-live-tools). [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
 
-Open **Experiments** to [compare models](/docs/evaluations/) on individual requests or [compare experiences](/docs/pipeline-experiments/) across writing and narration. **Saved** includes timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+Open a timeline and choose **Compare conversations** to [line up two conversations](/docs/comparison/) from the same application. Compare external simulations using **Compare files or try an example**. Choose **Experiments → New experiment → Change review method → Replay selected requests** to test a new model on up to ten requests.
 
 <a id="inspect-a-single-router"></a>
 
 ### Capture a workload
 
-Open **Conversations → Captures**. Choose a route, optionally name the capture and select **Start capture**. Run the workload, then choose **Stop capture**. Select the capture to open request search filtered to its ID. Old recording links lead to the same filtered view. Choose **Score responses** on a stopped capture or **Create scored comparison** from its request list.
+Open **Conversations → Saved collections → Request captures**. Choose a route, optionally name the capture and select **Start capture**. Run the workload, then choose **Stop capture**. Select the capture to open request search filtered to its ID. Old recording links lead to the same filtered view. Choose **Score responses** on a stopped capture or from its request list.
 
 The [Recordings API](/docs/api/recordings/) still controls capture windows. Agents can call `get_recording` for totals and `list_logs` with `recording_id` to inspect the captured requests.
 
@@ -155,17 +155,21 @@ If a session's cache use changes, open the first diverging request and check **C
 
 ## Comparing experiences
 
-**Experiments → Changes worth testing** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
+**Experiments → Worth trying** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
 
 From **Overview → Investigate**, choose **Try a change** on a linked request to open the conversation’s replay options. Choose a voice trial there or compare the writing and speech requests from that conversation. A failed request alone may have no replayable writing example.
 
 **Ready for blind review** surfaces up to three recent unfinished reviews, even when newer experiments have pushed them off the first history page. A scenario is eligible when every sample has completed with audio or text. History includes running experiments, drafts, finished reviews, scored comparisons and replays. Reopen a comparison to continue voting or reveal the results.
 
-Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
+Use [MCP to create a custom comparison](/docs/pipeline-experiments/#three-writers-two-casts-six-samples) with several writers and voice configurations. Open the review link to listen blind, reveal the results and inspect timing, queue waits and cost. Repeating a saved run creates a separate experiment.
 
-Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
+Choose **[New experiment](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
 
-### Scored comparisons
+### Reading a result
+
+Use **Decision** to return to the result summary and **Evidence** to inspect individual responses or runs. A replay reports its measured timing change. Blind comparisons from traffic use paired preferences. Custom experiments show personal ratings out of five after reveal. Automated reviews use judge averages out of 100 for the selected batch. Incomplete scores and ties are called out separately. A high score alone does not establish that a candidate will improve production.
+
+### Automated review
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
 

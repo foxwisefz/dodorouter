@@ -6,73 +6,42 @@ defmodule DodoRouterWeb.PipelineLiveTest do
   alias DodoRouter.Pipelines.{Experiment, Run}
   setup :register_and_log_in_user
 
-  test "custom experiment starts with the six-way template and limits the connection list to its owner",
-       %{conn: conn, user: user} do
-    {router, _} = RoutersFixtures.router_fixture(user)
-    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
-    tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
-    other = ProvidersFixtures.provider_key_fixture(DodoRouter.AccountsFixtures.user_fixture())
+  test "one experiment entry point preserves application context and retires the JSON builder",
+       c do
+    {router, _} = RoutersFixtures.router_fixture(c.user)
+    {:ok, app} = DodoRouter.Applications.save(c.scope, nil, "Stories", [router.id])
+    {:ok, home, _} = live(c.conn, ~p"/applications/#{app.id}/experiments")
+    render_async(home, 5000)
+    refute has_element?(home, "#experiment-goals")
+    refute has_element?(home, "#open-pipelines")
+    assert has_element?(home, "#new-experiment", "New experiment")
 
-    {:ok, app} =
-      DodoRouter.Applications.save(
-        DodoRouter.AccountsFixtures.user_scope_fixture(user),
-        nil,
-        "Story",
-        [router.id]
-      )
+    {:ok, editor, _} =
+      home |> element("#new-experiment") |> render_click() |> follow_redirect(c.conn)
 
-    {:ok, home, _} = live(conn, ~p"/applications/#{app.id}/experiments")
-
-    for goal <- ~w(speed cost quality model) do
-      assert has_element?(home, "#start-#{goal}[href*='goal=#{goal}']")
-    end
-
-    assert has_element?(home, "#start-custom[href*='manual=1']")
-    assert has_element?(home, "#open-pipelines")
-    assert has_element?(home, "#compare-models", "Compare models")
+    render_async(editor, 5000)
 
     assert has_element?(
-             home,
-             "#compare-experiences[href^='/experiments/pipelines/from-traffic']",
-             "Compare experiences"
+             editor,
+             "#review-automated[href*='application_id=#{app.id}'][href*='review=automated']"
            )
 
-    {:ok, v, _} = live(conn, ~p"/experiments/pipelines?new=1")
-    assert has_element?(v, "#pipeline-story-form option[value='#{key.id}']")
-    assert has_element?(v, "#pipeline-story-form option[value='#{tts.id}']")
-    refute has_element?(v, "#pipeline-story-form option[value='#{other.id}']")
-    assert has_element?(v, "#pipeline-story-form", "6 variations")
-    assert has_element?(v, "#from-traffic[href='/experiments/pipelines/from-traffic']")
+    assert has_element?(
+             editor,
+             "#choose-requests[href*='application_id=#{app.id}'][href*='view=batch']"
+           )
 
-    v
-    |> form("#pipeline-story-form",
-      experiment: %{
-        input: "A lighthouse at night",
-        writer_1: key.id,
-        writer_2: key.id,
-        writer_3: key.id,
-        speech: tts.id,
-        voice: "reader",
-        voice_1: "fox",
-        voice_2: "star"
-      }
-    )
-    |> put_submitter("#pipeline-to-json")
-    |> render_submit()
+    assert has_element?(
+             editor,
+             "#experiment-collections[href*='/applications/#{app.id}/collections']"
+           )
 
-    assert has_element?(v, "#pipeline-json textarea", "A lighthouse at night")
-    assert has_element?(v, "#pipeline-json textarea", "kimi-k3.1-pro")
-    assert has_element?(v, "#pipeline-json textarea", "fox")
+    refute has_element?(editor, "#pipeline-json")
 
-    assert {:error, {:live_redirect, %{to: path}}} =
-             v
-             |> form("#pipeline-json")
-             |> put_submitter("button[value='save']")
-             |> render_submit()
+    assert {:error, {:redirect, %{to: new}}} =
+             live(c.conn, ~p"/experiments/pipelines?new=1&application_id=#{app.id}")
 
-    {:ok, draft, _} = live(conn, path)
-    assert has_element?(draft, "#pipeline-rerun", "Run draft")
-    assert has_element?(draft, "#pipeline-reveal", "Review setup")
+    assert new == ~p"/experiments/pipelines/from-traffic?application_id=#{app.id}"
   end
 
   test "traffic is scoped by session and an explicit connection is required", %{
@@ -192,16 +161,19 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     {:ok, v, _} = live(conn, ~p"/experiments/pipelines/from-traffic?session_id=lunchbox")
     render_async(v, 5000)
 
-    assert {:error, {:live_redirect, %{to: advanced}}} =
-             v |> element("#choose-manually") |> render_click()
+    v
+    |> form("#experience-form", plan: %{model: "studio-new", max_cost_usd: "3"})
+    |> render_change()
 
-    {:ok, v, _} = live(conn, advanced)
+    v |> element("#choose-manually") |> render_click()
+    assert has_element?(v, "#candidate_1_model[value='studio-new']")
+    assert has_element?(v, "#study_max_cost_usd[value='3']")
+    refute has_element?(v, "#experience-form")
     assert has_element?(v, "#study-inputs", "Write about a lunchbox")
     refute has_element?(v, "#study-inputs", "Write about a lighthouse")
     assert has_element?(v, "#study-inputs", "studio-control")
     assert has_element?(v, "#study-form option[value='#{key.id}']")
     refute has_element?(v, "#study-form option[value='#{other.id}']")
-    v |> element("#study-inputs button") |> render_click()
     assert has_element?(v, "#study-count", "2 runs")
     assert has_element?(v, ".study-case option[value='#{clip.id}']", "Same session only")
     refute has_element?(v, ".study-case option[value='#{clip.id}'][selected]")
@@ -306,12 +278,15 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     refute has_element?(v, "#pipeline-copy")
   end
 
-  test "invalid JSON keeps the editor open", %{conn: conn, user: user} do
-    RoutersFixtures.router_fixture(user)
-    {:ok, v, _} = live(conn, ~p"/experiments/pipelines?new=1")
-    v |> element("#pipeline-custom") |> render_click()
-    v |> form("#pipeline-json", experiment: %{definition: "{"}) |> render_submit()
-    assert has_element?(v, "#pipeline-error", "JSON")
+  test "legacy manual setup remains scoped and editable", c do
+    {r, _} = RoutersFixtures.router_fixture(c.user)
+    {:ok, app} = DodoRouter.Applications.save(c.scope, nil, "Story", [r.id])
+
+    {:ok, v, _} =
+      live(c.conn, ~p"/experiments/pipelines/from-traffic?manual=1&application_id=#{app.id}")
+
+    assert has_element?(v, "#study-form")
+    refute has_element?(v, "#pipeline-json")
   end
 
   defp review_fixture(user) do
@@ -362,7 +337,8 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     assert other |> get(path) |> response(404) == ""
   end
 
-  test "listen and rate blind, then reveal the model and edit a copy", %{conn: conn, user: user} do
+  test "custom results retain blind review and read-only setup, and copy bookmarks return to results",
+       %{conn: conn, user: user} do
     {exp, run, key} = review_fixture(user)
     {:ok, v, html} = live(conn, ~p"/experiments/pipelines/#{exp.id}")
     refute html =~ "Hidden writer"
@@ -380,9 +356,15 @@ defmodule DodoRouterWeb.PipelineLiveTest do
 
     v |> element("#pipeline-reveal") |> render_click()
     assert has_element?(v, "#candidate-#{run.id}", "Hidden writer")
-    assert has_element?(v, "#pipeline-copy")
-    {:ok, copy, _} = live(conn, ~p"/experiments/pipelines?#{[copy: exp.id]}")
-    assert has_element?(copy, "#pipeline-json textarea", "Write a story about a lighthouse.")
+    assert has_element?(v, "#experiment-decision-header")
+    assert has_element?(v, "#pipeline-timing [data-experiment-verdict]", "No comparison yet")
+    refute has_element?(v, "#pipeline-copy")
+    assert has_element?(v, "#experiment-definition", "Write a story about a lighthouse.")
+
+    assert {:error, {:redirect, %{to: to}}} =
+             live(conn, ~p"/experiments/pipelines?#{[copy: exp.id]}")
+
+    assert to == ~p"/experiments/pipelines/#{exp.id}"
   end
 
   test "reveal separates sentence, first PCM, both queues and estimated playback gaps", %{

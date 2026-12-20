@@ -26,7 +26,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
     }
 
     socket
-    |> assign(planner: state, page_title: "Compare experiences")
+    |> assign(planner: state, page_title: "New experiment")
     |> start_async(:journeys, fn ->
       with {:ok, paths} <- Experiences.discover(scope, ids, filters) do
         voices =
@@ -106,6 +106,39 @@ defmodule DodoRouterWeb.ExperiencePlan do
     )
   end
 
+  # Copy only in-memory choices. The detailed controls reload owned inputs
+  # and require a fresh estimate. No prompts or connection IDs go in the URL.
+  def selection(%{proposal: %{d: definition}}), do: definition
+  def selection(%{path: nil}), do: %{}
+
+  def selection(%{path: path, params: p}) do
+    opts = options(p)
+
+    case Experiences.plan(path, opts) do
+      {:ok, definition} ->
+        definition
+
+      {:error, _} ->
+        count =
+          case opts["count"] do
+            n when n in 1..20 -> n
+            _ -> 1
+          end
+
+        candidate =
+          Map.take(opts, ~w(model reasoning_effort))
+          |> Map.put("provider_key_id", path["provider_key_id"])
+
+        Map.take(opts, ~w(voice_log_id max_cost_usd seconds))
+        |> Map.merge(%{
+          "cases" =>
+            Enum.take(path["cases"], count)
+            |> Enum.map(&Map.take(&1, ~w(writer_log_id speech_log_id))),
+          "candidates" => [candidate]
+        })
+    end
+  end
+
   def change(socket, action, payload) do
     a = socket.assigns
     state = a.planner
@@ -142,14 +175,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
         state = %{state | params: params, proposal: nil}
 
-        opts =
-          params
-          |> Map.reject(fn {k, v} -> k == "voice_log_id" and v == "" end)
-          |> Map.new(fn
-            {k, n} when k in ~w(count seconds max_cost_usd) -> {k, number(n)}
-            {"reasoning_effort", ""} -> {"reasoning_effort", nil}
-            other -> other
-          end)
+        opts = options(params)
 
         with {:ok, d} <- Experiences.plan(state.path, opts),
              {:ok, price} <- Trials.submit(a.current_scope, a.ids, d, "estimate") do
@@ -175,6 +201,16 @@ defmodule DodoRouterWeb.ExperiencePlan do
       _ ->
         socket
     end
+  end
+
+  defp options(params) do
+    params
+    |> Map.reject(fn {k, v} -> k == "voice_log_id" and v == "" end)
+    |> Map.new(fn
+      {k, n} when k in ~w(count seconds max_cost_usd) -> {k, number(n)}
+      {"reasoning_effort", ""} -> {"reasoning_effort", nil}
+      other -> other
+    end)
   end
 
   defp levels(models, model), do: elem(List.keyfind(models, model, 0, {model, []}), 1)
@@ -277,13 +313,16 @@ defmodule DodoRouterWeb.ExperiencePlan do
           <.input field={@filter[:session_id]} placeholder="Any session" aria-label="Session ID" />
           <button class="btn btn-sm btn-ghost" type="submit">Find traffic</button>
         </.form>
-        <.link
+        <button
+          :if={@plan.paths != nil}
+          type="button"
           id="choose-manually"
-          class="link link-hover text-sm text-primary"
-          navigate={~p"/experiments/pipelines/from-traffic?#{Map.put(@plan.filters, "manual", "1")}"}
+          phx-click="plan-customize"
+          class="btn btn-sm btn-ghost text-primary"
         >
-          Choose requests manually <.icon name="hero-arrow-up-right" class="size-4" />
-        </.link>
+          <.icon name="hero-adjustments-horizontal" class="size-4" />
+          Customize examples and candidates
+        </button>
       </div>
       <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">{@error}</p>
       <%= cond do %>
@@ -298,12 +337,11 @@ defmodule DodoRouterWeb.ExperiencePlan do
               Try another router or session. A comparison needs a captured text prompt and its original connection.
             </p>
             <.link
-              navigate={
-                ~p"/experiments/pipelines?#{Map.put(Map.take(@plan.filters, ["application_id"]), "new", "1")}"
-              }
+              :if={@app_params["application_id"]}
+              navigate={~p"/applications/#{@app_params["application_id"]}/conversations"}
               class="btn btn-sm"
             >
-              Start with your own prompt
+              Browse conversations
             </.link>
           </section>
         <% true -> %>

@@ -23,7 +23,7 @@ defmodule DodoRouterWeb.CaptureSearchTest do
     assert has_element?(v, "#logs-#{yes.id}")
     refute has_element?(v, "#logs-#{no.id}")
     assert has_element?(v, "#logs-count", "1 request")
-    assert has_element?(v, "a[href='/applications/#{c.app.id}/conversations?filter=captures']")
+    assert has_element?(v, "a[href='/applications/#{c.app.id}/collections?filter=captures']")
 
     assert has_element?(
              v,

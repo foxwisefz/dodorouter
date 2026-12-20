@@ -10,11 +10,19 @@ defmodule DodoRouterWeb.TrafficStudy do
   alias DodoRouter.Routers.RoutingStep
 
   def start(socket, routers, params) do
+    initialize(socket, routers, setup(socket.assigns, params))
+  end
+
+  def customize(socket, routers, seed, filters) do
+    initialize(socket, routers, {:ok, seed, Map.take(filters, ~w(session_id router_id))})
+  end
+
+  defp initialize(socket, routers, setup) do
     a = socket.assigns
     keys = Providers.list_provider_keys(a.current_scope.user)
     writers = Enum.reject(keys, &(&1.provider_slug == "elevenlabs"))
 
-    with {:ok, definition, filters} <- setup(a, params) do
+    with {:ok, definition, filters} <- setup do
       cases = definition["cases"] || []
       candidates = definition["candidates"] || [%{}]
 
@@ -31,7 +39,7 @@ defmodule DodoRouterWeb.TrafficStudy do
 
       socket
       |> assign(
-        page_title: "Compare on real traffic",
+        page_title: "New experiment",
         saved_voice_id: definition["voice_log_id"],
         saved_voice:
           if(definition["voice_log_id"],
@@ -51,7 +59,7 @@ defmodule DodoRouterWeb.TrafficStudy do
     else
       _ ->
         socket
-        |> put_flash(:error, "Study unavailable.")
+        |> put_flash(:error, "Experiment unavailable.")
         |> redirect(to: ~p"/experiments/pipelines")
     end
   end
@@ -551,14 +559,11 @@ defmodule DodoRouterWeb.TrafficStudy do
           <% evidence = row["evidence"] %>
           <% action = evidence["recommendation"] %>
           <% {headline, advice} = decision(action) %>
-          <div class="space-y-1">
-            <p class="text-sm font-semibold text-primary">
-              {row["name"]} · {Enum.join(descriptions(@sources, candidate), " · ")}
-            </p>
-            <h3 class="font-semibold text-2xl tracking-tight">{headline}</h3>
-            <p class="text-sm">{advice}</p>
-          </div>
-
+          <DodoRouterWeb.ExperimentDecision.verdict
+            label={Enum.join([row["name"] | descriptions(@sources, candidate)], " · ")}
+            headline={headline}
+            note={advice}
+          />
           <div class="rounded-xl bg-base-100 p-4">
             <div class="flex items-baseline justify-between flex-wrap gap-2 text-sm">
               <strong>{row["paired"]} of {pluralize(evidence["expected"], "pair")} reviewed</strong>

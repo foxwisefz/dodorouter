@@ -31,13 +31,13 @@ defmodule DodoRouterWeb.ExperimentHistory do
         {label, link} =
           case row.kind do
             "rubric" ->
-              {"Scored comparison", ~p"/evals/#{row.id}?application_id=#{app.id}"}
+              {"Automated review", ~p"/evals/#{row.id}?application_id=#{app.id}"}
 
             "comparison" ->
-              {"Experience", ~p"/experiments/pipelines/#{row.id}?application_id=#{app.id}"}
+              {"Blind review", ~p"/experiments/pipelines/#{row.id}?application_id=#{app.id}"}
 
             "replay" ->
-              {"Replay", ~p"/experiments/#{row.id}?application_id=#{app.id}"}
+              {"Conversation replay", ~p"/experiments/#{row.id}?application_id=#{app.id}"}
           end
 
         summary =
@@ -93,7 +93,7 @@ defmodule DodoRouterWeb.ExperimentHistory do
             </span>
             <div class="grow">
               <strong>{s.reviewed} of {s.ready} reviewed</strong>
-              <span :if={s.total > s.ready} class="text-sm"> ·  {s.total - s.ready} incomplete</span>
+              <span :if={s.total > s.ready} class="text-sm"> ·   {s.total - s.ready} incomplete</span>
               <p class="text-xs text-base-content/65">
                 <.local_time id={dom <> "-time"} datetime={s.at} format="datetime" />
               </p>
@@ -118,7 +118,7 @@ defmodule DodoRouterWeb.ExperimentHistory do
   def history(assigns) do
     ~H"""
     <section class="space-y-4">
-      <h2 class="text-lg font-semibold">Experiment history</h2>
+      <h2 class="text-lg font-semibold">History</h2>
       <div id="app-studies" phx-update="stream" class="divide-y divide-base-300">
         <p class="hidden only:block py-5 text-base-content/65" id="history-empty">
           {if @page == 1,

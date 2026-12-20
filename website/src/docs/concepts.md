@@ -52,7 +52,7 @@ If your client already sends a conversation ID, configure the router's session h
 
 ## Recordings
 
-A recording groups a router's requests by a start and stop time. Use a session to follow one conversation across time. Use a recording to capture a whole workload, including calls from different sessions. Start and stop a capture on the router's **Conversations → Captures** page or through its [Recordings API](/docs/api/recordings/).
+A recording groups a router's requests by a start and stop time. Use a session to follow one conversation across time. Use a recording to capture a whole workload, including calls from different sessions. Start and stop a capture on the application’s **Conversations → Saved collections → Request captures** page or through its [Recordings API](/docs/api/recordings/).
 
 An evaluation can replay a sample from a recording against candidate models. [Compare models on real requests](/docs/evaluations/).
 
