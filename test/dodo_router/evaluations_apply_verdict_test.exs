@@ -3,6 +3,8 @@ defmodule DodoRouter.EvaluationsApplyVerdictTest do
 
   alias DodoRouter.AccountsFixtures
   alias DodoRouter.Evaluations
+  alias DodoRouter.Accounts.Scope
+  alias DodoRouter.Routers.RoutingVersion
   alias DodoRouter.LogsFixtures
   alias DodoRouter.ProvidersFixtures
   alias DodoRouter.Routers
@@ -108,6 +110,10 @@ defmodule DodoRouter.EvaluationsApplyVerdictTest do
     assert reverted.id == step.id
     assert reverted.model == "incumbent-model"
     assert reverted.provider_key_id == incumbent_key.id
+    assert [undo, version] = RoutingVersion.history(Scope.for_user(user), event.router_id)
+    assert undo.source == "rollback"
+    assert undo.source_id == version.id
+    assert RoutingVersion.after_snapshot(undo) == RoutingVersion.before_snapshot(version)
 
     assert [%{reverted_at: %DateTime{}}] = Evaluations.list_applied_changes(evaluation)
     assert {:error, :already_reverted} = Evaluations.revert_verdict(user, event.id)
@@ -115,6 +121,82 @@ defmodule DodoRouter.EvaluationsApplyVerdictTest do
     # Someone else's event is indistinguishable from a missing one.
     other = AccountsFixtures.user_fixture()
     assert {:error, :not_found} = Evaluations.revert_verdict(other, event.id)
+  end
+
+  test "a direct undo keeps the evaluation audit consistent", c do
+    scope = Scope.for_user(c.user)
+
+    {:ok, _, event} =
+      Evaluations.apply_verdict(c.user, c.evaluation, %{
+        "provider_key_id" => c.candidate_key.id,
+        "model" => "B"
+      })
+
+    [version] = RoutingVersion.history(scope, c.router.id)
+    assert version.source == "automated"
+    assert version.source_id == c.evaluation.id
+    assert version.source_run_id == event.id
+
+    assert {:ok, _} =
+             RoutingVersion.publish(
+               scope,
+               RoutingVersion.live(scope, c.router.id),
+               RoutingVersion.before_snapshot(version),
+               source: "rollback",
+               source_id: version.id
+             )
+
+    assert {:error, :already_reverted} = Evaluations.revert_verdict(c.user, event.id)
+  end
+
+  test "legacy events revert only the captured fields and record a new version", c do
+    scope = Scope.for_user(c.user)
+
+    {:ok, step, event} =
+      Evaluations.apply_verdict(c.user, c.evaluation, %{
+        "provider_key_id" => c.candidate_key.id,
+        "model" => "B"
+      })
+
+    [version] = RoutingVersion.history(scope, c.router.id)
+    Repo.delete!(version)
+    {:ok, _} = Routers.update_routing_step(step, %{temperature: 0.3})
+    assert {:ok, restored} = Evaluations.revert_verdict(c.user, event.id)
+    assert restored.temperature == 0.3
+    assert restored.model == c.step.model
+    assert [%{source: "rollback", source_id: nil}] = RoutingVersion.history(scope, c.router.id)
+  end
+
+  test "a retired connection leaves the live configuration and event untouched", c do
+    scope = Scope.for_user(c.user)
+
+    {:ok, _, event} =
+      Evaluations.apply_verdict(c.user, c.evaluation, %{
+        "provider_key_id" => c.candidate_key.id,
+        "model" => "B"
+      })
+
+    Repo.delete!(c.incumbent_key)
+    assert {:error, :invalid_key} = Evaluations.revert_verdict(c.user, event.id)
+    assert [%{model: "B"}] = Routers.list_routing_steps(c.router)
+    assert [_] = RoutingVersion.history(scope, c.router.id)
+    assert [%{reverted_at: nil}] = Evaluations.list_applied_changes(c.evaluation)
+  end
+
+  test "a stale evaluation undo cannot overwrite newer changes", c do
+    scope = Scope.for_user(c.user)
+
+    {:ok, updated, event} =
+      Evaluations.apply_verdict(c.user, c.evaluation, %{
+        "provider_key_id" => c.candidate_key.id,
+        "model" => "B"
+      })
+
+    {:ok, _} = Routers.update_routing_step(updated, %{temperature: 0.7})
+    assert {:error, :stale} = Evaluations.revert_verdict(c.user, event.id)
+    assert [%{model: "B"}] = Routers.list_routing_steps(c.router)
+    assert [_] = RoutingVersion.history(scope, c.router.id)
+    assert [%{reverted_at: nil}] = Evaluations.list_applied_changes(c.evaluation)
   end
 
   test "refuses when no step, or more than one, serves the incumbent", %{
