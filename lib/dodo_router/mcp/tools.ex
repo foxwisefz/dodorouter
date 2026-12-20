@@ -53,9 +53,21 @@ defmodule DodoRouter.MCP.Tools do
       name: "list_routers",
       title: "List routers",
       description:
-        "Every reachable router with its applications (id and name). Routers can be shared. Group by application ID and pass the selected router slug to router tools. Application proxy clients use /a/{application_id} with X-Dodo-Route set to that slug and an application key authorized for that route or its existing router key.",
+        "Every reachable router with its applications (id and name). Pass application_id to list_opportunities for evidence and next steps. Routers can be shared. Group by application ID and pass the selected router slug to router tools. Application proxy clients use /a/{application_id} with X-Dodo-Route set to that slug and an application key authorized for that route or its existing router key.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      name: "list_opportunities",
+      title: "Find improvements for an application",
+      description:
+        "Start here to decide what to investigate or test. Pass application_id from list_routers. Compares recent production failures, recoveries, first-byte wait and list cost with the previous day on reachable routes. With logs:read_bodies and evals:read, also suggests experiments on captured requests. Each opportunity explains the evidence, decision and next_call (tool and arguments) for inspecting logs or estimating a blind trial. An optional impact_call checks a recent routing change. No provider calls or routing changes. Use previous_call for the prior window and trial_id for a related test idea when available.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{"application_id" => %{"type" => "string", "format" => "uuid"}},
+        "required" => ["application_id"]
+      }
     },
     %{
       name: "list_routing_changes",
@@ -883,6 +895,31 @@ defmodule DodoRouter.MCP.Tools do
        reaches_all_routers: principal.all_routers,
        scopes: principal.scopes
      }}
+  end
+
+  defp run("list_opportunities", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+    include_trials = Principal.allows?(principal, ~w(logs:read_bodies evals:read))
+
+    ids = Enum.map(Agents.routers_for(principal.user, principal), & &1.id)
+
+    case DodoRouter.Applications.Opportunities.list(scope, args["application_id"], ids,
+           include_trials: include_trials
+         ) do
+      {:ok, result} ->
+        {:ok, result,
+         %{
+           target_type: "application",
+           target_id: result["application_id"],
+           returned_bodies: false
+         }}
+
+      :error ->
+        {:error, "Choose a reachable application_id from list_routers."}
+
+      {:error, _} = error ->
+        error
+    end
   end
 
   defp run("list_routing_changes", principal, args),

@@ -164,6 +164,89 @@ defmodule DodoRouter.Pipelines.ToolsTest do
     assert {:error, _} = Tools.call(ctx.owner, "trial_from_traffic", %{"action" => "apply"})
   end
 
+  test "opportunities are discoverable, scoped and produce a dry-run estimate on the pinned example",
+       ctx do
+    scope = DodoRouter.Accounts.Scope.for_user(ctx.owner.user)
+
+    {:ok, app} =
+      DodoRouter.Applications.save(scope, nil, "Stories", [ctx.router.id, ctx.speech_router.id])
+
+    args = %{"application_id" => app.id}
+    %{log: log} = traffic(ctx)
+    name = "list_opportunities"
+
+    assert Enum.find(Tools.list(ctx.eval_only), &(&1.name == name)).description =~ "UNAVAILABLE"
+    assert {:denied, _} = Tools.call(ctx.eval_only, name, args)
+    assert {:ok, %{guide: guide}, _} = Tools.call(ctx.reader, "get_guide", %{})
+    assert guide =~ name
+
+    for scopes <- [~w(logs:read), ~w(logs:read evals:read), ~w(logs:read logs:read_bodies)] do
+      limited = %{ctx.reader | scopes: scopes}
+
+      assert {:ok, %{"trial_access" => false, "opportunities" => []}, _} =
+               Tools.call(limited, name, Map.put(args, "include_trials", true))
+    end
+
+    assert {:ok, %{"trial_access" => true, "opportunities" => []}, _} =
+             Tools.call(ctx.other, name, args)
+
+    assert {:ok, %{"trial_access" => true, "opportunities" => [trial | _]} = result, meta} =
+             Tools.call(ctx.reader, name, args)
+
+    assert meta.target_id == app.id
+    refute meta.returned_bodies
+    refute Jason.encode!(result) =~ "Lunchbox train"
+
+    assert %{"tool" => "trial_from_traffic", "arguments" => %{"action" => "estimate"} = params} =
+             trial["next_call"]
+
+    assert [%{"writer_log_id" => writer_id}] = params["cases"]
+    assert writer_id == log.id
+    assert {:ok, %{candidates: 2}, _} = Tools.call(ctx.reader, "trial_from_traffic", params)
+
+    assert {:denied, _} =
+             Tools.call(ctx.reader, "trial_from_traffic", Map.put(params, "action", "run"))
+
+    {:ok, restricted} = DodoRouter.Applications.save(scope, nil, "Private", [ctx.router.id])
+    foreign = Principal.from_oauth(%{scope: ["logs:read"]}, AccountsFixtures.user_fixture())
+    assert {:error, _} = Tools.call(foreign, name, args)
+    assert {:error, _} = Tools.call(ctx.other, name, %{"application_id" => restricted.id})
+
+    for invalid <- [
+          %{},
+          %{"application_id" => "bad"},
+          %{"application_id" => Ecto.UUID.generate()}
+        ] do
+      assert {:error, _} = Tools.call(ctx.reader, name, invalid)
+    end
+  end
+
+  test "logs-only access drills into a measured regression with the suggested arguments", ctx do
+    scope = DodoRouter.Accounts.Scope.for_user(ctx.owner.user)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Signals", [ctx.router.id])
+    p = %{ctx.reader | scopes: ["logs:read"]}
+
+    for hours <- [-25, -1], i <- 1..20 do
+      Repo.insert!(%DodoRouter.Logs.RequestLog{
+        inserted_at: DateTime.add(DateTime.utc_now(), hours, :hour),
+        router_id: ctx.router.id,
+        request_id: Ecto.UUID.generate(),
+        status: if(hours == -1 and i <= 6, do: "error", else: "success"),
+        request_body: "private prompt"
+      })
+    end
+
+    assert {:ok, %{"opportunities" => [%{"kind" => "failure", "next_call" => call}]} = payload, _} =
+             Tools.call(p, "list_opportunities", %{"application_id" => app.id})
+
+    refute Jason.encode!(payload) =~ "private prompt"
+    assert call["tool"] == "list_logs"
+    assert {:ok, %{total: 6}, _} = Tools.call(p, call["tool"], call["arguments"])
+    previous = hd(payload["opportunities"])["previous_call"]
+    assert previous["arguments"]["until"] == call["arguments"]["since"]
+    assert {:ok, %{total: 0}, _} = Tools.call(p, previous["tool"], previous["arguments"])
+  end
+
   defp traffic(ctx) do
     for id <- ["traffic-control", "traffic-candidate"] do
       {:ok, _} =

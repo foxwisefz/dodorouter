@@ -119,6 +119,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
+| `list_opportunities` | Prioritized production signals and suggested blind trials with ready-to-use next calls | `logs:read` (trials also need `logs:read_bodies` and `evals:read`) |
 | `list_routing_changes` | Saved routing changes for authorized application routes, including settings before and after each change | `logs:read` |
 | `get_routing_change_impact` | Compare equal production traffic windows around one change and open the dashboard review | `logs:read` |
 | `list_application_incidents` | Latest eight production incidents across reachable application routers in the last 24 hours | `logs:read` |
@@ -139,6 +140,13 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `retry_eval` | Re-run only the runs that failed | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Send feedback about the agent surface to the DodoRouter team | — |
+
+**What should we improve next?** Choose an application ID from `list_routers` and call `list_opportunities` with `{"application_id":"<id>"}`. Only reachable routes contribute. Shared routes include traffic from every application using them. Discovery makes no paid calls and leaves production unchanged.
+
+1. Read `guidance`, then check each opportunity’s `reason`, `evidence` and `decision`. Share the `url` with the developer. A quiet result can mean sparse traffic. If `trial_access` is false, the token can still investigate production signals.
+2. Invoke `next_call.tool` with `next_call.arguments` unchanged. For a production signal, compare the matching `list_logs` results with `previous_call` for the preceding 24 hours. If `trial_id` is present, find that trial in the same response and check whether the examples fit the problem. When present, use `impact_call` the same way to check the timing of a routing change. Check traffic mix and coverage before attributing a regression.
+3. For a trial, `trial_from_traffic` estimates a blind comparison using pinned requests. Inspect the examples and estimated cost. A cheaper price or shorter reasoning setting is a hypothesis. Only after explicit spending approval, repeat the arguments with `action` set to `run` and an agreed `max_cost_usd`. This requires `evals:write`. Re-estimate if changing the examples or candidates.
+4. Poll `get_pipeline_results`, share the blind review, then use `compare_pipeline_runs` with `reveal: true`. Report paired preferences, cost and wait with sample counts. For a promising writer, pass `experiment_id` and the challenger’s `run_id` to `preview_routing_change`. Send the review URL to the owner for a production decision.
 
 To check a routing change, pass an `application_id` from `list_routers` to `list_routing_changes`. Read `changes` newest first, starting at `page` 1 and incrementing while `more` is true. Each page has up to 20 entries. Pass the same `application_id` and a returned `change_id` to `get_routing_change_impact`. Both tools are read-only and restricted to routers the connection can reach in that application.
 
