@@ -58,6 +58,36 @@ defmodule DodoRouter.MCP.Tools do
       schema: %{"type" => "object", "properties" => %{}}
     },
     %{
+      name: "list_routing_changes",
+      title: "List routing changes",
+      description:
+        "Read the newest 20 routing changes per page on reachable routers in an application. Use application_id from list_routers. Includes before and after settings, positions that changed connections and a dashboard URL. Legacy after settings may be null. Increment page while more is true. Pass change_id to get_routing_change_impact. No credential IDs or bodies.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string", "format" => "uuid"},
+          "page" => %{"type" => "integer", "minimum" => 1, "maximum" => 100_000, "default" => 1}
+        },
+        "required" => ["application_id"]
+      }
+    },
+    %{
+      name: "get_routing_change_impact",
+      title: "Compare traffic before and after a routing change",
+      description:
+        "Use application_id and change_id from list_routing_changes. Returns the saved change, dashboard URL and observed production traffic before and after it. Compare failures and recoveries against requests and check timed and priced sample counts for median time to first byte and mean list cost. Shared routes include all production traffic. Read-only. No bodies or credentials.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string", "format" => "uuid"},
+          "change_id" => %{"type" => "string", "format" => "uuid"}
+        },
+        "required" => ~w(application_id change_id)
+      }
+    },
+    %{
       name: "list_application_incidents",
       title: "List application incidents",
       description:
@@ -854,6 +884,12 @@ defmodule DodoRouter.MCP.Tools do
        scopes: principal.scopes
      }}
   end
+
+  defp run("list_routing_changes", principal, args),
+    do: DodoRouter.MCP.RoutingChanges.list(principal, args)
+
+  defp run("get_routing_change_impact", principal, args),
+    do: DodoRouter.MCP.RoutingChanges.impact(principal, args)
 
   defp run("list_application_incidents", principal, args) do
     scope = DodoRouter.Accounts.Scope.for_user(principal.user)

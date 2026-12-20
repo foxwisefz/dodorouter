@@ -673,6 +673,8 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
+| `list_routing_changes` | Saved routing changes for authorized application routes, including settings before and after each change | `logs:read` |
+| `get_routing_change_impact` | Compare equal production traffic windows around one change and open the dashboard review | `logs:read` |
 | `list_application_incidents` | Latest eight production incidents across reachable application routers in the last 24 hours | `logs:read` |
 | `get_application_incident` | Incident counts, reasons and affected request and session IDs | `logs:read` |
 | `list_sessions` | Sessions with per-session cost/tokens/latency | `logs:read` |
@@ -691,6 +693,12 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `retry_eval` | Re-run only the failed runs | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Tell the team what worked and what did not | — |
+
+To check a routing change, pass an `application_id` from `list_routers` to `list_routing_changes`. Read `changes` newest first, starting at `page` 1 and incrementing while `more` is true. Each page has up to 20 entries. Pass the same `application_id` and a returned `change_id` to `get_routing_change_impact`. Both tools are read-only and restricted to routers the connection can reach in that application.
+
+- `change.before` and `change.after` show the saved settings in route order. `connection_changed_positions` lists zero-based positions present in both snapshots where the connection changed. Older records can have a null after-state. Use `change.url` for dashboard review. Neither tool exposes credentials, key IDs or request bodies.
+- `impact.status` reports whether the saved change is live, superseded or unverified. Compare `impact.before` with `impact.after` using `requests` as the denominator for `failed` and `recovered`. Check `timed` for the sample behind `median_wait_ms` (time to first byte on successful or recovered requests) and `priced` for `mean_list_cost_usd`. Missing measurements are unknown.
+- Each side covers the same duration, up to 24 hours, bounded by elapsed time and nearby recorded changes. Counts use log time from inclusive `from` to exclusive `to` and include all production traffic on shared routers. Check `notes`, `crossing` and `missing_latency` before drawing conclusions. Requests may span a boundary and traffic mix may change, so these comparisons alone cannot establish cause.
 
 To investigate a delivery problem, call `list_application_incidents` with an `application_id` from `list_routers`. Dodo groups failures and recoveries per router until a gap exceeds ten minutes. A shared router includes all its production calls. Pass the same application ID and the returned `router_id`, `first` and `last` unchanged to `get_application_incident`. Both timestamps are inclusive. The window stays fixed even if another error arrives.
 
