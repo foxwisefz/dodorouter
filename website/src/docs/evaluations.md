@@ -51,4 +51,4 @@ For a recorded agent workflow, **Next action** asks the judge to compare the can
 
 When the candidate meets your criteria on representative requests and its cost and latency suit your application, select **Route here** on its ranking and confirm. DodoRouter updates the matching routing step's provider, key and model. If it can no longer match the original step, open **Primary model and fallbacks** to review the current configuration.
 
-The evaluation records the applied change. Choose **Revert** there to restore the previous step, or **Keep honest** to have the judge periodically score a sample of live answers against the same rubric.
+The evaluation records the applied change. Open [Routing → Change history](/docs/routing-changes/) to check production impact. New decisions can only be reverted while the recorded configuration remains current. Choose **Revert** there to restore the previous step, or **Keep honest** to have the judge periodically score a sample of live answers against the same rubric.

@@ -9,6 +9,30 @@ order: 13
 
 Open **Routing**, select a router and find **Primary model and fallbacks**. Your app sends a **router key** to DodoRouter. Each step uses its own **provider key** to reach a model. [Send your first request](/docs/quickstart/).
 
+## Ship a challenger
+
+Open **Experiments** in the application, finish a [blind comparison](/docs/pipeline-experiments/) and reveal the results. For a recommended writer, select **Review routing change**. Compare the proposed settings with production, including any change of connection. Check the number of paired votes, measured wait and estimated list cost. A preference based on a handful of examples may change with more traffic.
+
+For a shared route, check every application listed. **Apply to production** affects new requests from all of them. Existing connections continue. Leaving the page leaves production untouched. If the evidence, connections or route have changed, reload and review the decision again. A changed baseline requires a fresh trial.
+
+The applied change saves the experiment and run references and the paired results at confirmation. Later votes can change the experiment summary while the saved decision stays the same.
+
+## Check production impact
+
+Open **Routing → Change history** in the application. Choose a change to see its source, changed settings and production traffic. This history covers published step and overflow drafts, experiment decisions, applied evaluations and rollbacks. Separate changes to speech credentials, prompts, client keys or application code are outside the snapshot.
+
+**Refresh impact** after traffic comes in. The report compares equal periods before and after the change, bounded by elapsed time, 24 hours and the nearest recorded changes on that route. Each period includes its start and excludes its end. Open **Logs** on either side to inspect the requests.
+
+- Failed and fallback percentages use all production proxy requests. Their differences are in percentage points (pp).
+- Median time to first byte uses timed, served responses. It measures a different milestone from first playable audio.
+- Mean estimated list cost uses priced requests. Check coverage before comparing. The relative change for cost and time requires a positive baseline.
+
+The report uses log time. Some requests can start before a window and finish inside it. Traffic mix, provider conditions and other application changes can affect these numbers. They cannot establish what caused a difference.
+
+## Roll back a live change
+
+Choose **Review rollback**, check the reverse diff and affected applications, then choose **Roll back production**. This creates another history entry. If a newer change exists, the settings have drifted or the old connection is unavailable, the rollback cannot overwrite production. Earlier snapshots without a recorded result cannot verify a live configuration. Use the route editor to prepare a new draft in those cases.
+
 ## Choose a model and key
 
 1. Select **Choose primary** or **Add fallback**. Select the provider, plan, connection and model, then choose **Add to draft**.

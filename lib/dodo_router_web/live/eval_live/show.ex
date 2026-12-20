@@ -822,6 +822,13 @@ defmodule DodoRouterWeb.EvalLive.Show do
   defp verdict_error(:ambiguous_step),
     do: "Several routing steps match the incumbent — edit the one you mean directly."
 
+  defp verdict_error(:stale), do: "Routing changed. Reload before reviewing the change."
+
+  defp verdict_error(:invalid_key),
+    do: "Check the routing connection and its health before applying."
+
+  defp verdict_error(:invalid_step), do: "Check the settings on this routing step."
+  defp verdict_error(:noop), do: "These settings are already live."
   defp verdict_error(:already_serving), do: "That model already serves this traffic."
 
   defp verdict_error(:unknown_key),
@@ -1605,7 +1612,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
                         phx-click="apply_verdict"
                         phx-value-key={apply_target(@evaluation, ranking)["provider_key_id"]}
                         phx-value-model={ranking.model}
-                        data-confirm={"Route this traffic to #{ranking.model}? The routing step that served this benchmark's incumbent will be updated, and the change stays revertible from this page."}
+                        data-confirm={"Route this traffic to #{ranking.model}? The routing step that served this benchmark's incumbent will be updated, and the change will be recorded in history."}
                         class="btn btn-outline btn-xs"
                         title="Update the routing step that served this traffic to this candidate"
                       >
@@ -1733,7 +1740,14 @@ defmodule DodoRouterWeb.EvalLive.Show do
         >
           <h2 class="text-lg font-semibold">Routing changes from this benchmark</h2>
           <p class="text-sm text-base-content/45">
-            Each change is recorded against the batch that justified it, and stays revertible.
+            Review the impact on new requests before deciding whether to revert.
+            <.link
+              :if={@app_params["application_id"]}
+              class="link link-primary"
+              navigate={~p"/applications/#{@app_params["application_id"]}/changes"}
+            >
+              Change history
+            </.link>
           </p>
           <div class="mt-4 space-y-2">
             <div

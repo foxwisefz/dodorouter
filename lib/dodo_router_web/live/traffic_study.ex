@@ -522,6 +522,7 @@ defmodule DodoRouterWeb.TrafficStudy do
   end
 
   def results(assigns) do
+    assigns = assign(assigns, :application_id, get_in(assigns, [:app_params, "application_id"]))
     summary = assigns.exp["summary"] || []
     baseline = Enum.find(summary, &(&1["variant"] == 0)) || %{}
     sources = assigns.exp["sources"] || []
@@ -627,7 +628,14 @@ defmodule DodoRouterWeb.TrafficStudy do
             :if={action in ["consider", "tradeoff"] && row["run_id"] && !candidate["system_prompt"]}
             id={"study-review-#{row["variant"]}"}
             class="btn btn-sm btn-primary btn-soft"
-            navigate={~p"/routers/#{@exp["router_id"]}?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}" <> "#routing-draft"}
+            navigate={
+              if @application_id,
+                do:
+                  ~p"/applications/#{@application_id}/changes/new?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}",
+                else:
+                  ~p"/routers/#{@exp["router_id"]}?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}" <>
+                    "#routing-draft"
+            }
           >
             Review routing change <.icon name="hero-arrow-right" class="size-4" />
           </.link>
@@ -640,7 +648,7 @@ defmodule DodoRouterWeb.TrafficStudy do
     """
   end
 
-  defp matched_measure(assigns) do
+  def matched_measure(assigns) do
     ~H"""
     <div class="xp-timing">
       <div class="flex justify-between items-baseline flex-wrap gap-2">
@@ -667,35 +675,35 @@ defmodule DodoRouterWeb.TrafficStudy do
     """
   end
 
-  defp decision("incomplete"),
+  def decision("incomplete"),
     do:
       {"The comparison is incomplete",
        "Check missing or failed runs before drawing a conclusion."}
 
-  defp decision("review"),
+  def decision("review"),
     do:
       {"More pairs need a verdict",
        "Finish comparing the same examples before deciding. For a fresh blind review, use new cases."}
 
-  defp decision("tie"),
+  def decision("tie"),
     do: {"No clear preference", "Try more examples where the differences matter to your users."}
 
-  defp decision("keep"),
+  def decision("keep"),
     do:
       {"Keep the recorded writer for now",
        "It led on the reviewed examples. Try a different challenger on the same cases."}
 
-  defp decision("measure"),
+  def decision("measure"),
     do:
       {"Check the missing measurements",
        "The challenger led on the reviewed examples. Confirm its wait and cost across all pairs before deciding."}
 
-  defp decision("tradeoff"),
+  def decision("tradeoff"),
     do:
       {"Weigh the trade-off",
        "The challenger led on the reviewed examples. Check whether the increase in wait or cost is worth it."}
 
-  defp decision("consider"),
+  def decision("consider"),
     do:
       {"Consider the challenger",
        "It led on these examples without increasing average wait or list cost. Verify the result on fresh traffic before switching."}

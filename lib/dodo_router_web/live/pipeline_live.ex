@@ -401,7 +401,12 @@ defmodule DodoRouterWeb.PipelineLive do
         </div>
       </section>
       <ExperienceReview.review :if={@blind} exp={@exp} />
-      <TrafficStudy.results :if={@study and @reveal and !@draft} exp={@exp} audio={@audio} />
+      <TrafficStudy.results
+        :if={@study and @reveal and !@draft}
+        app_params={@app_params}
+        exp={@exp}
+        audio={@audio}
+      />
       <details
         :if={@exp["definition"] && !@study}
         id="experiment-definition"

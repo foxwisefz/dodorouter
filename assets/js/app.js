@@ -120,7 +120,7 @@ function syncWorkspaceNavigation() {
       (applicationSuffix === "/costs" && pathname.endsWith("/costs/details")) ||
       (applicationSuffix === "" && pathname.endsWith("/flow")) ||
       (link.title === "Settings" && ["/providers", "/api-keys", "/agent-activity"].includes(pathname)) ||
-      (applicationSuffix === "/routing" && (pathname.startsWith("/routers/") || pathname === "/playground" || pathname.endsWith("/keys"))) ||
+      (applicationSuffix === "/routing" && (pathname.startsWith("/routers/") || pathname === "/playground" || pathname.endsWith("/keys") || pathname.startsWith(`/applications/${candidate}/changes`))) ||
       (applicationSuffix === "/experiments" && pathname.startsWith("/experiments/")) ||
       (applicationSuffix === "/conversations" && (pathname.startsWith("/sessions/") || pathname.startsWith("/logs") || pathname.endsWith("/collections")))
     if (active) link.setAttribute("aria-current", "page")

@@ -184,6 +184,9 @@ defmodule DodoRouterWeb.Router do
       live "/applications/:id/edit", ApplicationLive, :edit
       live "/applications/:id/conversations", ApplicationLive, :conversations
       live "/applications/:id/experiments", ApplicationLive, :experiments
+      live "/applications/:id/changes", RoutingChangeLive, :index
+      live "/applications/:id/changes/new", RoutingChangeLive, :proposal
+      live "/applications/:id/changes/:change_id", RoutingChangeLive, :show
       live "/applications/:id/routing", ApplicationLive, :routing
       live "/applications/:id/costs/details", RoutePerformanceLive, :index
       live "/applications/:id/costs", ApplicationLive, :costs

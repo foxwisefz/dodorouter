@@ -16,6 +16,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
   alias DodoRouterWeb.Components.Charts
   alias DodoRouterWeb.RequestComponents
   alias DodoRouterWeb.RouterLive.Connect
+  alias DodoRouter.Routers.Proposal
 
   @impl true
   def mount(%{"id" => id} = params, _session, socket) do
@@ -32,7 +33,15 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
     back = if app_id, do: ~p"/applications/#{app_id}/routing", else: ~p"/applications"
     try_params = if app_id, do: [router_id: id, application_id: app_id], else: [router_id: id]
-    socket = assign(socket, routing_back: back, try_params: try_params)
+
+    socket =
+      assign(socket,
+        routing_back: back,
+        try_params: try_params,
+        routing_app: app_id,
+        affected_apps: Enum.sort(apps),
+        receipt: nil
+      )
 
     if connected?(socket) do
       Phoenix.PubSub.subscribe(DodoRouter.PubSub, "router:#{router.id}:events")
@@ -79,6 +88,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:prices, prices(router.routing_steps))
       |> assign(:history, RoutingVersion.history(socket.assigns.current_scope, router.id))
       |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+      |> assign(:restoring, nil)
       |> assign(:trial, nil)
       |> assign(:draft, nil)
       |> stream(:routing_steps, router.routing_steps)
@@ -97,14 +107,10 @@ defmodule DodoRouterWeb.RouterLive.Show do
     socket = assign(socket, :page_title, router.name)
     ids = Enum.map(Routers.list_routers(scope.user), & &1.id)
 
-    case DodoRouter.Pipelines.Trials.draft(scope, ids, id, run) do
-      {:ok, %{baseline: ^baseline, draft: draft, proposal: proposal}} ->
+    case Proposal.review(scope, ids, id, run) do
+      {:ok, %{baseline: ^baseline, draft: draft} = proposal} ->
         socket
-        |> assign(:trial, %{
-          id: id,
-          rows: Enum.filter(proposal["summary"], &(&1["variant"] in [0, proposal["variant"]])),
-          warnings: proposal["warnings"]
-        })
+        |> assign(:trial, proposal)
         |> assign(:draft, draft)
         |> show_steps(RoutingVersion.steps(draft))
 
@@ -329,7 +335,13 @@ defmodule DodoRouterWeb.RouterLive.Show do
         {:noreply, socket}
 
       version ->
-        {:noreply, stage(socket, RoutingVersion.steps(version), version.fail_on_context_overflow)}
+        staged = stage(socket, RoutingVersion.steps(version), version.fail_on_context_overflow)
+
+        undo =
+          if version == hd(socket.assigns.history) and
+               RoutingVersion.after_snapshot(version) == socket.assigns.baseline, do: version.id
+
+        {:noreply, assign(staged, :restoring, undo)}
     end
   end
 
@@ -340,9 +352,36 @@ defmodule DodoRouterWeb.RouterLive.Show do
   def handle_event("apply_routing", _, socket) do
     %{current_scope: scope, baseline: baseline, draft: draft} = socket.assigns
 
-    case RoutingVersion.publish(scope, baseline, draft) do
-      {:ok, _} ->
-        {:noreply, socket |> reload_chain() |> put_flash(:info, "Routing changes applied")}
+    result =
+      cond do
+        Enum.sort(DodoRouter.Applications.for_route(scope, baseline.router_id)) !=
+            socket.assigns.affected_apps ->
+          {:error, :stale}
+
+        socket.assigns.trial ->
+          Proposal.publish(
+            scope,
+            Enum.map(Routers.list_routers(scope.user), & &1.id),
+            socket.assigns.trial
+          )
+
+        socket.assigns.restoring ->
+          RoutingVersion.publish_with_version(scope, baseline, draft,
+            source: "rollback",
+            source_id: socket.assigns.restoring
+          )
+
+        true ->
+          RoutingVersion.publish_with_version(scope, baseline, draft, [])
+      end
+
+    case result do
+      {:ok, change} ->
+        {:noreply,
+         socket
+         |> reload_chain()
+         |> assign(:receipt, change.id)
+         |> put_flash(:info, "Routing changes applied")}
 
       {:error, :stale} ->
         {:noreply,
@@ -376,6 +415,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     |> assign(:history, RoutingVersion.history(scope, router.id))
     |> assign(:provider_keys, Providers.list_model_keys(scope.user))
     |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
+    |> assign(:restoring, nil)
     |> assign(:trial, nil)
     |> assign(:draft, nil)
     |> show_steps(router.routing_steps)
@@ -396,6 +436,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       )
 
     socket
+    |> assign(:restoring, nil)
     |> assign(:trial, nil)
     |> assign(:draft, if(draft != socket.assigns.baseline, do: draft))
     |> show_steps(steps)
@@ -735,7 +776,21 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 </.link>
               </div>
             </div>
+            <div :if={@routing_app} class="mb-4 flex gap-4 text-sm text-primary">
+              <.link navigate={~p"/applications/#{@routing_app}/changes"} class="hover:underline">
+                Change history
+              </.link>
+              <.link
+                :if={@receipt}
+                id="view-impact"
+                navigate={~p"/applications/#{@routing_app}/changes/#{@receipt}"}
+                class="font-semibold hover:underline"
+              >
+                View production impact →
+              </.link>
+            </div>
             <.routing_review
+              shared={length(@affected_apps)}
               baseline={@baseline}
               draft={@draft}
               trial={@trial}
@@ -1328,30 +1383,16 @@ defmodule DodoRouterWeb.RouterLive.Show do
       phx-hook="ScrollIntoView"
     >
       <h3 class="font-semibold">Review routing draft</h3>
-      <section :if={@trial} id="trial-evidence" class="my-4 rounded-xl bg-base-100 p-4 text-sm">
+      <p :if={@shared > 1} class="text-sm font-medium">
+        This route is shared by {@shared} applications. Changes affect all of them.
+      </p>
+      <div :if={@trial} class="my-4 space-y-3 text-sm">
         <.link navigate={~p"/experiments/pipelines/#{@trial.id}"} class="link link-primary">
           View blind comparison
         </.link>
-        <div class="grid grid-cols-2 gap-5 mt-3">
-          <div :for={row <- @trial.rows}>
-            <strong>{row["name"]}</strong>
-            <p>
-              {row["completed"]} completed · ${:erlang.float_to_binary(row["mean_cost_usd"],
-                decimals: 4
-              )} mean list cost
-            </p>
-            <p :if={row["mean_first_audio_ms"]}>
-              {round(row["mean_first_audio_ms"])} ms to first audio on average
-            </p>
-            <p :if={row["variant"] != 0}>
-              {if row["paired"] > 0,
-                do: "Preferred in #{row["wins"]} of #{row["paired"]} human-rated pairs",
-                else: "No paired human ratings"}
-            </p>
-          </div>
-        </div>
-        <p :for={warning <- @trial.warnings} class="mt-2 text-base-content/75">{warning}</p>
-      </section>
+        <DodoRouterWeb.RoutingDecision.evidence row={@trial.evidence} />
+        <p :for={warning <- @trial.warnings}>{warning}</p>
+      </div>
       <p class="text-sm mt-1 text-base-content/70">
         Changes take effect together on the next request after you apply them. This draft lasts only while the page stays connected.
       </p>
@@ -1373,6 +1414,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
       <div class="flex gap-2">
         <button
           id="apply-routing"
+          data-confirm="Apply this routing draft to production?"
           phx-click="apply_routing"
           phx-disable-with="Applying…"
           class="btn btn-primary btn-sm"

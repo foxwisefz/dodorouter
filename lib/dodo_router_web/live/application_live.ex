@@ -619,6 +619,14 @@ defmodule DodoRouterWeb.ApplicationLive do
               </.link>
               <.link
                 :if={@live_action == :routing}
+                id="routing-changes"
+                navigate={~p"/applications/#{@app.id}/changes"}
+                class="btn btn-sm btn-outline"
+              >
+                <.icon name="hero-clock" class="size-4" /> Change history
+              </.link>
+              <.link
+                :if={@live_action == :routing}
                 navigate={~p"/routers/new?#{[application_id: @app.id]}"}
                 class="btn btn-sm btn-primary"
               >
