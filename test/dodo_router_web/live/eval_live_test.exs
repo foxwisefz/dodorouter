@@ -40,7 +40,12 @@ defmodule DodoRouterWeb.EvalLiveTest do
     provider_key = ProvidersFixtures.provider_key_fixture(user)
     log = LogsFixtures.log_fixture(router)
 
-    {:ok, live, _html} = live(conn, ~p"/logs/#{log.id}/evals/new")
+    {:ok, app} =
+      DodoRouter.Applications.save(DodoRouter.Accounts.Scope.for_user(user), nil, "Story", [
+        router.id
+      ])
+
+    {:ok, live, _html} = live(conn, ~p"/logs/#{log.id}/evals/new?application_id=#{app.id}")
     assert has_element?(live, "#eval-form")
 
     live
@@ -95,7 +100,11 @@ defmodule DodoRouterWeb.EvalLiveTest do
     assert length(evaluation.runs) == 3
     assert Enum.all?(evaluation.runs, &(&1.batch_id == evaluation.last_batch_id))
 
-    assert {:ok, show_live, _html} = live(conn, URI.parse(path).path)
+    assert URI.decode_query(URI.parse(path).query)["application_id"] == app.id
+    assert {:ok, show_live, _html} = live(conn, path)
+    assert has_element?(show_live, "#experiment-back[href='/applications/#{app.id}/experiments']")
+    assert has_element?(show_live, "#experiment-decision-header a[href='#automated-decision']")
+    assert has_element?(show_live, "#experiment-decision-header a[href='#eval-runs']")
     assert has_element?(show_live, "#eval-summary")
   end
 

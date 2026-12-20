@@ -13,6 +13,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouterWeb.LogLive.RequestEvidence
   alias DodoRouterWeb.MarkdownRenderer
   alias DodoRouterWeb.LogLive.GeminiTurn
+  alias DodoRouterWeb.EvalLive.Context
 
   import DodoRouterWeb.PromptComponents
 
@@ -25,6 +26,10 @@ defmodule DodoRouterWeb.LogLive.Show do
         log -> log
       end
 
+    origin = Context.from_request_list(params["return_to"])
+    selection = Map.merge(Map.take(origin, ["application_id"]), params)
+    app = Context.params(socket.assigns.current_scope, log.router_id, selection)
+
     path =
       if log.session_id do
         DodoRouterWeb.ApplicationPath.for_section(
@@ -32,13 +37,25 @@ defmodule DodoRouterWeb.LogLive.Show do
           %{
             "router_id" => log.router_id,
             "session_id" => log.session_id,
-            "application_id" => params["application_id"]
+            "application_id" => selection["application_id"]
           },
           :timeline
         )
       end
 
-    socket = assign(socket, timeline_path: path)
+    reviewing = origin["review"] == "automated"
+    eligible = reviewing and is_nil(DodoRouter.Replays.replay_blocker(log))
+    review_params = if reviewing, do: Map.put(app, "return_to", params["return_to"]), else: app
+
+    socket =
+      assign(socket,
+        timeline_path: path,
+        app_params: app,
+        reviewing: reviewing,
+        eligible: eligible,
+        review_params: review_params
+      )
+
     highlight_index = parse_message_param(params["message"])
 
     {req_messages, req_params} = MessageNormalizer.parse_request_body(log.request_body)
@@ -221,6 +238,17 @@ defmodule DodoRouterWeb.LogLive.Show do
             >
               <.icon name="hero-pencil-square" class="size-4" /> Edit in Playground
             </.link>
+            <.link
+              :if={@eligible}
+              navigate={~p"/logs/#{@log.id}/evals/new?#{@review_params}"}
+              id="use-review-request"
+              class="btn btn-primary btn-sm"
+            >
+              Use request
+            </.link>
+            <span :if={@reviewing and !@eligible} class="text-xs text-base-content/65">
+              Unavailable for automated review
+            </span>
             <details id="log-evaluations" class="group relative">
               <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
                 <.icon name="hero-beaker" class="size-4" /> Experiments
@@ -237,16 +265,16 @@ defmodule DodoRouterWeb.LogLive.Show do
               </summary>
               <div class="absolute left-0 z-50 mt-2 w-64 max-w-[calc(100vw-3rem)] overflow-hidden sm:right-0 sm:left-auto rounded-xl border border-base-300/70 bg-base-100 shadow-xl">
                 <div class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
-                  Experiments for this log
+                  Automated reviews
                 </div>
                 <div :if={@evaluations == []} class="px-3 py-3 text-sm text-base-content/45">
-                  No evaluations yet
+                  No automated reviews yet
                 </div>
                 <.link
                   :for={evaluation <- @evaluations}
-                  navigate={~p"/evals/#{evaluation.id}"}
+                  navigate={~p"/evals/#{evaluation.id}?#{@app_params}"}
                   class="flex items-center gap-3 px-3 py-2.5 text-sm transition hover:bg-base-200"
-                  title={"Open evaluation: #{evaluation.name}"}
+                  title={"Open automated review · #{evaluation.name}"}
                 >
                   <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                     <.icon name="hero-chart-bar-square" class="size-4" />
@@ -255,13 +283,13 @@ defmodule DodoRouterWeb.LogLive.Show do
                     <span class="block truncate font-medium">{evaluation.name}</span><span class="block text-xs capitalize text-base-content/40">{evaluation.benchmark_status}</span>
                   </span>
                 </.link>
-                <div class="border-t border-base-300/60 p-2">
+                <div :if={!@reviewing} class="border-t border-base-300/60 p-2">
                   <.link
                     id="create-eval-button"
-                    navigate={~p"/logs/#{@log.id}/evals/new"}
+                    navigate={~p"/logs/#{@log.id}/evals/new?#{@app_params}"}
                     class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary transition hover:bg-primary/5"
                   >
-                    <.icon name="hero-plus" class="size-4" /> Create scored comparison
+                    <.icon name="hero-plus" class="size-4" /> Start automated review
                   </.link>
                 </div>
               </div>

@@ -4,6 +4,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
   alias DodoRouter.Evaluations
   alias DodoRouter.Logs.Evaluation
   alias DodoRouter.Recordings
+  alias DodoRouterWeb.EvalLive.Context
 
   @impl true
   def mount(%{"id" => id} = params, _session, socket) do
@@ -19,16 +20,12 @@ defmodule DodoRouterWeb.EvalLive.Show do
          |> push_navigate(to: ~p"/evals")}
 
       evaluation ->
+        app =
+          Context.params(socket.assigns.current_scope, evaluation.request_log.router_id, params)
+
         {:ok,
          socket
-         |> assign(
-           :history_path,
-           DodoRouterWeb.ApplicationPath.for_section(
-             socket.assigns.current_scope,
-             Map.put(params, "router_id", evaluation.request_log.router_id),
-             :experiments
-           )
-         )
+         |> assign(:app_params, app)
          |> assign(:show_errored, MapSet.new())
          |> assign(:expanded_rankings, MapSet.new())
          |> assign(:selected_batch, nil)
@@ -873,124 +870,149 @@ defmodule DodoRouterWeb.EvalLive.Show do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="mx-auto max-w-7xl space-y-7">
-        <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div class="flex items-start gap-3">
-            <.link navigate={@history_path} id="eval-index-link" class="btn btn-ghost btn-square">
-              <.icon name="hero-arrow-left" class="size-5" />
-            </.link>
-            <div>
-              <p class="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Evaluation</p>
-              <h1 class="text-3xl font-semibold tracking-tight">{@evaluation.name}</h1>
-              <div class="mt-2 flex flex-wrap gap-2 text-xs text-base-content/50">
-                <span :if={@source_count == 1} class="rounded-full bg-base-200 px-2.5 py-1">
-                  Source: {@evaluation.request_log.final_provider} / {@evaluation.request_log.final_model}
-                </span>
-                <span
-                  :if={@source_count > 1}
-                  id="eval-source-count"
-                  class="rounded-full bg-base-200 px-2.5 py-1"
-                >
-                  Sources: {@source_count} requests — rankings aggregate across all of them
-                </span>
-                <.link
-                  :if={@recording}
-                  id="eval-recording-link"
-                  navigate={
-                    ~p"/logs?#{[router_id: @recording.router_id, recording_id: @recording.id]}"
-                  }
-                  class="rounded-full bg-base-200 px-2.5 py-1 hover:text-primary"
-                >
-                  From recording: {@recording.name || "Recording"}
-                </.link>
-                <span class="rounded-full bg-primary/10 px-2.5 py-1 text-primary">
-                  Judge: {@evaluation.judge_model}
-                </span>
-                <span
-                  :if={@evaluation.benchmark_status not in [nil, "draft", "completed"]}
-                  id="eval-status"
-                  class={[
-                    "rounded-full px-2.5 py-1",
-                    display_status(@evaluation, @running?) in ["failed", "interrupted"] &&
-                      "bg-error/10 text-error",
-                    display_status(@evaluation, @running?) == "partial" &&
-                      "bg-warning/10 text-warning",
-                    display_status(@evaluation, @running?) == "running" &&
-                      "bg-primary/10 text-primary"
-                  ]}
-                >
-                  Last run: {display_status(@evaluation, @running?)}
-                </span>
-              </div>
-            </div>
-          </div>
-          <%!-- Wraps and never shrinks: a long "Retry failed (re-judge 4,
-          re-run 12)" pushed "Run again" off the right edge of the page. --%>
-          <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <DodoRouterWeb.ExperimentDecision.header
+          title={@evaluation.name}
+          method="Automated review"
+          app_id={@app_params["application_id"]}
+          decision_id={if @batches != [] and !@running? and !@retrying?, do: "automated-decision"}
+          evidence_id={if @selected_group, do: "eval-runs", else: "batch-selector"}
+        >
+          <div class="mt-2 flex flex-wrap gap-2 text-xs text-base-content/50">
+            <span :if={@source_count == 1} class="rounded-full bg-base-200 px-2.5 py-1">
+              Source: {@evaluation.request_log.final_provider} / {@evaluation.request_log.final_model}
+            </span>
+            <span
+              :if={@source_count > 1}
+              id="eval-source-count"
+              class="rounded-full bg-base-200 px-2.5 py-1"
+            >
+              Sources: {@source_count} requests — rankings aggregate across all of them
+            </span>
             <.link
-              id="duplicate-eval-button"
-              navigate={~p"/logs/#{@evaluation.request_log_id}/evals/new?from=#{@evaluation.id}"}
-              class="btn btn-ghost gap-2"
-              title="Start a new evaluation prefilled from this one"
+              :if={@recording}
+              id="eval-recording-link"
+              navigate={Context.capture(@recording, @app_params)}
+              class="rounded-full bg-base-200 px-2.5 py-1 hover:text-primary"
             >
-              <.icon name="hero-document-duplicate" class="size-4" /> Duplicate
+              Capture · {@recording.name || "Untitled"}
             </.link>
-            <button
-              :if={@retryable.judge + @retryable.candidate > 0}
-              id="retry-failed-button"
-              phx-click="retry_failed"
-              disabled={@running?}
-              class="btn btn-outline gap-2"
-              title={"Repeats only what failed — #{retry_description(@retryable)}. Answers already paid for are reused."}
+            <span class="rounded-full bg-primary/10 px-2.5 py-1 text-primary">
+              Judge: {@evaluation.judge_model}
+            </span>
+            <span
+              :if={@evaluation.benchmark_status not in [nil, "draft", "completed"]}
+              id="eval-status"
+              class={[
+                "rounded-full px-2.5 py-1",
+                display_status(@evaluation, @running?) in ["failed", "interrupted"] &&
+                  "bg-error/10 text-error",
+                display_status(@evaluation, @running?) == "partial" &&
+                  "bg-warning/10 text-warning",
+                display_status(@evaluation, @running?) == "running" &&
+                  "bg-primary/10 text-primary"
+              ]}
             >
-              <.icon
-                name={if @running?, do: "hero-arrow-path", else: "hero-arrow-uturn-left"}
-                class={"size-4 " <> if(@running?, do: "animate-spin", else: "")}
-              />
-              {if @running?,
-                do: "Retrying…",
-                else: "Retry #{@retryable.judge + @retryable.candidate} failed"}
-            </button>
-            <button
-              :if={@running?}
-              id="cancel-eval-button"
-              phx-click="cancel"
-              data-confirm="Stop this benchmark? Unfinished runs are marked cancelled; answers already generated stay stored and can be re-judged."
-              class="btn btn-outline btn-error gap-2"
-            >
-              <.icon name="hero-stop" class="size-4" /> Cancel
-            </button>
-            <form id="run-eval-form" phx-submit="run" class="flex items-center gap-2">
-              <label
-                for="run-repetitions"
-                class="text-sm text-base-content/60"
-                title="Repetitions per candidate for this run — persists as the evaluation's setting"
-              >
-                × runs
-              </label>
-              <input
-                id="run-repetitions"
-                name="repetitions"
-                type="number"
-                min="1"
-                max="10"
-                value={@evaluation.repetitions}
-                disabled={@running?}
-                class="input input-bordered input-sm w-16 text-center"
-              />
-              <button
-                id="run-eval-button"
-                type="submit"
-                disabled={@running?}
-                class="btn btn-primary gap-2"
-              >
-                <.icon name="hero-play" class="size-4" /> {if @running?,
-                  do: "Benchmark running…",
-                  else: "Run again"}
-              </button>
-            </form>
+              Last run: {display_status(@evaluation, @running?)}
+            </span>
           </div>
-        </div>
+          <:actions>
+            <%!-- Wraps and never shrinks: a long "Retry failed (re-judge 4,
+          re-run 12)" pushed "Run again" off the right edge of the page. --%>
+            <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              <.link
+                id="duplicate-eval-button"
+                navigate={
+                  ~p"/logs/#{@evaluation.request_log_id}/evals/new?#{Map.put(@app_params, "from", @evaluation.id)}"
+                }
+                class="btn btn-ghost gap-2"
+                title="Start a new experiment with these review settings"
+              >
+                <.icon name="hero-document-duplicate" class="size-4" /> Duplicate
+              </.link>
+              <button
+                :if={@retryable.judge + @retryable.candidate > 0}
+                id="retry-failed-button"
+                phx-click="retry_failed"
+                disabled={@running?}
+                class="btn btn-outline gap-2"
+                title={"Repeats only what failed — #{retry_description(@retryable)}. Answers already paid for are reused."}
+              >
+                <.icon
+                  name={if @running?, do: "hero-arrow-path", else: "hero-arrow-uturn-left"}
+                  class={"size-4 " <> if(@running?, do: "animate-spin", else: "")}
+                />
+                {if @running?,
+                  do: "Retrying…",
+                  else: "Retry #{@retryable.judge + @retryable.candidate} failed"}
+              </button>
+              <button
+                :if={@running?}
+                id="cancel-eval-button"
+                phx-click="cancel"
+                data-confirm="Stop this benchmark? Unfinished runs are marked cancelled; answers already generated stay stored and can be re-judged."
+                class="btn btn-outline btn-error gap-2"
+              >
+                <.icon name="hero-stop" class="size-4" /> Cancel
+              </button>
+              <form id="run-eval-form" phx-submit="run" class="flex items-center gap-2">
+                <label
+                  for="run-repetitions"
+                  class="text-sm text-base-content/60"
+                  title="Repetitions per candidate for this run — persists as the evaluation's setting"
+                >
+                  × runs
+                </label>
+                <input
+                  id="run-repetitions"
+                  name="repetitions"
+                  type="number"
+                  min="1"
+                  max="10"
+                  value={@evaluation.repetitions}
+                  disabled={@running?}
+                  class="input input-bordered input-sm w-16 text-center"
+                />
+                <button
+                  id="run-eval-button"
+                  type="submit"
+                  disabled={@running?}
+                  class="btn btn-primary gap-2"
+                >
+                  <.icon name="hero-play" class="size-4" />
+                  <%= cond do %>
+                    <% @running? -> %>
+                      Review running…
+                    <% @batches == [] -> %>
+                      Run automated review
+                    <% true -> %>
+                      Run again
+                  <% end %>
+                </button>
+              </form>
+            </div>
+          </:actions>
+        </DodoRouterWeb.ExperimentDecision.header>
 
+        <section
+          :if={@batches != [] and !@running? and !@retrying?}
+          id="automated-decision"
+          class="ex-surface p-5"
+        >
+          <% entries =
+            for r <- @rankings,
+                do:
+                  {Enum.join(Enum.reject([r.provider, r.model, r.variant], &is_nil/1), " · "),
+                   if(r.successful == r.total, do: r.average)} %>
+          <% {label, headline, note} = DodoRouterWeb.ExperimentDecision.score_summary(entries, 100) %>
+          <DodoRouterWeb.ExperimentDecision.verdict
+            label={"Judge averages · "<>label}
+            headline={headline}
+            note={note}
+          />
+          <a href="#model-rankings" class="text-sm text-primary inline-block mt-3">
+            Compare candidates ↓
+          </a>
+        </section>
         <%!-- Stays up for the whole retry: every progress broadcast reloads
         and recomputes `running?`, and a panel that blinks out between runs
         is worse than no panel. --%>
@@ -1357,7 +1379,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
               </p>
             </div>
             <.link
-              navigate={~p"/logs/#{@evaluation.request_log.id}"}
+              navigate={~p"/logs/#{@evaluation.request_log.id}?#{@app_params}"}
               class="mt-5 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
             >
               {if @source_count > 1,
@@ -1492,7 +1514,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
 
         <section
           id="model-rankings"
-          class="overflow-hidden rounded-2xl border border-base-300/60 bg-base-100 shadow-sm"
+          class="scroll-mt-24 overflow-hidden rounded-2xl border border-base-300/60 bg-base-100 shadow-sm"
         >
           <div class="border-b border-base-300/60 p-6">
             <h2 class="text-lg font-semibold">Overall consistency rankings</h2>
@@ -1606,7 +1628,9 @@ defmodule DodoRouterWeb.EvalLive.Show do
                           class="flex flex-wrap items-center gap-4 text-xs"
                         >
                           <.link
-                            navigate={~p"/logs/#{source.source_log_id || @evaluation.request_log_id}"}
+                            navigate={
+                              ~p"/logs/#{source.source_log_id || @evaluation.request_log_id}?#{@app_params}"
+                            }
                             class="font-mono text-primary hover:underline"
                           >
                             {String.slice(source.source_log_id || @evaluation.request_log_id, 0, 8)}
@@ -1871,7 +1895,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
                 else: "Hide"} {@selected_group.errored} errored
             </button>
           </div>
-          <div id="eval-runs" class="space-y-6">
+          <div id="eval-runs" class="scroll-mt-24 space-y-6">
             <div
               :if={@batches == []}
               id="runs-empty"

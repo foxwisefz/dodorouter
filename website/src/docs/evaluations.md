@@ -1,6 +1,6 @@
 ---
 title: Compare models on real requests
-navTitle: Compare models
+navTitle: Automated review
 description: Benchmark a candidate against the model serving your traffic, inspect quality and list-price cost, and decide whether to change a routing step.
 section: Dashboard
 order: 11.5
@@ -14,19 +14,19 @@ You'll need a router with at least one replayable request, credentials for the m
 
 ## Find past experiments
 
-Open an application’s **Experiments** page. **Experiment history** combines scored comparisons, conversation replays and multi-stage comparisons, newest first. Existing results keep their original IDs and links. A replay or comparison spanning multiple routes appears in applications containing all its source routes. The **Older** and **Newer** links page through the full history. Expand **Run experiments with a coding agent** to connect through MCP.
+Open an application’s **Experiments** page. **History** combines scored comparisons, conversation replays and multi-stage comparisons, newest first. Existing results keep their original IDs and links. A replay or comparison spanning multiple routes appears in applications containing all its source routes. The **Older** and **Newer** links page through the full history. Expand **Run experiments with a coding agent** to connect through MCP.
 
 ## Choose the traffic
 
-- **Try one request.** Open **Conversations**, inspect a representative request and create a scored comparison. A request with a missing or truncated body may be unavailable for replay.
-- **Test a workload.** Open **Conversations → Captures**, select a route, start a capture, run the workload and stop the capture. Open it and select **Create scored comparison**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
+- **Try one request.** Open **Experiments → New experiment → Change review method → Automated review**. Choose **Use request** on a representative text request. From an open log, choose **Experiments → Start automated review**. A request with a missing or truncated body may be unavailable for replay.
+- **Test a workload.** Open **Conversations → Saved collections → Request captures**, select a route, start a capture, run the workload and stop the capture. Open it and select **Score responses**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
 
 ## Set up a fair comparison
 
 1. In **Candidate models**, check that the model that served the request is selected. DodoRouter preselects it when its key and model are available. Add the alternative provider key and model. Leave **Prompt variants** empty to compare models with the request as served.
 2. Under **Judge rubric**, describe what makes an answer acceptable. For a support reply, criteria could read *“Answer the customer's question, use the refund window stated in the supplied policy, and give the next step. An invented policy is a serious error.”* The judge scores on a 0–100 scale. You can also supply examples of good and bad answers.
 3. Select a **Judge key** and **Judge model**. A separate key can keep judging from competing with candidate requests for the same quota.
-4. Review the **Run plan** before selecting **Create & run benchmark**. For example, four requests × two models × three repetitions yields 24 candidate answers to judge. Repetitions show how much answers vary. Each additional prompt variant also multiplies the work.
+4. Review the **Run plan** before selecting **Run automated review**. For example, four requests × two models × three repetitions yields 24 candidate answers to judge. Repetitions show how much answers vary. Each additional prompt variant also multiplies the work.
 
 ## Read the results
 
