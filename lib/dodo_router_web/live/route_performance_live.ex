@@ -912,7 +912,9 @@ defmodule DodoRouterWeb.RoutePerformanceLive do
                         >
                           <td class="pl-3 pr-1 py-2 text-sm sm:px-4">
                             <.link
-                              navigate={~p"/routers/#{@selected_router.id}/sessions/#{s.session_id}"}
+                              navigate={
+                                ~p"/sessions/#{s.session_id}/timeline?#{[application_id: @app.id]}"
+                              }
                               class="break-all font-medium text-base-content hover:text-primary"
                             >
                               {session_label(s)}

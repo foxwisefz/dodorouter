@@ -285,7 +285,7 @@ defmodule DodoRouterWeb.MonitorComponents do
         <.outlier
           :for={item <- @outliers.sessions}
           row={item}
-          path={~p"/routers/#{@router.id}/sessions/#{item.id}"}
+          path={~p"/sessions/#{item.id}/timeline?#{[application_id: @app_id]}"}
           label={"Session · #{item.id}"}
         />
       </section>

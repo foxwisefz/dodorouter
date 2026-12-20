@@ -626,18 +626,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 <.icon name="hero-pencil" class="size-4" /> Edit
               </.link>
               <.link
-                navigate={~p"/routers/#{@router}/recordings"}
-                class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
-              >
-                <.icon name="hero-stop-circle" class="size-4" /> Captures
-              </.link>
-              <.link
-                navigate={~p"/routers/#{@router}/sessions"}
-                class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
-              >
-                <.icon name="hero-video-camera" class="size-4" /> Conversations
-              </.link>
-              <.link
                 id="router-playground-link"
                 navigate={~p"/playground?#{@try_params}"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"

@@ -99,7 +99,7 @@ If your client cannot set headers, add `dodo_capture_audio=output` to the WebSoc
 
 To hear both speakers in future sessions, use `X-Dodo-Capture-Audio: both` or `dodo_capture_audio=both`. A transcript and a `first_reply_audio` marker cannot restore an unsaved recording. On the conversation timeline, **Read missing replies** can speak the transcript with a local browser voice. This synthetic audio is only a listening aid.
 
-The router owner can listen in **Sessions → Conversation** or the individual turn log. WAV clips are stored separately and deleted with the log. To let an agent download saved clips, [grant separate MCP audio access](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Recording alone grants no agent access. Realtime turns are excluded from text evaluations. Save complete microphone audio to [replay a single Gemini Live question on Google or OpenAI](/docs/conversation-replay/#replay-one-gemini-live-turn).
+The router owner can listen in the **Conversations** timeline or the individual turn log. WAV clips are stored separately and deleted with the log. To let an agent download saved clips, [grant separate MCP audio access](/docs/agent-access/#give-an-agent-access-to-gemini-live-recordings). Recording alone grants no agent access. Realtime turns are excluded from text evaluations. Save complete microphone audio to [replay a single Gemini Live question on Google or OpenAI](/docs/conversation-replay/#replay-one-gemini-live-turn).
 
 New turns retain selected setup fields for replay alongside system instructions and tools. These include generation and thinking settings, prebuilt voice and language, activity detection, transcription, proactivity and context window compression. The additional settings have a 64 KiB budget. Check for `gemini_settings_truncated` before assuming every option was captured. Earlier recordings can lack these settings.
 
@@ -115,7 +115,7 @@ Choose `gemini-4-live` on a Google step. In the client setup, set `generationCon
 
 For native Google sessions, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
 
-During an active turn the dashboard shows an in-flight row, including when you open Logs mid-turn. A session ID also lets you follow that turn from the router’s Sessions page. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
+Open **Conversations → Search requests** to see an in-flight turn. Use **Live flow** to follow activity across routes. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).
 
 Open the turn’s **Conversation** tab to read any speech Gemini transcribed. **You** shows text from `serverContent.inputTranscription` and **Gemini** shows text from `serverContent.outputTranscription`. Either side can appear on its own, including on an interrupted turn. The router collects text already in the stream. Capturing it requires no extra Gemini request or change to the client’s transcription settings. By default, only the transcript and turn metadata are saved from the audio stream.
 
@@ -125,7 +125,7 @@ In MCP, filter `list_logs` by `provider: "google"` and `session_id`, then call `
 
 ### System prompt
 
-Open a turn’s **Conversation** tab and expand **System prompt** to read the instruction text your client sent in the setup Gemini accepted. The session view shows the prompt before the first visible Gemini turn and again when it changes. To inspect the saved JSON, open the turn’s **Trace** tab and expand **Captured fields from Gemini Live setup** under **You sent**. A resumed connection can omit a new instruction even when Gemini retains earlier context.
+Open a turn’s **Conversation** tab and expand **System prompt** to read the instruction text your client sent in the setup Gemini accepted. To inspect the saved JSON, open the turn’s **Trace** tab and expand **Captured fields from Gemini Live setup** under **You sent**. A resumed connection can omit a new instruction even when Gemini retains earlier context.
 
 With `logs:read_bodies`, MCP `get_log` exposes the captured text in `request_body.setup.systemInstruction.parts[].text` on completed and interrupted turns. The router keeps the text parts in order, up to 128 nonempty parts and 64 KiB of UTF-8 text in total. If either limit clips the prompt, `truncation_flags` includes `gemini_system_instruction_truncated`. Logging uses the existing setup frame and requires no additional Gemini call.
 
@@ -137,7 +137,7 @@ Open **Trace → Captured fields from Gemini Live setup** to inspect the tools y
 
 ### Session timeline
 
-Open the router’s **Sessions** page and select the session. **Conversation** shows each exchange with forwarded client text in place. Choose **Event timeline** to inspect the order and timestamps of the underlying observations. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).
+Open **Conversations** and select the conversation to see when events occurred across routes. Select a linked request to inspect its transcript and setup. An agent with `logs:read_bodies` can inspect each turn’s events in `get_log` at `response_body.timeline`. Every event has a `type`, a UTC timestamp (`at`) and elapsed milliseconds from the turn’s first observed event (`offset_ms`).
 
 | Event type | What the router observed |
 | --- | --- |

@@ -43,6 +43,6 @@ Choose **Edit in Playground** on a saved text request. Review the latest user te
 
 ## Navigate by keyboard
 
-Press **⌘K** or **Ctrl+K** to see actions for the current page and workspace destinations. Paste an ID or type `session:AzVrM9010gMi`, `recording:` followed by a recording ID, or `request:` followed by a request ID. A bare UUID defaults to request search. Use the arrow keys and Enter to choose another result. A unique session or recording opens directly. If several routers share the session ID, choose the router from the results.
+Press **⌘K** or **Ctrl+K** to see actions for the current page and workspace destinations. Paste an ID or type `session:AzVrM9010gMi`, `recording:` followed by a recording ID, or `request:` followed by a request ID. A bare UUID defaults to request search. Use the arrow keys and Enter to choose another result. A unique session or recording opens directly. Shared session IDs open in Conversations. Choose an application if prompted.
 
-On Requests, Sessions, Recordings and the session timeline, **J** and **K** select the next and previous visible row. **Enter** opens it and **C** copies its ID. On a session timeline, **C** copies the selected exchange’s request ID. Press **T** for the trace of a selected request or exchange, **F** to focus a list search, or **?** for shortcut help. On request details, **Esc** returns to the previous view.
+In request search, Conversations and Captures, **J** and **K** select the next and previous visible row. **Enter** opens it and **C** copies its ID. Press **T** for the trace of a selected request, **F** to focus a list search, or **?** for shortcut help. On request details, **Esc** returns to the previous view.

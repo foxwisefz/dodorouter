@@ -292,7 +292,7 @@ defmodule DodoRouterWeb.LogLiveTest do
         if provider == "google" do
           assert has_element?(
                    view,
-                   "#voice-session-link[href='/routers/#{router.id}/sessions/voice-lesson']",
+                   "#voice-session-link[href^='/sessions/voice-lesson/timeline?application_id=']",
                    "View session conversation"
                  )
         end
@@ -492,7 +492,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       assert has_element?(
                live,
-               ~s(a[href="/routers/#{router.id}/sessions/checkout-flow"])
+               ~s(a[href^="/sessions/checkout-flow/timeline?application_id="])
              )
     end
 

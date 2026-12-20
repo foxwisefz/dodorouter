@@ -21,7 +21,7 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
     %{router: router, recording: recording, log: log}
   end
 
-  for surface <- [:router, :requests, :performance, :session, :recording] do
+  for surface <- [:router, :requests, :performance, :recording] do
     @surface surface
     test "#{surface} logs carry an unambiguous instant for browser-local display", context do
       %{conn: conn, log: log} = context
@@ -119,6 +119,7 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
   end
 
   defp time_selector(:router, id), do: "#recent_logs-#{id}-time"
+  defp time_selector(:recording, id), do: "#logs-#{id}-time"
   defp time_selector(:requests, id), do: "#logs-#{id}-time"
   defp time_selector(_surface, id), do: "#log-time-#{id}"
 
@@ -130,9 +131,6 @@ defmodule DodoRouterWeb.LogLocalTimeTest do
     ~p"/applications/#{app.id}/costs/details?router_id=#{router.id}"
   end
 
-  defp page_path(:session, %{router: router}),
-    do: ~p"/routers/#{router.id}/sessions/local-time-session"
-
   defp page_path(:recording, %{router: router, recording: recording}),
-    do: ~p"/routers/#{router.id}/recordings/#{recording.id}"
+    do: ~p"/logs?#{[router_id: router.id, recording_id: recording.id]}"
 end

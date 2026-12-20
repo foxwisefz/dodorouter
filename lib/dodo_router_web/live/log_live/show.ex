@@ -12,7 +12,7 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouterWeb.Components.Charts
   alias DodoRouterWeb.LogLive.RequestEvidence
   alias DodoRouterWeb.MarkdownRenderer
-  alias DodoRouterWeb.SessionLive.GeminiTurn
+  alias DodoRouterWeb.LogLive.GeminiTurn
 
   import DodoRouterWeb.PromptComponents
 
@@ -25,6 +25,20 @@ defmodule DodoRouterWeb.LogLive.Show do
         log -> log
       end
 
+    path =
+      if log.session_id do
+        DodoRouterWeb.ApplicationPath.for_section(
+          socket.assigns.current_scope,
+          %{
+            "router_id" => log.router_id,
+            "session_id" => log.session_id,
+            "application_id" => params["application_id"]
+          },
+          :timeline
+        )
+      end
+
+    socket = assign(socket, conversation_path: path)
     highlight_index = parse_message_param(params["message"])
 
     {req_messages, req_params} = MessageNormalizer.parse_request_body(log.request_body)
@@ -663,7 +677,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                 Session
               </div>
               <.link
-                navigate={~p"/routers/#{@log.router_id}/sessions/#{@log.session_id}"}
+                navigate={@conversation_path}
                 class="text-xs font-mono text-primary hover:underline break-all"
                 title="All requests in this session"
               >
@@ -884,7 +898,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     <.link
                       :if={GeminiTurn.matches?(@log) && @log.session_id}
                       id="voice-session-link"
-                      navigate={~p"/routers/#{@log.router_id}/sessions/#{@log.session_id}"}
+                      navigate={@conversation_path}
                       class="link link-primary inline-flex items-center gap-1 mb-3 text-sm"
                     >
                       View session conversation <.icon name="hero-arrow-right" class="size-4" />

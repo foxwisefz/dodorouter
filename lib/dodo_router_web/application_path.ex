@@ -2,8 +2,8 @@ defmodule DodoRouterWeb.ApplicationPath do
   use DodoRouterWeb, :verified_routes
   alias DodoRouter.Applications
 
-  @sections ~w(overview routing costs experiments recordings conversations)
-  @filters ~w(q page filter previews range router_id)
+  @sections ~w(overview routing costs experiments recordings conversations timeline capture)
+  @filters ~w(q page filter previews range router_id session_id recording_id)
 
   def for_section(scope, params, section) do
     apps = Applications.ensure_home(scope)
@@ -47,7 +47,17 @@ defmodule DodoRouterWeb.ApplicationPath do
     query = Map.take(filters(params), ~w(q page filter previews))
     performance = is_binary(params["router_id"]) or is_binary(params["range"])
 
+    session = params["session_id"]
+    capture = params["recording_id"]
+    route = params["router_id"]
+
     case section do
+      "timeline" when is_binary(session) ->
+        ~p"/sessions/#{session}/timeline?#{[application_id: app.id]}"
+
+      "capture" when is_binary(capture) and is_binary(route) ->
+        ~p"/logs?#{[application_id: app.id, router_id: route, recording_id: capture]}"
+
       "experiments" ->
         ~p"/applications/#{app.id}/experiments"
 

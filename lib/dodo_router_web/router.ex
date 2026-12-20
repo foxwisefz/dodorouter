@@ -158,6 +158,10 @@ defmodule DodoRouterWeb.Router do
     get "/logs/:id/audio/:side", VoiceClipController, :show
     get "/playground/voice", RealtimeProxyController, :playground
 
+    get "/routers/:router_id/sessions", LegacyNavigationController, :route_conversations
+    get "/routers/:router_id/sessions/:session_id", LegacyNavigationController, :timeline
+    get "/routers/:router_id/recordings", LegacyNavigationController, :route_captures
+    get "/routers/:router_id/recordings/:recording_id", LegacyNavigationController, :capture
     get "/evals", LegacyNavigationController, :experiments
     get "/dashboard", LegacyNavigationController, :overview
     get "/recordings", LegacyNavigationController, :recordings
@@ -202,11 +206,6 @@ defmodule DodoRouterWeb.Router do
       live "/evals/:id", EvalLive.Show, :show
       live "/playground", PlaygroundLive, :index
 
-      live "/routers/:router_id/sessions", SessionLive.Index, :index
-      live "/routers/:router_id/sessions/:session_id", SessionLive.Show, :show
-
-      live "/routers/:router_id/recordings", RecordingLive.Index, :index
-      live "/routers/:router_id/recordings/:id", RecordingLive.Show, :show
       live "/routers/:router_id/recordings/:recording_id/evals/new", EvalLive.New, :from_recording
 
       live "/experiments", ExperimentLive, :index

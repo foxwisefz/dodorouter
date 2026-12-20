@@ -57,19 +57,22 @@ defmodule DodoRouterWeb.SurfaceParityTest do
     refute has_element?(live, "#idempotent-replay-link")
   end
 
-  test "the session page shows the token-attribution rollup", %{conn: conn, user: user} do
+  test "MCP retains per-session token attribution after screen retirement", %{user: user} do
     {router, _api_key} = RoutersFixtures.router_fixture(user)
 
     LogsFixtures.log_fixture(router, %{session_id: "q-1", token_attribution: attribution(100)})
     LogsFixtures.log_fixture(router, %{session_id: "q-1", token_attribution: attribution(50)})
 
-    {:ok, live, html} = live(conn, ~p"/routers/#{router.id}/sessions/q-1")
+    principal = DodoRouter.Agents.Principal.from_oauth(%{scope: ["logs:read"]}, user)
 
-    assert has_element?(live, "#session-token-attribution", "Tool results")
-    assert has_element?(live, "#session-token-attribution", "Read")
-    # Summed across both rows.
-    assert html =~ "Summed across 2 requests"
-    # Zero buckets stay out.
-    refute has_element?(live, "#session-token-attribution", "File contents")
+    assert {:ok, %{request_count: 2, token_attribution: totals}, _} =
+             DodoRouter.MCP.Tools.call(principal, "get_session", %{
+               "router" => router.slug,
+               "session_id" => "q-1"
+             })
+
+    assert totals["basis_tokens"] == 150
+    assert totals["rows"] == 2
+    assert totals["buckets"]["tool_results"]["by_tool"]["Read"] == 75
   end
 end

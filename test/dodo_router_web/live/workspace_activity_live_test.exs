@@ -39,7 +39,8 @@ defmodule DodoRouterWeb.WorkspaceActivityLiveTest do
     for r <- [own, foreign], do: LogsFixtures.log_with_session(r, "AbCd")
     LogsFixtures.log_with_session(other, "abcd")
     path = redirected_to(get(conn, "/sessions?open=AbCd"))
-    assert path == "/routers/#{own.id}/sessions/AbCd"
+    [app] = DodoRouter.Applications.list(DodoRouter.Accounts.Scope.for_user(user))
+    assert path == "/sessions/AbCd/timeline?application_id=#{app.id}"
     LogsFixtures.log_with_session(other, "AbCd")
     {:ok, v, _} = live(conn, redirected_to(get(conn, "/sessions?open=AbCd")))
     assert has_element?(v, "#app-conversations a[data-entry-id='AbCd']", own.slug)
@@ -47,7 +48,10 @@ defmodule DodoRouterWeb.WorkspaceActivityLiveTest do
     {:ok, capture} = Recordings.start_recording(own)
     {:ok, hidden} = Recordings.start_recording(foreign)
     path = redirected_to(get(conn, "/recordings?open=#{capture.id}"))
-    assert path == "/routers/#{own.id}/recordings/#{capture.id}"
+
+    assert path ==
+             ~p"/logs?#{[application_id: app.id, router_id: own.id, recording_id: capture.id]}"
+
     {:ok, v, _} = live(conn, redirected_to(get(conn, "/recordings?open=#{hidden.id}")))
     assert has_element?(v, "#no-captures", "No matching")
   end

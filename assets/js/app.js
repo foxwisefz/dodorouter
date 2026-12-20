@@ -5,7 +5,6 @@ import { commands, contextCommands } from "./commands"
 import ExperimentCompare from "./experiment_compare"
 import {ReplayLab} from "./replay_lab"
 import {ConversationTimeline} from "./conversation_timeline"
-import {SessionReader} from "./session_reader"
 import "./investigate"
 // If you want to use Phoenix channels, run `mix help phx.gen.channel`
 // to get started and then uncomment the line below.
@@ -37,7 +36,6 @@ import {RequestFlowAnimation} from "./request_flow_animation"
 import {LogEntryAnimations} from "./log_entry_animations"
 import {CopyButton} from "./copy_button"
 import {ScrollRail} from "./scroll_rail"
-import {VoiceTurnIndex} from "./voice_turn_index"
 import {VizTooltip} from "./viz_tooltip"
 import {JsonTree} from "./json_tree"
 import {LocalTime} from "./local_time"
@@ -54,7 +52,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ExperienceReview, PipelineAudio, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
+  hooks: {...colocatedHooks, ExperienceReview, PipelineAudio, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
 })
 
 // Show progress bar on live navigation and form submits

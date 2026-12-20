@@ -92,14 +92,14 @@ Open **Settings → Connected agents** to review MCP connections, calls, request
 Choose **Conversations → Search requests** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
 
 Request timestamps use your browser's local timezone in the router's recent
-logs, the Requests list, dashboard recent requests, session and recording logs,
+requests, application conversations, capture search results,
 and replay comparisons. Hover over a timestamp for the full local date, time
 and timezone. Live updates use the same timezone. Before JavaScript connects,
 the fallback is explicitly labelled UTC; stored and API timestamps remain UTC.
 
-Combine **Router**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
+Combine **Route**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
 
-Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Replay** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
+Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Try a change** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
 
 For a voice turn, open **Conversation** to read any transcript the provider supplied. **You** identifies the user’s speech and **OpenAI** or **Gemini** identifies the reply. Either speaker can appear on its own. Older turns and turns without captured text show a message explaining that no transcript was captured. [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs) · [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).
 
@@ -109,7 +109,7 @@ For a voice turn that used tools, open **Trace → You sent** for tool definitio
 
 To test one question, open the conversation timeline and expand **Replay one voice turn**. Preview the saved Gemini microphone clip and choose a replay destination. A Google connection offers Gemini thinking and setup controls. OpenAI API and OpenAI Codex connections offer a Realtime model and voice. The Codex plan label shows the equivalent API price when available. The destination receives the recording and reconstructed history. You can override instructions on either provider. Use recorded tools or disable them. Each run uses provider quota and may incur charges. Listen to the new reply and check its transcript, timing, cost and linked log. [Replay setup and live tools via MCP](/docs/conversation-replay/#replay-one-gemini-live-turn).
 
-For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. In the session view, expand **System prompt** before the first turn or where the prompt changes. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
+For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
 
 For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation** for the answer and linked sources. **Trace** shows declared tools, tool choice, calls, URL citations, fetch counts and saved stream events. The conversation timeline places tool calls at response completion when individual execution times are unknown.
 
@@ -117,11 +117,7 @@ For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation
 
 **Conversations** combines related activity across the application’s routes by session ID. **Captures** searches existing recording windows and lets you start or stop a capture on a selected route. **Saved collections** bookmarks individual conversations.
 
-Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the whole session chronologically. With more than 100 exchanges the chart groups consecutive requests into 100 columns. Each bar links to the exchange with the highest value for that metric in the group. Rows have independent scales. Expand **Response preview** for up to 500 characters of retained text, including Messages, Responses, Gemini and chat formats.
-
-For an unnamed session, the detail page uses a short excerpt of the first request as its heading when available. This stays local to the page. Editing the session name overrides it. Input growth is flagged when a request adds at least 1,024 tokens and 50% compared with the preceding request. Cost flags compare individual requests with the median of at least five positive metered costs and appear at three times the median. Earlier flags update as new exchanges change the median. For recorded voice timelines, **Longest tool waits** pairs tool calls and results by ID on the current page. Times include transport and client work. Ordinary text requests do not record external tool execution time.
-
-Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
+Open a conversation to inspect its cross-route timeline. Old route-specific session links open this timeline. If the route belongs to several applications, choose the application first. For the original per-route request totals and token attribution, use [MCP](/docs/agent-access/) with `get_session`.
 
 ### Try a change
 
@@ -147,23 +143,13 @@ The view includes up to 500 requests and 2,000 application events. Large, incomp
 
 Open **Experiments** to [compare models](/docs/evaluations/) on individual requests or [compare experiences](/docs/pipeline-experiments/) across writing and narration. **Saved** includes timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
 
-### Inspect a single router
+<a id="inspect-a-single-router"></a>
 
-Open a route and choose **Conversations** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the session ID first, followed by the user ID when supplied and the latest model. IDs longer than 16 characters show their first and last six characters. Hover over either ID to see it in full. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+### Capture a workload
 
-A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
+Open **Conversations → Captures**. Choose a route, optionally name the capture and select **Start capture**. Run the workload, then choose **Stop capture**. Select the capture to open request search filtered to its ID. Old recording links lead to the same filtered view. Choose **Score responses** on a stopped capture or **Create scored comparison** from its request list.
 
-Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
-
-Gemini Live turns, including those bridged to OpenAI Realtime, appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
-
-Open a Gemini Live or GPT Realtime session in **Conversation** to read saved transcripts, including earlier sessions. The speaker label identifies Gemini or OpenAI. On Gemini Live connections, expand **System prompt** for the accepted setup instructions or **Text forwarded to Gemini** or **Text forwarded to OpenAI** to read context your client supplied. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
-
-A reply stays in one speaker row when the first audio arrives between transcript fragments. Choose **Event timeline** to see the audio marker in order with the fragments, local timestamps and elapsed milliseconds. **Transcript received** marks when the router received transcribed words. Older turns show the transcript and completion time if available. **View log** opens the underlying request and its trace. You can also reach the session from a turn’s **View session conversation** link. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).
-
-**Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In a voice-only session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
-
-Use **Conversations → Captures** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
+The [Recordings API](/docs/api/recordings/) still controls capture windows. Agents can call `get_recording` for totals and `list_logs` with `recording_id` to inspect the captured requests.
 
 If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
@@ -177,7 +163,7 @@ Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
 
-Open a request's **Experiments** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
+Open a request's **Experiments** menu or a capture’s **Score responses** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 
 <a id="playground"></a>
 
