@@ -1,0 +1,86 @@
+.market-hero small { display:block; margin-top:1rem; font-size:.86rem; color:var(--ink); }
+.market-hero .bound { padding-bottom:15vw }
+.market-hero p { max-width:min(44vw,24em) }
+.listening { position:relative; margin-top:clamp(-9rem,-10vw,-4rem); scroll-margin-top:1.5rem }
+#studio {
+  --mint:#96efd0;
+  --dim:#c3d0e5;
+  min-width:0;
+  border-radius:1.75rem;
+  padding:clamp(1.25rem,4vw,3.5rem);
+  background:radial-gradient(ellipse at top right,#234378,transparent 65%),#101f39;
+  color:white;
+  box-shadow:0 25px 55px -29px #11234388;
+  scroll-margin-top:1.25rem;
+}
+#studio:focus { outline:none }
+.studio-head,.studio-nav,#studio .row,#studio .controls,#studio .track { display:flex; align-items:center; gap:1rem }
+.studio-head,.studio-nav,#studio .sound .row { justify-content:space-between; flex-wrap:wrap; gap:.45rem }
+.studio-head { padding-bottom:1.2rem; border-bottom:1px solid #ffffff26 }
+.studio-head strong { color:var(--mint); font-size:.97rem }
+.studio-head span { font-weight:450; color:var(--dim) }
+#scene { margin-block:1.7rem; }
+#studio h2 { font-size:clamp(1.85rem,3.6vw,3.7rem); letter-spacing:-.046em; margin-bottom:.8rem }
+#studio p,#studio blockquote { font-size:clamp(1rem,1.4vw,1.2rem); max-width:69ch; margin-bottom:1rem; color:#edf3ff }
+#studio small,#studio summary,#studio details p,#studio .controls button,#studio #status,.studio-nav { font-size:.87rem; color:var(--dim); line-height:1.55 }
+#studio button,#studio summary,.coding-example summary { cursor:pointer }
+#studio .row,#studio .controls { flex-wrap:wrap; margin-top:1.25rem }
+#studio button,#studio .primary { font-weight:560; font-size:.95rem; transition:transform .18s,background .18s }
+#studio button:hover,#studio .primary:hover { transform:translateY(-2px) }
+#studio .choice { padding:.6rem 1.1rem; border-radius:5rem; border:1px solid #ffffff70 }
+#studio .primary,#studio .play,#studio .choice[aria-pressed=true] { background:var(--mint); color:var(--ink); border-color:transparent }
+#studio .primary { padding:.8rem 1.25rem }
+#studio .track { background:#ffffff0c; border:1px solid #ffffff26; border-radius:1rem; padding:1rem 1.35rem; margin-top:.8rem; align-items:flex-start }
+#studio .play { flex:none; width:3rem; height:3rem; border-radius:50%; display:grid; place-items:center; margin-top:1rem }
+#studio .play svg { width:1.35rem; fill:currentColor }
+#studio .sound { flex:1; min-width:0; font-size:.94rem }
+#studio .sound .row,#studio .controls { margin:0; gap:.5rem }
+#studio canvas { width:100%; height:3rem }
+#studio .controls button,#studio summary { color:var(--mint) }
+#studio details p { margin:.65rem 0 0 }
+#studio details { flex:1 }
+#studio #status:empty,#studio [hidden] { display:none }
+.studio-nav { padding-top:1rem; border-top:1px solid #ffffff26 }
+.studio-nav a:hover { color:white; text-decoration:underline }
+#studio .timing { display:flex; height:1rem; gap:.25rem }
+#studio .timing span { border-radius:1rem; background:var(--mint) }
+#studio .timing span+span { background:#ffc995 }
+#studio .timing + .row { justify-content:space-between; margin:1rem 0 1.5rem }
+#studio table { width:100%; font-variant-numeric:tabular-nums; font-size:.94rem; margin-bottom:1.5rem }
+#studio :is(td,th) { padding:.9rem .35rem; text-align:right; border-bottom:1px solid #ffffff29 }
+#studio :is(td,th):first-child { text-align:left; color:var(--dim) }
+#studio td:last-child { color:var(--mint) }
+.launch-steps { padding-top:clamp(5rem,10vw,10rem) }
+.launch-steps > div { display:grid; grid-template-columns:repeat(3,1fr); gap:3vw; margin-top:3.2rem }
+.launch-steps article { display:flex; flex-direction:column; border-top:1px solid var(--line); padding-top:1.35rem }
+.launch-steps h3 { font-size:clamp(1.5rem,2.1vw,2rem); line-height:1.15; letter-spacing:-.045em; font-weight:600 }
+.launch-steps p:not(.eyeline),.focus-example p:not(.eyeline),.tool-links { margin:1rem 0 0; color:var(--secondary); font-size:1rem }
+.launch-steps .more { margin-top:auto; padding-top:1.5rem }
+.focus-example div { display:grid; grid-template-columns:6.3rem 1fr 3.6rem; align-items:center; gap:.5rem; font-size:.85rem; margin-top:1rem; font-variant-numeric:tabular-nums }
+.focus-example i { height:.75rem; background:#b1c5ea; border-radius:1rem }
+.focus-example div+div i { background:var(--blue) }
+.coding-example { border-block:1px solid var(--line); background:#f5f8fe }
+.coding-example summary { padding-block:1.8rem; font-weight:570 }
+.coding-example summary span,.tool-links a { color:var(--blue); text-decoration:underline; text-underline-offset:.24em }
+.tool-links { margin-top:2.25rem }
+@media(max-width:800px) {
+  .launch-steps > div { grid-template-columns:1fr; gap:2.5rem }
+  .launch-steps .more { padding-top:.9rem }
+  #studio .row { gap:.65rem }
+  #studio .track { padding:.75rem; gap:.7rem }
+  #studio .play { height:2.55rem; width:2.55rem }
+  #studio .choice { padding:.55rem .72rem; font-size:.85rem }
+  #studio table { font-size:.8rem }
+  #studio .controls { align-items:flex-start }
+  #studio .sound .row { margin:0 }
+}
+@media(max-width:740px) {
+  .market-hero .bound { padding-bottom:68vw }
+  .market-hero p { max-width:23rem }
+  .market-hero .actions { flex-wrap:wrap; justify-content:center }
+  .listening { margin-top:-12vw }
+  .studio-head small,.studio-nav a { font-size:.78rem }
+}
+@media(prefers-reduced-motion:reduce) {
+  #studio button:hover,#studio .primary:hover { transform:none }
+}

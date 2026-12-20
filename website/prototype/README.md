@@ -1,6 +1,6 @@
 # Blind listening prototype
 
-Open [index.html](index.html) directly in a browser. This folder sits outside Eleventy’s input directory. The comparison runs locally. Links to the documentation, login and signup leave the prototype.
+Open [index.html](index.html) directly in a browser. Eleventy also publishes the shared media, samples, player and studio scripts on the homepage. The prototype HTML and workspace remain local. The comparison runs locally. Links to the documentation, login and signup leave the prototype.
 
 The two scripts and the request in samples.js are original fiction. media.js contains their MP3 data and waveform peaks. Rendered locally with kokoro-js and the quantized Kokoro-82M v1.0 model, using am_michael for the request and af_heart for both narrations. The openings were tempo adjusted to 30 seconds. No customer traffic or provider benchmark data is included.
 

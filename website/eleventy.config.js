@@ -4,6 +4,10 @@ import path from "node:path";
 
 export default function (eleventyConfig) {
   let decodeText;
+  // The demo and the research prototype use the same audio, timing and player.
+  for (const name of ["media","samples","player","studio"]) {
+    eleventyConfig.addPassthroughCopy({[`prototype/${name}.js`]: `assets/storytime/${name}.js`});
+  }
   // Copy static assets
   eleventyConfig.addPassthroughCopy("src/assets");
 

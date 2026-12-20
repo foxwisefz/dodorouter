@@ -1,0 +1,26 @@
+<section id="features" class="bound listening" aria-label="Blind listening comparison">
+  <article id="studio" aria-label="Storytime demonstration" tabindex="-1">
+    <div class="studio-head">
+      <strong>Storytime <span> / Storytelling app</span></strong>
+      <small>Fictional example · Prepared audio · Simulated timing and prices</small>
+    </div>
+    <div id="scene">
+      <h2>Two brothers. One lunchbox train.</h2>
+      <p>Two writers tell the same story in the same voice. Enable JavaScript to listen, or compare these openings in text.</p>
+      <blockquote>“All aboard!” squeaked a voice inside the lunchbox. Leo lifted the lid.</blockquote>
+      <blockquote>The first time Max and Leo agreed on anything, they nearly fell off a bridge.</blockquote>
+      <details><summary>Compare the writers</summary>
+        <p>The second opening had audio ready sooner. Would you still pick it for the writing? Try more examples before deciding.</p>
+        <a href="/docs/pipeline-experiments/">Plan a blind comparison →</a>
+      </details>
+    </div>
+    <p role="status" id="status"></p>
+    <nav aria-label="Example paths" class="studio-nav" hidden>
+      <a id="diagnose" href="#studio">Hear the original delay</a>
+      <a id="again" href="#studio">Compare the writers</a>
+    </nav>
+  </article>
+</section>
+{% for file in ["media", "samples", "player", "studio"] %}
+<script defer src="/assets/storytime/{{file}}.js"></script>
+{% endfor %}
