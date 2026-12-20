@@ -47,7 +47,15 @@ Use one story and two prepared replies. A visitor should be able to complete thi
 - Report wins, losses, ties, unrated pairs and failures. Show the denominator next to percentages. Keep human votes and automated judgments distinct.
 - For future production verification, record the deployment time, version, traffic mix, sample counts, matched time windows and baseline. Show latency distribution, error rate and cost per comparable task. Mark insufficient evidence and link to example traces. A before-and-after difference alone does not establish cause.
 
-## Handoff to Phase 2
+## Phase 9 release evidence
+
+The public [homepage](../website/src/_includes/marketing-home.njk) uses the [Storytime player](../website/src/_includes/marketing-storytime.njk). The demo identifies a fictional application before the first play. [Sample scripts](../website/prototype/samples.js) and [audio provenance](../website/prototype/README.md) describe the prepared examples. The demonstration never posts a vote, contacts a provider or modifies a route. Its switch and rollback are simulations. Production verification is a comparison of observed windows. The homepage makes no claim that routing caused a change or that DodoRouter monitors traffic in the background.
+
+Run `npm run build` in `website`, then `node test/launch-smoke.mjs` with `PLAYWRIGHT_CORE` and `CHROME_PATH` pointing to local installations. This exercises both label assignments, playback, the illustrative decision and JavaScript-disabled fallback. The signed-in tests in `trial_review_test.exs`, `routing_change_live_test.exs` and `opportunities_test.exs` cover the corresponding product paths.
+
+The website deploys on pushes to main independently of the application release. Publish the app first. Check the hosted application index, a signed-in comparison, routing history and MCP discovery before releasing the website. On 21 December 2026 the signed-out production application index returned HTTP 404 while the existing planner redirected to login. The local release passed the product checks. Production parity remains unverified.
+
+## Original handoff to Phase 2
 
 Build the prepared example first. Reuse the playback vocabulary and timing semantics of the app. Prepare two appropriately licensed samples, transcripts, a timing manifest, the settings diff and a documented source for each cost. Verify sample identity, queue treatment and timing against the manifest. Replace any illustrative figures that disagree with the media. Run the comprehension test in the [brief](product-narrative.md) before handing the design to the application team.
 

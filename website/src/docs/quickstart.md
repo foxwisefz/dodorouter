@@ -87,4 +87,12 @@ To open that same request later, copy the `x-request-id` response header from th
 
 If the response says **No routing configured**, add a step and retry. If the trace shows a failed provider attempt, inspect its status and response body, then check the key and model on that step. [Troubleshoot a request](/docs/troubleshooting/).
 
-You can now use these same environment variables with a coding client. [Connect a coding agent](/docs/integrations/).
+## Try another model on your own examples
+
+Replace the connection check with a few representative prompts you can share with both providers. Keep prompt capture enabled for the examples you want to replay. For a conversation that spans routes, [send a shared session ID and link related calls](/docs/api/events/).
+
+Open **Experiments → New experiment** and choose a captured request. Check the proposed writer, examples and spending limit. A preview makes no provider calls. Running the comparison can incur charges for both writers and any narration.
+
+Vote before revealing the writers. Check the number of matched examples, wait and list cost. A single win is a reason to test more examples. [Plan a blind comparison](/docs/pipeline-experiments/) or [review an eligible routing change](/docs/routing-changes/).
+
+To inspect your coding tool’s own requests separately, [connect a coding client](/docs/integrations/).
