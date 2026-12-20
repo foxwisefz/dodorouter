@@ -7,3 +7,11 @@ The two scripts and the request in samples.js are original fiction. media.js con
 The initial trace and both trial timings are scripted examples. Each trial starts at simulated writer dispatch, after decoding. Its wait ends at first available audio. The sample list costs add fictional writing and speech charges for that opening. Prices, trace times and script identities live in samples.js. A reload resets the vote and randomizes labels.
 
 For a moderated session use the [Phase 1 script](../../brain/promise-to-product.md). The direct hero link starts the blind comparison. Play the original request first to see the diagnostic path. Participant choices stay in memory. No paid request, routing action or analytics event is sent.
+
+## Signed-in experience
+
+Open [app.html](app.html) for the Phase 3 workspace. Start at Overview, inspect the conversation, compare writers and make a routing decision. The demo uses fictional numbers and local audio. The named models did not generate the samples. A simulated switch changes only the in-memory route. Restore creates a new demo version. There is no simulated claim of post-switch success.
+
+Change the scenario in the sidebar or below the mobile workspace to test missing speech linkage and an expired connection. Changing scenarios or reloading discards the local decision. The two prototypes share the same recordings, so use fresh listeners to assess blind preference.
+
+Run `node website/prototype/smoke.mjs` with Playwright Core and Chromium available. If installed externally, set `PLAYWRIGHT_CORE` to the absolute path of its index.mjs and `CHROME_PATH` to the browser executable. This optional check runs locally at desktop and mobile widths and rejects HTTP traffic.
