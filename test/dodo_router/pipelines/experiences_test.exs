@@ -200,4 +200,41 @@ defmodule DodoRouter.Pipelines.ExperiencesTest do
     assert d["seconds"] == 30
     assert d["max_cost_usd"] == 5
   end
+
+  test "suggestions preserve effort, rank by goal and explain the evidence", c do
+    log(c, "story", "span")
+
+    for {id, output, efforts} <- [
+          {"aaa", "0.01", ~w(low)},
+          {"paper-v4", "3.9", ~w(low high)},
+          {"other", "0.5", ~w(high)},
+          {"paper-v5", "3.9", ~w(high)}
+        ] do
+      Repo.insert!(%Model{
+        provider_slug: "openai",
+        model_id: id,
+        display_name: id,
+        input_price_per_million: Decimal.new(1),
+        output_price_per_million: Decimal.new(output),
+        reasoning_efforts: efforts
+      })
+    end
+
+    {:ok, [path]} = Experiences.discover(c.scope, c.ids, %{})
+    by_goal = Map.new(path["suggestions"], &{&1["goal"], &1})
+    assert by_goal["cost"]["model"] == "other"
+    assert by_goal["cost"]["reason"] =~ "$0.5"
+    assert by_goal["speed"]["reason"] =~ "high"
+    assert by_goal["model"]["model"] == "paper-v4"
+    assert by_goal["quality"]["model"] == "paper-v4"
+    assert by_goal["quality"]["reasoning_effort"] == "high"
+    assert {:ok, quality} = Experiences.plan(path, %{"goal" => "quality"})
+    assert quality["objective"] =~ "accuracy"
+
+    assert {:error, reason} =
+             Experiences.plan(path, %{"model" => "aaa", "reasoning_effort" => "high"})
+
+    assert reason =~ "low"
+    assert {:ok, _} = Experiences.plan(path, %{"model" => "aaa", "reasoning_effort" => nil})
+  end
 end

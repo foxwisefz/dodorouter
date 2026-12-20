@@ -227,7 +227,12 @@ defmodule DodoRouter.Pipelines.Tools do
                     "description",
                     "Select one discovery result. Required for multiple matches."
                   ),
-                "goal" => %{"type" => "string", "enum" => ~w(model speed cost)},
+                "goal" => %{
+                  "type" => "string",
+                  "enum" => ~w(model quality speed cost),
+                  "description" =>
+                    "Model and quality suggest an alternative writer. Speed lowers reasoning one supported level. Cost looks for a lower output rate without increasing the input rate. Suggestions need testing."
+                },
                 "model" =>
                   Map.put(
                     @text,
@@ -282,10 +287,10 @@ defmodule DodoRouter.Pipelines.Tools do
      "Saved experiments on authorized routers, including drafts, plus your ElevenLabs connection IDs. Reuse entries marked study with trial_from_traffic. Use list_eval_targets for writers.",
      @read, %{}, []},
     {"get_pipeline_results", "Get pipeline results",
-     "Read blind outputs, timing, costs and ratings. In traffic trials, group by scenario. Reveal to see variant 0 (control), challengers and paired wins, losses and ties. Explicit preference votes take priority over paired human scores. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
+     "Read blind outputs, completed_stages per run, timing, costs and ratings. In traffic trials, group by scenario. Reveal to see variant 0 (control), challengers, paired wins, losses and ties, and each challenger’s summary[].evidence with matched wait and cost, coverage and advisory recommendation. Explicit preference votes take priority over paired human scores. On streamed runs first_sentence_ms and first_audio_ms start at final writer dispatch and exclude queue waits. elapsed_ms includes queues. starvation_ms estimates playback gaps without buffering. Reveal for stage details. Top-level cost counts shared stages once. Use get_pipeline_artifact for a run's WAV.",
      @results, @result, ~w(experiment_id)},
     {"compare_pipeline_runs", "Compare pipeline runs",
-     "Compare all candidates in one experiment by scenario (traffic trials), blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
+     "Read completed_stages per run. Reveal traffic trials for summary[].evidence with matched wait and cost, vote and score counts and advisory recommendation. Compare all candidates in one experiment by scenario (traffic trials), blind label, first playable audio, elapsed time, cost and ratings. Streamed runs separate first_sentence_ms and first_audio_ms from writer_queue_ms and speech_queue_ms. Compare estimated starvation_ms with duration_ms and optional discarded_ms at interrupt_after_ms.",
      @results, @result, ~w(experiment_id)},
     {"get_pipeline_artifact", "Get pipeline audio",
      "Fetch a candidate WAV as one audio content block. Select a run whose audio flag is true.",

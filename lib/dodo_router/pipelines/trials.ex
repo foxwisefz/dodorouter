@@ -197,15 +197,32 @@ defmodule DodoRouter.Pipelines.Trials do
   defp unwrap({:ok, result}), do: result
   defp unwrap({:error, msg}), do: throw({:invalid, msg})
 
-  def summary(rows) do
+  def summary(rows, opts \\ []) do
     groups = Enum.group_by(rows, & &1["variant"])
     control = Map.new(Map.get(groups, 0, []), &{&1["scenario"], &1})
 
+    expected = max(Keyword.get(opts, :cases, 0), length(Enum.uniq_by(rows, & &1["scenario"])))
+
+    speech =
+      opts[:speech] || Enum.any?(rows, &(&1["audio"] == true || is_number(&1["first_audio_ms"])))
+
+    wait = if speech, do: "first_audio_ms", else: "elapsed_ms"
+
     for {v, samples} <- Enum.sort(groups) do
       done = Enum.filter(samples, &(&1["status"] == "completed"))
-      pairs = for r <- done, v != 0, verdict = compare(r, control[r["scenario"]]), do: verdict
 
-      %{
+      matches =
+        for r <- done,
+            v != 0,
+            %{"status" => "completed"} = baseline <- [control[r["scenario"]]],
+            do: {baseline, r}
+
+      pairs =
+        for {baseline, r} <- matches, verdict = compare(r, baseline), do: {verdict, preference(r)}
+
+      choices = Enum.count(pairs, fn {_, vote} -> not is_nil(vote) end)
+
+      row = %{
         "variant" => v,
         "name" => hd(samples)["name"],
         "completed" => length(done),
@@ -214,16 +231,64 @@ defmodule DodoRouter.Pipelines.Trials do
         "mean_elapsed_ms" => mean(done, & &1["elapsed_ms"]),
         "mean_cost_usd" => mean(done, & &1["cost_usd"]),
         "rating" => mean(done, &score/1),
-        "wins" => Enum.count(pairs, &(&1 == :win)),
-        "losses" => Enum.count(pairs, &(&1 == :loss)),
-        "ties" => Enum.count(pairs, &(&1 == :tie)),
+        "wins" => Enum.count(pairs, &(elem(&1, 0) == :win)),
+        "losses" => Enum.count(pairs, &(elem(&1, 0) == :loss)),
+        "ties" => Enum.count(pairs, &(elem(&1, 0) == :tie)),
         "paired" => if(v == 0, do: 0, else: length(pairs)),
         "run_id" => get_in(List.first(done), ["id"])
       }
+
+      if v == 0 do
+        row
+      else
+        evidence = %{
+          "expected" => expected,
+          "matched" => length(matches),
+          "choices" => choices,
+          "scores" => length(pairs) - choices,
+          "elapsed" => metric(matches, "elapsed_ms"),
+          "wait" => metric(matches, wait),
+          "cost" => metric(matches, "cost_usd")
+        }
+
+        action = recommend(row, evidence, Keyword.get(opts, :status, "completed"))
+        Map.put(row, "evidence", Map.put(evidence, "recommendation", action))
+      end
     end
   end
 
-  defp compare(row, %{"status" => "completed"} = control) do
+  # Pair each measurement independently. A missing timing must not change
+  # the set of cases used for cost or leave a one-sided baseline.
+  defp metric(matches, key) do
+    observed = Enum.filter(matches, fn {b, r} -> is_number(b[key]) and is_number(r[key]) end)
+    baseline = mean(observed, fn {b, _} -> b[key] end)
+    challenger = mean(observed, fn {_, r} -> r[key] end)
+
+    %{
+      "metric" => key,
+      "pairs" => length(observed),
+      "baseline" => baseline,
+      "challenger" => challenger,
+      "delta" => if(baseline, do: challenger - baseline)
+    }
+  end
+
+  defp recommend(row, evidence, status) do
+    n = evidence["expected"]
+    metrics = [evidence["cost"], evidence["wait"]]
+
+    cond do
+      status != "completed" or evidence["matched"] != n -> "incomplete"
+      row["paired"] != n -> "review"
+      row["wins"] == row["losses"] -> "tie"
+      row["wins"] < row["losses"] -> "keep"
+      Enum.any?(metrics, &(&1["pairs"] != n)) -> "measure"
+      Enum.any?(metrics, &(&1["delta"] > 0)) -> "tradeoff"
+      true -> "consider"
+    end
+  end
+
+  defp compare(row, control) do
     case {preference(row), preference(control)} do
       {"preferred", "other"} ->
         :win
@@ -250,8 +315,6 @@ defmodule DodoRouter.Pipelines.Trials do
         nil
     end
   end
-
-  defp compare(_, _), do: nil
 
   defp preference(r),
     do: Enum.find_value(r["ratings"], fn x -> if x["source"] == "preference", do: x["choice"] end)

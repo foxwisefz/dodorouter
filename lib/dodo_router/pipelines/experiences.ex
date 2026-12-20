@@ -9,6 +9,8 @@ defmodule DodoRouter.Pipelines.Experiences do
   @goals %{
     "speed" => "Which response feels faster without sacrificing quality?",
     "cost" => "Can we lower cost while keeping the quality of the experience?",
+    "quality" =>
+      "Which reply best answers the request? Judge accuracy, relevance and clarity before revealing the models.",
     "model" => "Which response would you ship?"
   }
 
@@ -86,11 +88,17 @@ defmodule DodoRouter.Pipelines.Experiences do
       |> Enum.map(&elem(&1, 1))
       |> Enum.uniq()
       |> Map.new(fn slug ->
-        {slug, Models.offerable_models(slug) |> Enum.filter(&writer?/1)}
+        {slug, writers(slug)}
       end)
 
     Map.new(keys, fn {id, slug} -> {id, catalogs[slug]} end)
   end
+
+  def writers(slug) do
+    slug |> Models.offerable_models() |> Enum.filter(&writer?/1)
+  end
+
+  def efforts(model), do: Enum.filter(@efforts, &(&1 in (model.reasoning_efforts || [])))
 
   defp writer?(m) do
     output = get_in(m.metadata, ["modalities", "output"])
@@ -104,55 +112,100 @@ defmodule DodoRouter.Pipelines.Experiences do
   end
 
   defp suggestions(path, catalog) do
-    current = Enum.find(catalog, &(&1.model_id == path["model"]))
-    effort = path["reasoning_effort"]
-    others = Enum.reject(catalog, &(&1 == current))
+    case Enum.find(catalog, &(&1.model_id == path["model"])) do
+      nil -> []
+      current -> rank(current, path["reasoning_effort"], catalog)
+    end
+  end
+
+  defp rank(current, effort, catalog) do
+    # A model comparison must never silently reset an explicit effort.
+    others =
+      catalog
+      |> Enum.filter(
+        &(&1.model_id != current.model_id and (is_nil(effort) or effort in efforts(&1)))
+      )
+      |> Enum.sort_by(& &1.model_id)
+
+    supported = efforts(current)
 
     lower =
-      if current && effort in @efforts && effort in (current.reasoning_efforts || []) do
-        @efforts
-        |> Enum.take_while(&(&1 != effort))
-        |> Enum.reverse()
-        |> Enum.find(&(&1 in (current.reasoning_efforts || [])))
-      end
+      if effort in supported, do: supported |> Enum.take_while(&(&1 != effort)) |> List.last()
 
     cheap =
-      current &&
-        Enum.find(others, fn m ->
-          Decimal.lt?(m.output_price_per_million, current.output_price_per_million) and
-            Decimal.lte?(m.input_price_per_million, current.input_price_per_million)
-        end)
+      others
+      |> Enum.filter(fn m ->
+        Decimal.lt?(m.output_price_per_million, current.output_price_per_million) and
+          Decimal.lte?(m.input_price_per_million, current.input_price_per_million)
+      end)
+      |> Enum.sort_by(& &1.input_price_per_million, Decimal)
+      |> Enum.min_by(& &1.output_price_per_million, Decimal, fn -> nil end)
 
-    # Prefer another member of the same model family where one is available.
-    family = fn m ->
-      m.model_id |> Path.basename() |> String.split(~r/[-_.0-9]/, parts: 2) |> hd()
-    end
+    family = family(current)
+    siblings = Enum.filter(others, &(family(&1) == family))
 
     alternative =
-      current && (Enum.find(others, &(family.(&1) == family.(current))) || List.first(others))
+      Enum.min_by(
+        if(siblings == [], do: others, else: siblings),
+        fn m ->
+          Decimal.sub(m.output_price_per_million, current.output_price_per_million)
+          |> Decimal.abs()
+        end,
+        Decimal,
+        fn -> nil end
+      )
 
     [
-      lower && suggestion("speed", current, lower, "Try less reasoning on the same writer."),
+      lower &&
+        suggestion(
+          "speed",
+          current,
+          lower,
+          "Reduce reasoning from #{effort} to #{lower} on #{current.model_id}. Test whether less reasoning reduces the wait without hurting the answer."
+        ),
       cheap &&
         suggestion(
           "cost",
           cheap,
           effort,
-          "Lower output token rate with no increase in input rate."
+          "#{cheap.model_id} has the lowest qualifying output rate, $#{Decimal.to_string(cheap.output_price_per_million, :normal)} vs $#{Decimal.to_string(current.output_price_per_million, :normal)} per million tokens. Its input rate is no higher. Actual cost depends on usage."
         ),
+      alternative && suggestion("model", alternative, effort, rationale(current, alternative)),
       alternative &&
-        suggestion("model", alternative, effort, "Compare another writer on the same connection.")
+        suggestion(
+          "quality",
+          alternative,
+          effort,
+          rationale(current, alternative) <> " Judge the replies blind before comparing prices."
+        )
     ]
     |> Enum.reject(&is_nil/1)
   end
 
+  defp family(m),
+    do: m.model_id |> Path.basename() |> String.split(~r/[-_.0-9]/, parts: 2) |> hd()
+
+  defp rationale(current, other) do
+    group =
+      if family(current) == family(other),
+        do: "in the same model family",
+        else: "on this connection"
+
+    "#{other.model_id} has the closest output token rate among compatible alternatives #{group}."
+  end
+
   defp suggestion(goal, model, effort, reason) do
-    %{
-      "goal" => goal,
-      "reason" => reason,
-      "model" => model.model_id,
-      "reasoning_effort" => if(effort in (model.reasoning_efforts || []), do: effort)
-    }
+    %{"goal" => goal, "model" => model.model_id, "reasoning_effort" => effort, "reason" => reason}
+  end
+
+  defp supported_efforts(journey, key, model, effort) do
+    if is_binary(model) and is_binary(key) and key == journey["provider_key_id"] and
+         effort in @efforts do
+      slug = Repo.one(from k in ProviderKey, where: k.id == ^key, select: k.provider_slug)
+      if slug, do: Models.reasoning_efforts_for(slug, model), else: []
+    else
+      []
+    end
   end
 
   def plan(journey, opts) do
@@ -171,10 +224,11 @@ defmodule DodoRouter.Pipelines.Experiences do
     seconds = Map.get(opts, "seconds", 30)
     budget = Map.get(opts, "max_cost_usd", 5)
     voice = opts["voice_log_id"]
+    supported = supported_efforts(journey, key, model, effort)
 
     cond do
       not Map.has_key?(@goals, goal) ->
-        {:error, "Choose speed, cost or model."}
+        {:error, "Choose speed, cost, quality or model."}
 
       not is_nil(voice) and not is_nil(journey["speech"]) ->
         {:error, "Use the linked narration for this comparison."}
@@ -201,6 +255,9 @@ defmodule DodoRouter.Pipelines.Experiences do
 
       not is_nil(effort) and effort not in @efforts ->
         {:error, "Choose a supported reasoning effort."}
+
+      supported != [] and effort not in supported ->
+        {:error, "For #{model}, choose provider default or one of #{Enum.join(supported, ", ")}."}
 
       model == journey["model"] and key == journey["provider_key_id"] and
           effort == journey["reasoning_effort"] ->
