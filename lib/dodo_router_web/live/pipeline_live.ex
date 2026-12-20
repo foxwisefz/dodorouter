@@ -144,7 +144,12 @@ defmodule DodoRouterWeb.PipelineLive do
           if exp["status"] == "running" and connected?(socket),
             do: Process.send_after(self(), :poll, 1500)
 
-        assign(socket, experiment: exp, timer: timer, page_title: exp["name"])
+        title =
+          if exp["study"] && !a.reveal && exp["status"] != "draft",
+            do: "Experience comparison",
+            else: exp["name"]
+
+        assign(socket, experiment: exp, timer: timer, page_title: title)
 
       {:error, _} ->
         socket
@@ -720,7 +725,7 @@ defmodule DodoRouterWeb.PipelineLive do
             {if @draft, do: "Run draft", else: "Run again"}
           </button>
           <button
-            :if={!@reveal and !(@study and (@draft or @working))}
+            :if={!@blind and !@reveal and !(@study and (@draft or @working))}
             id="pipeline-reveal"
             class="btn btn-sm btn-primary"
             phx-click="reveal"
@@ -731,9 +736,41 @@ defmodule DodoRouterWeb.PipelineLive do
           </button>
         </div>
       </header>
-      <p :if={@study && @exp["objective"] not in [nil, ""]} class="text-sm font-medium">
+      <p :if={@study && !@blind && @exp["objective"] not in [nil, ""]} class="text-sm font-medium">
         Review goal · {@exp["objective"]}
       </p>
+      <section :if={@study && @working} id="study-progress" class="ex-surface space-y-4">
+        <h2 class="font-semibold text-lg">Preparing the blind review</h2>
+        <p class="ex-note">
+          {@completed} of {length(@runs)} samples complete. You can leave and return from Experiments. Provider calls continue in the background.
+        </p>
+        <progress
+          aria-label="Samples finished"
+          class="progress progress-primary"
+          max={max(length(@runs), 1)}
+          value={Enum.count(@runs, &(&1["status"] != "running"))}
+        >
+        </progress>
+        <div :for={{scenario, runs} <- @groups} class="border-t border-base-300 pt-3">
+          <h3 class="text-sm font-semibold mb-2">Scenario {scenario}</h3>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <div :for={run <- runs} class="flex gap-3 items-center rounded-xl bg-base-200 p-3 text-sm">
+              <strong>{run["label"]}</strong>
+              <.icon
+                :if={run["status"] == "running"}
+                name="hero-arrow-path"
+                class="size-4 motion-safe:animate-spin text-primary"
+              />
+              <span class="capitalize">{run["status"]}</span>
+              <span class="ml-auto text-xs">
+                {run["completed_stages"]} {if run["completed_stages"] == 1,
+                  do: "stage",
+                  else: "stages"} recorded
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
       <ExperienceReview.review :if={@blind} exp={@exp} />
       <TrafficStudy.results :if={@study and @reveal and !@draft} exp={@exp} audio={@audio} />
       <details :if={@exp["definition"] && !@study} class="ex-surface pipe-rail">
@@ -753,7 +790,7 @@ defmodule DodoRouterWeb.PipelineLive do
         audio={@audio}
         cost={@exp["cost_usd"]}
       />
-      <div :if={!@draft && !@blind} class="pipe-title">
+      <div :if={!@draft && !@blind && !(@study && @working)} class="pipe-title">
         <p class="ex-note">
           {if @reveal,
             do: "Inspect each stage to see its output and timing.",
@@ -769,7 +806,11 @@ defmodule DodoRouterWeb.PipelineLive do
           />Keep position when switching
         </label>
       </div>
-      <section :for={{scenario, runs} <- @groups} :if={!@draft && !@blind} id={"scenario-#{scenario}"}>
+      <section
+        :for={{scenario, runs} <- @groups}
+        :if={!@draft && !@blind && !(@study && @working)}
+        id={"scenario-#{scenario}"}
+      >
         <div :if={@study} class="pipe-title mb-3">
           <h2 class="font-semibold">Scenario {scenario}</h2>
           <div :if={@reveal && @exp["sources"]} class="flex gap-3 text-sm text-primary">

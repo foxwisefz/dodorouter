@@ -18,6 +18,8 @@ Choose a router for the experiment. Each stage uses the provider connection and 
 
 Open **Experiments → [Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** or start from a session timeline. Choose the recorded writer and narration you recognize. DodoRouter groups recent writing requests by configuration and follows direct links to speech, including across routers. Matching session IDs alone do not establish which story produced a clip.
 
+**Changes worth testing** on the application’s Experiments page suggests alternatives from the same provider connection. **Speed** lowers reasoning by one supported level. **Cost** looks for the lowest qualifying output rate without increasing the input rate. **Model** and **Quality** prefer a compatible writer from the same family with a similar output token rate. Quality asks you to judge the answers blind. Automatic writer suggestions preserve an explicit reasoning setting. You can still enter a model manually. Check unverified reasoning levels with the provider.
+
 Pick a goal or enter the new model. Review the suggested examples, provider connections, clip length and estimated spend before running. You can also choose requests manually, including speech for every example or leaving all of them blank for a writing comparison.
 
 Each case supplies a real writing prompt and its conversation context. DodoRouter runs the recorded writer again as a control and sends the same input to each challenger. With speech selected, it synthesizes fresh audio using the chosen call’s speech settings. Only include prompts you can send to every selected provider. This measures writing and optional synthesis. Walkbot’s own buffering, tool calls, interruption policy and device playback are outside the test.
@@ -75,6 +77,14 @@ Review the returned `baseline`, `samples`, `proposal`, warnings and maximum esti
 Estimate makes no provider calls. Check the warnings and proposed spend. The example changes reasoning effort too. Omit that override to isolate a model change. Use `"action":"save"` for a draft or `"action":"run"` for a paid run. Reuse a trial with `{"action":"estimate","experiment_id":"<trial-id>"}`. Supply a new `candidates` array to test the next model on those same cases. Use `trial_from_traffic` for these reruns.
 
 ### Decide whether to switch
+
+Before committing spend, check **What changes** and **Held fixed**. Open the source requests to verify the examples. Changing both model and reasoning tests the combination. It cannot establish which change caused a difference.
+
+While a trial runs, its progress view shows anonymous samples and recorded stage counts. The counts update as stages are saved. Concurrent writing and synthesis can overlap. Closing the page leaves the trial running. Reopen it from **Experiments**.
+
+During blind review, focus the review panel and press a sample’s letter (A–F) to play or stop its audio. **Esc** stops playback and **←** or **→** switches scenarios. You can skip a pair, return to it, or change a saved preference before revealing. Incomplete scenarios cannot receive votes. Cancelled trials are read-only.
+
+After reveal, read each challenger against the recorded writer. Each wait or cost average includes only scenarios measured on both sides. Wait measures first playable audio for narrated trials and elapsed time for text. A partial comparison, missing votes, a tie or missing measurements can leave the choice unresolved. A preference lead with increased cost or wait is a trade-off. Check promising results on new examples before changing routing.
 
 Play each anonymous take before revealing the model. The player simulates the measured wait for first playable audio, then plays the generated WAV. You can skip the wait. The pause represents the trial’s writing and synthesis latency. It cannot reproduce Walkbot’s own playback queue, interruptions or the listener’s device.
 
