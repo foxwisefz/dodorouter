@@ -1,11 +1,31 @@
 defmodule DodoRouterWeb.ExperimentLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Providers, Routers, Traces.Experiment}
+  alias DodoRouter.{Providers, Traces.Experiment}
 
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
-    ids = Enum.map(Routers.list_routers(scope.user), & &1.id)
+
+    if is_nil(params["id"]) and params["view"] not in ["batch", "compare"] do
+      {:ok,
+       redirect(socket,
+         to: DodoRouterWeb.ApplicationPath.for_section(scope, params, :experiments)
+       )}
+    else
+      case DodoRouter.Applications.resolve(scope, params) do
+        :error -> {:ok, redirect(socket, to: ~p"/applications")}
+        {:ok, app, routers} -> open(socket, params, scope, app, Enum.map(routers, & &1.id))
+      end
+    end
+  end
+
+  defp open(socket, params, scope, app, ids) do
+    socket =
+      assign(socket,
+        back: if(app, do: ~p"/applications/#{app.id}/experiments", else: ~p"/experiments"),
+        app_params: DodoRouter.Applications.params(app)
+      )
+
     socket = assign(socket, page_title: "Experiments", ids: ids, run: nil, replies: nil)
 
     if params["id"] do
@@ -23,13 +43,9 @@ defmodule DodoRouterWeb.ExperimentLive do
           &{"#{&1.label} · #{&1.provider_slug}", &1.id}
         )
 
-      recent = DodoRouter.Pipelines.list(scope, ids) |> Enum.take(5)
-
       {:ok,
        socket
-       |> stream(:comparisons, recent)
        |> assign(
-         has_comparisons: recent != [],
          keys: keys,
          batch: nil,
          selected: [],
@@ -38,21 +54,12 @@ defmodule DodoRouterWeb.ExperimentLive do
          running: false,
          form: to_form(%{"logs" => []}, as: :batch)
        )
-       |> search("")
-       |> refresh()}
+       |> search("")}
     end
   end
 
-  defp refresh(socket) do
-    list =
-      Experiment.recent_results(socket.assigns.current_scope, socket.assigns.ids)
-      |> Enum.map(&Map.put(&1, :highlight, highlight(&1)))
-
-    socket |> assign(empty: list == []) |> stream(:saved, list, reset: true)
-  end
-
   defp search(socket, term) do
-    rows = Experiment.recent(socket.assigns.current_scope, term)
+    rows = Experiment.recent(socket.assigns.current_scope, term, socket.assigns.ids)
 
     kept = Enum.filter(socket.assigns.rows, &(&1.id in socket.assigns.selected))
     choices = Enum.uniq_by(kept ++ rows, & &1.id)
@@ -65,7 +72,7 @@ defmodule DodoRouterWeb.ExperimentLive do
       case params["view"] do
         "batch" -> :batch
         "compare" -> :compare
-        _ -> :saved
+        _ -> :batch
       end
 
     {:noreply, assign(socket, view: view)}
@@ -129,7 +136,7 @@ defmodule DodoRouterWeb.ExperimentLive do
 
   @impl true
   def handle_async(:batch, {:ok, {:ok, batch}}, socket),
-    do: {:noreply, socket |> assign(running: false, batch: batch) |> refresh()}
+    do: {:noreply, socket |> assign(running: false, batch: batch)}
 
   def handle_async(:batch, {:ok, {:error, reason}}, socket),
     do: {:noreply, socket |> assign(running: false) |> put_flash(:error, reason)}
@@ -139,7 +146,6 @@ defmodule DodoRouterWeb.ExperimentLive do
       {:noreply,
        socket
        |> assign(running: false)
-       |> refresh()
        |> put_flash(:error, "Batch stopped. Check logs before retrying.")}
 
   defp cost(nil), do: "—"
@@ -156,7 +162,7 @@ defmodule DodoRouterWeb.ExperimentLive do
   defp change(n) when n > 0, do: "#{format_ms(n)} slower"
   defp change(n), do: "#{format_ms(-n)} faster"
 
-  defp highlight(%{result: %{"comparisons" => rows}}) do
+  def highlight(%{result: %{"comparisons" => rows}}) do
     timed = Enum.filter(rows, &paired?/1)
     n = length(timed)
     average = fn field -> if n > 0, do: round(Enum.sum_by(timed, & &1[field]) / n) end
@@ -175,7 +181,7 @@ defmodule DodoRouterWeb.ExperimentLive do
     }
   end
 
-  defp highlight(%{result: result}) do
+  def highlight(%{result: result}) do
     first = get_in(result, ["comparison", "first_playback_ms"]) || %{}
     lost = result["lost_playback"]
 
@@ -332,18 +338,15 @@ defmodule DodoRouterWeb.ExperimentLive do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="ex-workspace space-y-5">
         <.link
-          :if={@run}
-          navigate={~p"/experiments"}
+          navigate={@back}
           class="inline-flex items-center gap-1.5 text-sm text-base-content/65 hover:text-primary"
         >
-          <.icon name="hero-arrow-left" class="size-4" />{if @run,
-            do: "Experiments",
-            else: "Conversations"}
+          <.icon name="hero-arrow-left" class="size-4" /> Experiments
         </.link>
         <header class="flex flex-wrap items-center justify-between gap-4">
           <div class="min-w-0">
             <h1 class="text-3xl font-semibold tracking-tight break-words">
-              {if @run, do: @run.name, else: "Experiments"}
+              {if @run, do: @run.name, else: "Conversation replay"}
             </h1>
             <p :if={@run} class="ex-note mt-2">
               {mode(@run.mode)} · {@run.model} ·
@@ -361,89 +364,16 @@ defmodule DodoRouterWeb.ExperimentLive do
         <%= if @run do %>
           <.results replies={@replies} run={@run} highlight={@highlight} />
         <% else %>
-          <DodoRouterWeb.ExperimentGoals.chooser />
-          <section :if={@has_comparisons} class="ex-surface p-5">
-            <div class="pipe-title mb-3">
-              <h2 class="font-semibold">Recent comparisons</h2>
-              <.link class="text-primary text-sm" navigate={~p"/experiments/pipelines"}>
-                All pipelines
-              </.link>
-            </div>
-            <div id="recent-comparisons" phx-update="stream" class="divide-y divide-base-300">
-              <.link
-                :for={{dom_id, c} <- @streams.comparisons}
-                id={dom_id}
-                navigate={~p"/experiments/pipelines/#{c.id}"}
-                class="pipe-title py-3 text-sm hover:text-primary"
-              >
-                <span>{c.name}</span><span class="ex-note"><span class="capitalize">{c.status}</span> · <.local_time
-                  id={"#{dom_id}-time"}
-                  datetime={c.inserted_at}
-                  format="datetime"
-                /></span>
-              </.link>
-            </div>
-          </section>
-          <h2 class="font-semibold text-lg">Conversation replays</h2>
           <nav class="ex-tabs" aria-label="Experiment views">
             <.link
-              :for={
-                {key, title} <- [saved: "Saved", batch: "Batch replay", compare: "Compare timelines"]
-              }
-              patch={~p"/experiments?view=#{key}"}
+              :for={{key, title} <- [batch: "Batch replay", compare: "Compare timelines"]}
+              patch={~p"/experiments?#{Map.put(@app_params, "view", key)}"}
               aria-current={if key == @view, do: "page"}
               id={"open-#{key}"}
             >
               {title}<span :if={key == :batch && @running} class="loading loading-spinner loading-xs"></span>
             </.link>
           </nav>
-          <section hidden={@view != :saved} class="ex-surface">
-            <div :if={@empty} class="py-10 px-5 text-center">
-              <.icon name="hero-beaker" class="size-8 text-primary" />
-              <h2 class="mt-3 font-semibold">Try a different model on the same conversation</h2>
-              <p class="ex-note mx-auto mt-1 max-w-md">
-                Fork a conversation or run a batch to save your first result. Preview a simulated timeline before making any paid calls.
-              </p>
-              <div class="mt-5 flex flex-wrap gap-3 justify-center">
-                <.link navigate={~p"/conversations"} class="btn btn-primary btn-sm">
-                  Choose conversation
-                </.link>
-                <.link patch={~p"/experiments?view=compare"} class="btn btn-sm btn-outline">
-                  Preview example
-                </.link>
-              </div>
-            </div>
-            <div :if={!@empty} class="ex-row ex-kicker">
-              <span>Recent experiments</span><span>Change</span><span>Saved</span>
-            </div>
-            <div id="saved" phx-update="stream">
-              <.link
-                :for={{id, row} <- @streams.saved}
-                id={id}
-                navigate={~p"/experiments/#{row.id}"}
-                class="ex-row"
-              >
-                <div class="min-w-0">
-                  <p class="truncate font-semibold">{row.name}</p>
-                  <p class="ex-note truncate">
-                    {row.session_id} · {mode(row.mode)}{if row.model != row.name,
-                      do: " · " <> row.model}
-                  </p>
-                </div>
-                <div>
-                  <p class={["font-semibold", tint(row.highlight.delta)]}>{row.highlight.summary}</p>
-                  <p class="ex-note">{row.highlight.label}</p>
-                </div>
-                <.local_time
-                  id={"at-"<>id}
-                  datetime={row.inserted_at}
-                  format="datetime"
-                  class="ex-note"
-                />
-                <.icon name="hero-chevron-right" class="size-4 text-base-content/45" />
-              </.link>
-            </div>
-          </section>
           <div id="compare-panel" hidden={@view != :compare}>
             <DodoRouterWeb.ExperimentCompare.viewer policies />
           </div>

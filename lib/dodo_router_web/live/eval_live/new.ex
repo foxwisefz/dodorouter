@@ -97,7 +97,7 @@ defmodule DodoRouterWeb.EvalLive.New do
 
     {:ok,
      socket
-     |> assign(:page_title, "Create evaluation")
+     |> assign(:page_title, "Create scored comparison")
      |> assign(:log, log)
      |> assign(:source_logs, source_logs)
      |> assign(:recording, recording)
@@ -833,7 +833,7 @@ defmodule DodoRouterWeb.EvalLive.New do
           </.link>
           <div>
             <p class="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-              New evaluation
+              New scored comparison
             </p>
             <h1 class="text-3xl font-semibold tracking-tight">
               {if @recording,

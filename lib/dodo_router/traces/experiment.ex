@@ -57,7 +57,8 @@ defmodule DodoRouter.Traces.Experiment do
     end
   end
 
-  defp visible(%Scope{user: user}, allowed) do
+  @doc false
+  def visible(%Scope{user: user}, allowed) do
     owned =
       Repo.all(from r in Router, where: r.user_id == ^user.id and r.id in ^allowed, select: r.id)
 
@@ -73,14 +74,6 @@ defmodule DodoRouter.Traces.Experiment do
       limit: ^limit,
       offset: ^offset,
       select: map(e, [:id, :session_id, :mode, :name, :model, :inserted_at])
-    )
-    |> Repo.all()
-  end
-
-  def recent_results(scope, allowed) do
-    from(e in visible(scope, allowed),
-      limit: 25,
-      select: map(e, [:id, :session_id, :mode, :name, :model, :inserted_at, :result])
     )
     |> Repo.all()
   end
@@ -113,7 +106,7 @@ defmodule DodoRouter.Traces.Experiment do
     end)
   end
 
-  def recent(%Scope{user: user}, query) do
+  def recent(%Scope{user: user}, query, ids) do
     term = "%" <> String.replace(query, ["\\", "%", "_"], &("\\" <> &1)) <> "%"
 
     Repo.all(
@@ -121,7 +114,8 @@ defmodule DodoRouter.Traces.Experiment do
         join: r in Router,
         on: l.router_id == r.id,
         where:
-          r.user_id == ^user.id and not is_nil(l.session_id) and is_nil(l.replayed_from_id) and
+          r.user_id == ^user.id and r.id in ^ids and not is_nil(l.session_id) and
+            is_nil(l.replayed_from_id) and
             l.call_type not in ["speech", "realtime"] and not is_nil(l.request_body) and
             (ilike(l.session_id, ^term) or ilike(l.session_name, ^term) or ilike(r.slug, ^term)),
         order_by: [desc: l.inserted_at],

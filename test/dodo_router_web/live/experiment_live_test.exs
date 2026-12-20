@@ -31,12 +31,63 @@ defmodule DodoRouterWeb.ExperimentLiveTest do
 
     bad = %{good | "replay_status" => "error", "replay_latency_ms" => 10}
     run = saved(ctx, %{"comparisons" => [good, bad]}, "independent")
-    {:ok, v, _} = live(ctx.conn, ~p"/experiments")
-    assert has_element?(v, "#saved a", "840ms faster")
-    assert has_element?(v, "#compare-panel[hidden]")
+    scope = DodoRouter.AccountsFixtures.user_scope_fixture(ctx.user)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Story", [ctx.router.id])
+    {other, _} = RoutersFixtures.router_fixture(ctx.user)
+
+    for route <- [ctx.router, other] do
+      log = LogsFixtures.log_fixture(route)
+
+      Repo.insert!(%DodoRouter.Logs.Evaluation{
+        name: "Rubric " <> route.slug,
+        evaluated_by_id: ctx.user.id,
+        request_log_id: log.id
+      })
+
+      Repo.insert!(%DodoRouter.Pipelines.Experiment{
+        name: "Listening " <> route.slug,
+        router_id: route.id,
+        definition: %{},
+        status: "draft"
+      })
+    end
+
+    {:ok, v, _} = live(ctx.conn, ~p"/applications/#{app.id}/experiments")
+    assert has_element?(v, "#app-studies a", "840ms faster")
+    assert has_element?(v, "#app-studies a[href^='/evals/']", "Rubric " <> ctx.router.slug)
+
+    assert has_element?(
+             v,
+             "#app-studies a[href^='/experiments/pipelines/']",
+             "Listening " <> ctx.router.slug
+           )
+
+    refute has_element?(v, "#app-studies a", other.slug)
+
+    assert {:error, {:redirect, %{to: path}}} =
+             live(ctx.conn, ~p"/experiments?application_id=#{app.id}")
+
+    assert path == ~p"/applications/#{app.id}/experiments"
     {:ok, d, _} = live(ctx.conn, ~p"/experiments/#{run.id}")
     assert has_element?(d, "#experiment-highlight", "1 of 2")
     assert has_element?(d, "#saved-results", "No comparison")
+  end
+
+  test "older results remain reachable in the application with a stable order", ctx do
+    scope = DodoRouter.AccountsFixtures.user_scope_fixture(ctx.user)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Archive", [ctx.router.id])
+    first = saved(ctx, %{"comparisons" => []}, "independent")
+    for _ <- 1..20, do: saved(ctx, %{"comparisons" => []}, "independent")
+    {:ok, v, _} = live(ctx.conn, ~p"/applications/#{app.id}/experiments")
+    refute has_element?(v, "#history-replay-#{first.id}")
+    v |> element("a", "Older") |> render_click()
+    assert has_element?(v, "#history-replay-#{first.id}")
+    refute has_element?(v, "a", "Older")
+
+    assert {:error, {:redirect, %{to: path}}} =
+             live(ctx.conn, ~p"/experiments/pipelines?application_id=#{app.id}")
+
+    assert path == ~p"/applications/#{app.id}/experiments"
   end
 
   test "missing simulated playback takes precedence over other changes", ctx do
@@ -59,7 +110,7 @@ defmodule DodoRouterWeb.ExperimentLiveTest do
 
   test "selection survives search and shows the paid scope", ctx do
     log = LogsFixtures.log_with_session(ctx.router, "bedtime", %{request_body: "{}"})
-    {:ok, v, _} = live(ctx.conn, ~p"/experiments")
+    {:ok, v, _} = live(ctx.conn, ~p"/experiments?view=batch")
     v |> element("#open-batch") |> render_click()
     assert has_element?(v, "#batch-form input[type=checkbox][value='#{log.id}']")
     v |> form("#batch-form", batch: %{logs: [log.id]}) |> render_change()

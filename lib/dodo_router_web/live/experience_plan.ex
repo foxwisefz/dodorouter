@@ -249,7 +249,12 @@ defmodule DodoRouterWeb.ExperiencePlan do
             <p>
               Try another router or session. A comparison needs a captured text prompt and its original connection.
             </p>
-            <.link navigate={~p"/experiments/pipelines"} class="btn btn-sm">
+            <.link
+              navigate={
+                ~p"/experiments/pipelines?#{Map.put(Map.take(@plan.filters, ["application_id"]), "new", "1")}"
+              }
+              class="btn btn-sm"
+            >
               Start with your own prompt
             </.link>
           </section>

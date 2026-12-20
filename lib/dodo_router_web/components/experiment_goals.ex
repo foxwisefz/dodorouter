@@ -72,30 +72,35 @@ defmodule DodoRouterWeb.ExperimentGoals do
           </.link>
           <.link
             id="open-pipelines"
-            navigate={~p"/experiments/pipelines?#{@filters}"}
+            navigate={~p"/experiments/pipelines?#{Map.put(@filters, :new, 1)}"}
             class="link link-primary"
           >
-            Custom pipelines
+            Build a custom experiment
           </.link>
         </div>
         <p :if={@application_id} class="mt-4 text-xs font-semibold text-base-content/65">
-          Across the workspace
+          Other options
         </p>
         <div class="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-          <.link id="compare-models" navigate={~p"/evals"} class="link link-primary">
+          <.link id="compare-models" navigate={~p"/logs?#{@filters}"} class="link link-primary">
             Compare models with a scoring rubric
           </.link>
-          <.link navigate={~p"/recordings"} class="link link-primary">Recorded requests</.link>
+          <.link
+            navigate={~p"/applications/#{@application_id}/conversations?filter=captures"}
+            class="link link-primary"
+          >
+            Recorded requests
+          </.link>
           <.link
             :if={@application_id}
-            navigate={~p"/experiments?view=batch"}
+            navigate={~p"/experiments?#{Map.put(@filters, :view, "batch")}"}
             class="link link-primary"
           >
             Batch replay
           </.link>
           <.link
             :if={@application_id}
-            navigate={~p"/experiments?view=compare"}
+            navigate={~p"/experiments?#{Map.put(@filters, :view, "compare")}"}
             class="link link-primary"
           >
             Compare timelines

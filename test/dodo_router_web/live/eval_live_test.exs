@@ -1454,7 +1454,6 @@ defmodule DodoRouterWeb.EvalLiveTest do
 
     test "accounts for every planned run, including the ones that never started", %{
       conn: conn,
-      user: user,
       evaluation: evaluation
     } do
       # A benchmark that dies partway leaves three populations, and the
@@ -1712,9 +1711,17 @@ defmodule DodoRouterWeb.EvalLiveTest do
   end
 
   test "hands the agent surface to the user as a runnable command", %{conn: conn, user: user} do
-    {_router, _api_key} = RoutersFixtures.router_fixture(user)
+    {router, _api_key} = RoutersFixtures.router_fixture(user)
 
-    {:ok, live, _html} = live(conn, ~p"/evals")
+    {:ok, app} =
+      DodoRouter.Applications.save(
+        DodoRouter.AccountsFixtures.user_scope_fixture(user),
+        nil,
+        "Story",
+        [router.id]
+      )
+
+    {:ok, live, _html} = live(conn, ~p"/applications/#{app.id}/experiments")
 
     # The command is the only way an agent learns this surface exists. It names
     # no router because MCP is router-unscoped — the agent asks which routers it

@@ -5,7 +5,8 @@ defmodule DodoRouter.Pipelines do
   alias DodoRouter.Pipelines.{Definition, Experiment, Run, Runner}
   @missing {:error, "Pipeline experiment or sample unavailable."}
 
-  defp owned(scope, ids) do
+  @doc false
+  def owned(scope, ids) do
     accessible =
       Repo.all(
         from r in Router, where: r.user_id == ^scope.user.id and r.id in ^ids, select: r.id

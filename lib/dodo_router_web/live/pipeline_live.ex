@@ -31,7 +31,7 @@ defmodule DodoRouterWeb.PipelineLive do
 
     socket =
       assign(socket,
-        page_title: "Pipeline studio",
+        page_title: "Custom experiment",
         ids: ids,
         reveal: false,
         error: nil,
@@ -50,13 +50,18 @@ defmodule DodoRouterWeb.PipelineLive do
       id = params["id"] ->
         {:ok, socket |> assign(:id, id) |> refresh()}
 
+      params["new"] != "1" and !is_binary(params["copy"]) ->
+        {:ok,
+         redirect(socket,
+           to: DodoRouterWeb.ApplicationPath.for_section(scope, params, :experiments)
+         )}
+
       true ->
         {speech, writers} =
           Providers.list_provider_keys(scope.user)
           |> Enum.split_with(&(&1.provider_slug == "elevenlabs"))
 
         keys = fn list -> Enum.map(list, &{"#{&1.label} · #{&1.provider_slug}", &1.id}) end
-        recent = Pipelines.list(scope, ids)
 
         form = %{
           "name" => "Bedtime stories",
@@ -98,13 +103,11 @@ defmodule DodoRouterWeb.PipelineLive do
            writers: keys.(writers),
            speech: keys.(speech),
            models: @models,
-           empty: recent == [],
            mode: mode,
            error: error,
            estimate: nil,
            form: to_form(form, as: :experiment)
-         )
-         |> stream(:recent, recent)}
+         )}
     end
   end
 
@@ -253,7 +256,7 @@ defmodule DodoRouterWeb.PipelineLive do
           end
       end
     else
-      false -> failure(socket, "Select a router you own.")
+      false -> failure(socket, "Select an available route.")
       {:error, msg} -> failure(socket, msg)
     end
   end
@@ -375,15 +378,9 @@ defmodule DodoRouterWeb.PipelineLive do
         <.link
           :if={!@client_app}
           class="inline-flex items-center gap-1 text-sm text-base-content/65 hover:text-primary"
-          navigate={
-            if @experiment && !@experiment["study"],
-              do: ~p"/experiments/pipelines",
-              else: ~p"/experiments"
-          }
+          navigate={~p"/experiments"}
         >
-          <.icon name="hero-arrow-left" class="size-4" /> {if @experiment && !@experiment["study"],
-            do: "Pipeline studio",
-            else: "Experiments"}
+          <.icon name="hero-arrow-left" class="size-4" /> Experiments
         </.link>
         <header class="pipe-title">
           <h1 class="text-3xl font-semibold tracking-tight">
@@ -439,7 +436,7 @@ defmodule DodoRouterWeb.PipelineLive do
                 Choose requests <.icon name="hero-arrow-right" class="size-4" />
               </span>
             </.link>
-            <div class="pipe-layout">
+            <div class="mx-auto max-w-4xl">
               <div class="space-y-4 min-w-0">
                 <div class="tabs tabs-box w-fit">
                   <button
@@ -453,7 +450,7 @@ defmodule DodoRouterWeb.PipelineLive do
                     {title}
                   </button>
                 </div>
-                <p :if={@routers == []} class="alert">Create a router before saving a pipeline.</p>
+                <p :if={@routers == []} class="alert">Create a route before saving an experiment.</p>
                 <.form
                   for={@form}
                   id={if @mode == :story, do: "pipeline-story-form", else: "pipeline-json"}
@@ -475,7 +472,7 @@ defmodule DodoRouterWeb.PipelineLive do
                         field={@form[:router_id]}
                         type="select"
                         options={@routers}
-                        label="Router"
+                        label="Route"
                         required
                       />
                       <.input
@@ -499,7 +496,7 @@ defmodule DodoRouterWeb.PipelineLive do
                       <.input
                         field={@form[:definition]}
                         class="textarea w-full font-mono"
-                        label="Pipeline definition"
+                        label="Experiment definition"
                         type="textarea"
                         rows="20"
                         required
@@ -648,27 +645,6 @@ defmodule DodoRouterWeb.PipelineLive do
                   </section>
                 </.form>
               </div>
-              <aside class="pipe-rail ex-surface">
-                <h2 class="font-semibold mb-2">Recent experiments</h2>
-                <p :if={@empty} class="ex-note">
-                  Your drafts and listening comparisons will appear here.
-                </p>
-                <div id="recent-pipelines" phx-update="stream">
-                  <.link
-                    :for={{dom_id, exp} <- @streams.recent}
-                    id={dom_id}
-                    navigate={~p"/experiments/pipelines/#{exp.id}?#{@app_params}"}
-                    class="pipe-save"
-                  >
-                    <div class="font-medium text-sm">{exp.name}</div>
-                    <p :if={exp.study} class="text-xs text-primary">Traffic comparison</p>
-                    <div class="pipe-title ex-note mt-1">
-                      <span class="capitalize">{exp.status}</span>
-                      <.local_time id={"#{dom_id}-at"} datetime={exp.inserted_at} format="datetime" />
-                    </div>
-                  </.link>
-                </div>
-              </aside>
             </div>
         <% end %>
       </main>

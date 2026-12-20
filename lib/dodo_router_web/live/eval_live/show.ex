@@ -6,7 +6,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
   alias DodoRouter.Recordings
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(DodoRouter.PubSub, "evaluation:#{id}")
 
     # Mount must stay side-effect free: benchmarks start only from explicit
@@ -21,6 +21,14 @@ defmodule DodoRouterWeb.EvalLive.Show do
       evaluation ->
         {:ok,
          socket
+         |> assign(
+           :history_path,
+           DodoRouterWeb.ApplicationPath.for_section(
+             socket.assigns.current_scope,
+             Map.put(params, "router_id", evaluation.request_log.router_id),
+             :experiments
+           )
+         )
          |> assign(:show_errored, MapSet.new())
          |> assign(:expanded_rankings, MapSet.new())
          |> assign(:selected_batch, nil)
@@ -867,7 +875,7 @@ defmodule DodoRouterWeb.EvalLive.Show do
       <div class="mx-auto max-w-7xl space-y-7">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div class="flex items-start gap-3">
-            <.link navigate={~p"/evals"} id="eval-index-link" class="btn btn-ghost btn-square">
+            <.link navigate={@history_path} id="eval-index-link" class="btn btn-ghost btn-square">
               <.icon name="hero-arrow-left" class="size-5" />
             </.link>
             <div>

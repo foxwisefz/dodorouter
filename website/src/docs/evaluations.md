@@ -12,10 +12,14 @@ Suppose you want to switch the model that drafts your support replies. A cheaper
 
 You'll need a router with at least one replayable request, credentials for the models you want to compare, and a provider key and model for the judge. Generating and judging answers uses those providers' quotas.
 
+## Find past experiments
+
+Open an application’s **Experiments** page. **Experiment history** combines scored comparisons, conversation replays and multi-stage comparisons, newest first. Existing results keep their original IDs and links. A replay or comparison spanning multiple routes appears in applications containing all its source routes. The **Older** and **Newer** links page through the full history. Expand **Run experiments with a coding agent** to connect through MCP.
+
 ## Choose the traffic
 
-- **Try one request.** Open **Logs**, choose a request that represents the task, then open **Evaluations → Create new evaluation**. A request with a missing or truncated body may be unavailable for replay.
-- **Test a workload.** Open your router's **Recordings**, start a recording, run the workload, and stop the recording. Open it and select **Benchmark this recording**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
+- **Try one request.** Open **Conversations**, inspect a representative request and create a scored comparison. A request with a missing or truncated body may be unavailable for replay.
+- **Test a workload.** Open the captured traffic in **Conversations**, start a recording, run the workload and stop the recording. Open it and select **Benchmark this recording**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
 
 ## Set up a fair comparison
 

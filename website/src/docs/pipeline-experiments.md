@@ -8,7 +8,7 @@ order: 11.7
 
 # Compare pipelines in a blind review
 
-Open [Pipeline experiments](https://api.dodorouter.com/experiments/pipelines) to answer a question such as “Does a cast of voices make a better bedtime story, and how much longer does it take to hear the first word?”
+Open [Experiments](https://api.dodorouter.com/experiments/pipelines) to answer a question such as “Does a cast of voices make a better bedtime story, and how much longer does it take to hear the first word?”
 
 Choose a router for the experiment. Each stage uses the provider connection and model in its definition. Running a candidate leaves the router’s production steps and speech connection unchanged. Provider calls can incur charges.
 

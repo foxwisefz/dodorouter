@@ -158,6 +158,7 @@ defmodule DodoRouterWeb.Router do
     get "/logs/:id/audio/:side", VoiceClipController, :show
     get "/playground/voice", RealtimeProxyController, :playground
 
+    get "/evals", LegacyNavigationController, :experiments
     get "/dashboard", LegacyNavigationController, :overview
 
     live_session :authenticated,
@@ -210,7 +211,6 @@ defmodule DodoRouterWeb.Router do
       live "/experiments/pipelines/from-traffic", PipelineLive, :traffic
       live "/experiments/pipelines/:id", PipelineLive, :show
       live "/experiments/:id", ExperimentLive, :show
-      live "/evals", EvalLive.Index, :index
       live "/conversations", WorkspaceActivityLive, :conversations
       live "/sessions", WorkspaceActivityLive, :sessions
       live "/recordings", WorkspaceActivityLive, :recordings

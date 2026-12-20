@@ -6,13 +6,22 @@ defmodule DodoRouterWeb.PipelineLiveTest do
   alias DodoRouter.Pipelines.{Experiment, Run}
   setup :register_and_log_in_user
 
-  test "pipeline studio starts with the six-way template and limits the connection list to its owner",
+  test "custom experiment starts with the six-way template and limits the connection list to its owner",
        %{conn: conn, user: user} do
-    RoutersFixtures.router_fixture(user)
+    {router, _} = RoutersFixtures.router_fixture(user)
     key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
     tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
     other = ProvidersFixtures.provider_key_fixture(DodoRouter.AccountsFixtures.user_fixture())
-    {:ok, home, _} = live(conn, ~p"/experiments")
+
+    {:ok, app} =
+      DodoRouter.Applications.save(
+        DodoRouter.AccountsFixtures.user_scope_fixture(user),
+        nil,
+        "Story",
+        [router.id]
+      )
+
+    {:ok, home, _} = live(conn, ~p"/applications/#{app.id}/experiments")
 
     for goal <- ~w(speed cost quality model) do
       assert has_element?(home, "#start-#{goal}[href*='goal=#{goal}']")
@@ -20,15 +29,15 @@ defmodule DodoRouterWeb.PipelineLiveTest do
 
     assert has_element?(home, "#start-custom[href*='manual=1']")
     assert has_element?(home, "#open-pipelines")
-    assert has_element?(home, "#compare-models[href='/evals']", "Compare models")
+    assert has_element?(home, "#compare-models", "Compare models")
 
     assert has_element?(
              home,
-             "#compare-experiences[href='/experiments/pipelines/from-traffic']",
+             "#compare-experiences[href^='/experiments/pipelines/from-traffic']",
              "Compare experiences"
            )
 
-    {:ok, v, _} = live(conn, ~p"/experiments/pipelines")
+    {:ok, v, _} = live(conn, ~p"/experiments/pipelines?new=1")
     assert has_element?(v, "#pipeline-story-form option[value='#{key.id}']")
     assert has_element?(v, "#pipeline-story-form option[value='#{tts.id}']")
     refute has_element?(v, "#pipeline-story-form option[value='#{other.id}']")
@@ -289,7 +298,7 @@ defmodule DodoRouterWeb.PipelineLiveTest do
 
   test "invalid JSON keeps the editor open", %{conn: conn, user: user} do
     RoutersFixtures.router_fixture(user)
-    {:ok, v, _} = live(conn, ~p"/experiments/pipelines")
+    {:ok, v, _} = live(conn, ~p"/experiments/pipelines?new=1")
     v |> element("#pipeline-custom") |> render_click()
     v |> form("#pipeline-json", experiment: %{definition: "{"}) |> render_submit()
     assert has_element?(v, "#pipeline-error", "JSON")
