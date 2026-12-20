@@ -162,6 +162,8 @@ defmodule DodoRouterWeb.PipelineLive do
     filters =
       params |> Map.take(~w(router_id session_id)) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
 
+    filters = Map.put(filters, "goal", socket.assigns.planner.goal)
+
     {:noreply,
      push_navigate(socket,
        to:
@@ -655,7 +657,7 @@ defmodule DodoRouterWeb.PipelineLive do
                   <.link
                     :for={{dom_id, exp} <- @streams.recent}
                     id={dom_id}
-                    navigate={~p"/experiments/pipelines/#{exp.id}"}
+                    navigate={~p"/experiments/pipelines/#{exp.id}?#{@app_params}"}
                     class="pipe-save"
                   >
                     <div class="font-medium text-sm">{exp.name}</div>

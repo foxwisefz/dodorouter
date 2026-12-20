@@ -13,6 +13,12 @@ defmodule DodoRouterWeb.PipelineLiveTest do
     tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
     other = ProvidersFixtures.provider_key_fixture(DodoRouter.AccountsFixtures.user_fixture())
     {:ok, home, _} = live(conn, ~p"/experiments")
+
+    for goal <- ~w(speed cost quality model) do
+      assert has_element?(home, "#start-#{goal}[href*='goal=#{goal}']")
+    end
+
+    assert has_element?(home, "#start-custom[href*='manual=1']")
     assert has_element?(home, "#open-pipelines")
     assert has_element?(home, "#compare-models[href='/evals']", "Compare models")
 
@@ -109,6 +115,23 @@ defmodule DodoRouterWeb.PipelineLiveTest do
 
     render_async(plan, 5000)
     assert has_element?(plan, "#experience-path", "studio-control")
+
+    for goal <- ~w(speed cost quality model) do
+      {:ok, p, _} =
+        live(
+          conn,
+          ~p"/experiments/pipelines/from-traffic?#{[application_id: app.id, goal: goal]}"
+        )
+
+      render_async(p, 5000)
+      assert has_element?(p, "#goal-#{goal}[aria-pressed=true]")
+
+      if goal == "quality" do
+        p |> form("#experience-form", plan: %{model: "studio-new"}) |> render_submit()
+        assert has_element?(p, "#experience-proposal", "Which reply best answers the request?")
+      end
+    end
+
     {narration, _} = RoutersFixtures.router_fixture(user)
     tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
 

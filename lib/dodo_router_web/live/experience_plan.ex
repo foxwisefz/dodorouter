@@ -13,6 +13,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
     state = %{
       paths: nil,
       preferred: params["path"],
+      goal: if(params["goal"] in ~w(speed quality cost model), do: params["goal"], else: "model"),
       voices: [],
       filters: Map.merge(filters, socket.assigns.app_params),
       routers: Enum.map(routers, &{&1.slug, &1.id}),
@@ -74,11 +75,14 @@ defmodule DodoRouterWeb.ExperiencePlan do
       "max_cost_usd" => "5"
     }
 
-    suggest(%{state | path: path, params: params, models: models, proposal: nil}, "model")
+    suggest(%{state | path: path, params: params, models: models, proposal: nil}, state.goal)
   end
 
+  defp strategy("quality"), do: "model"
+  defp strategy(goal), do: goal
+
   defp suggest(state, goal) do
-    s = Enum.find(state.path["suggestions"], &(&1["goal"] == goal))
+    s = Enum.find(state.path["suggestions"], &(&1["goal"] == strategy(goal)))
     effort = if s, do: s["reasoning_effort"], else: state.path["reasoning_effort"]
 
     params =
@@ -88,7 +92,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
         "goal" => goal
       })
 
-    %{state | params: params, proposal: nil}
+    %{state | goal: goal, params: params, proposal: nil}
   end
 
   def change(socket, action, payload) do
@@ -102,7 +106,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
           error: nil
         )
 
-      {"goal", %{"goal" => goal}} when goal in ~w(model cost speed) ->
+      {"goal", %{"goal" => goal}} when goal in ~w(model cost speed quality) ->
         assign(socket, planner: suggest(state, goal), error: nil)
 
       {"edit", _} ->
@@ -126,7 +130,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
             other -> other
           end)
 
-        with {:ok, d} <- Experiences.plan(state.path, opts),
+        with {:ok, d} <- plan(state.path, opts),
              {:ok, price} <- Trials.submit(a.current_scope, a.ids, d, "estimate") do
           assign(socket, planner: %{state | proposal: %{d: d, price: price}}, error: nil)
         else
@@ -151,6 +155,19 @@ defmodule DodoRouterWeb.ExperiencePlan do
         socket
     end
   end
+
+  defp plan(path, %{"goal" => "quality"} = opts) do
+    with {:ok, d} <- Experiences.plan(path, Map.put(opts, "goal", "model")) do
+      {:ok,
+       Map.put(
+         d,
+         "objective",
+         "Which reply best answers the request? Judge accuracy, relevance and clarity before revealing the models."
+       )}
+    end
+  end
+
+  defp plan(path, opts), do: Experiences.plan(path, opts)
 
   defp number(v) when is_binary(v) do
     case Jason.decode(v) do
@@ -317,11 +334,12 @@ defmodule DodoRouterWeb.ExperiencePlan do
           <% else %>
             <section class="ex-surface p-6 space-y-5">
               <h2 class="text-xl font-semibold">What would you like to improve?</h2>
-              <div class="xp-goals">
+              <div class="xp-goals sm:!grid-cols-2 lg:!grid-cols-4">
                 <button
                   :for={
                     {goal, icon, title} <- [
                       {"model", "hero-sparkles", "Try a new model"},
+                      {"quality", "hero-star", "Improve answers"},
                       {"speed", "hero-bolt",
                        if(@speech, do: "Start speaking sooner", else: "Respond sooner")},
                       {"cost", "hero-banknotes", "Spend less"}
@@ -336,7 +354,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 </button>
               </div>
               <.form for={@form} id="experience-form" phx-submit="plan-estimate" class="space-y-4">
-                <% suggestion = Enum.find(@path["suggestions"], &(&1["goal"] == @plan.params["goal"])) %>
+                <% suggestion = Enum.find(@path["suggestions"], &(&1["goal"] == strategy(@plan.goal))) %>
                 <p class="text-sm">
                   {if suggestion,
                     do: suggestion["reason"],

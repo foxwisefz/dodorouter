@@ -351,14 +351,6 @@ defmodule DodoRouterWeb.ExperimentLive do
             </p>
           </div>
           <.link
-            :if={!@run}
-            id="open-pipelines"
-            class="btn btn-sm btn-ghost"
-            navigate={~p"/experiments/pipelines"}
-          >
-            <.icon name="hero-adjustments-horizontal" class="size-4" /> Custom pipelines
-          </.link>
-          <.link
             :if={@run}
             class="btn btn-sm btn-outline"
             navigate={~p"/sessions/#{@run.session_id}/timeline"}
@@ -369,26 +361,7 @@ defmodule DodoRouterWeb.ExperimentLive do
         <%= if @run do %>
           <.results replies={@replies} run={@run} highlight={@highlight} />
         <% else %>
-          <div class="grid gap-4 md:grid-cols-2">
-            <.link
-              id="compare-experiences"
-              navigate={~p"/experiments/pipelines/from-traffic"}
-              class="xp-entry pipe-hero"
-            >
-              <.icon name="hero-speaker-wave" class="size-6 text-primary" />
-              <h2>Compare experiences <.icon name="hero-arrow-right" class="size-4" /></h2>
-              <p>
-                Try a change on recent conversations. Hear the wait for the first word, listen blind and review the winning route.
-              </p>
-            </.link>
-            <.link id="compare-models" navigate={~p"/evals"} class="xp-entry ex-surface">
-              <.icon name="hero-beaker" class="size-6 text-primary" />
-              <h2>Compare models <.icon name="hero-arrow-right" class="size-4" /></h2>
-              <p>
-                Score individual answers against a rubric. Compare quality, cost and latency across models.
-              </p>
-            </.link>
-          </div>
+          <DodoRouterWeb.ExperimentGoals.chooser />
           <section :if={@has_comparisons} class="ex-surface p-5">
             <div class="pipe-title mb-3">
               <h2 class="font-semibold">Recent comparisons</h2>
