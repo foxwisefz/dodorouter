@@ -8,7 +8,7 @@ order: 14
 
 # Router health, incidents and spend
 
-On the [dashboard](/docs/dashboard/), choose **All routers** to compare your routers over one hour, 24 hours, seven days or 30 days. Select a router name to open its overview for the same time window. The figures refresh every five seconds and cover completed proxy requests. Playground and evaluation traffic stay separate.
+In [Costs → Route performance](/docs/dashboard/#route-performance), choose **All routes** to compare your routers over one hour, 24 hours, seven days or 30 days. Select a router name to open its overview for the same time window. The figures refresh every five seconds and cover completed proxy requests. Playground and evaluation traffic stay separate.
 
 ## Read the health signal
 

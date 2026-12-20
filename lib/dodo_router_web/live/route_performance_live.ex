@@ -1,9 +1,8 @@
-defmodule DodoRouterWeb.DashboardLive do
+defmodule DodoRouterWeb.RoutePerformanceLive do
   use DodoRouterWeb, :live_view
 
-  alias DodoRouter.{Routers, Logs, Monitoring}
+  alias DodoRouter.{Applications, Logs, Monitoring}
   alias DodoRouterWeb.MonitorComponents
-  alias DodoRouter.Proxy.Adapter.Registry
   alias DodoRouterWeb.Components.Charts
   alias DodoRouterWeb.{RequestComponents, RequestStream}
 
@@ -19,11 +18,28 @@ defmodule DodoRouterWeb.DashboardLive do
   @default_range "24h"
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(%{"id" => id}, _session, socket) do
+    if connected?(socket),
+      do: Phoenix.PubSub.subscribe(DodoRouter.PubSub, Applications.Flow.app_topic(id))
+
+    case Applications.get(socket.assigns.current_scope, id) do
+      nil ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> redirect(to: ~p"/applications")}
+
+      app ->
+        open(socket, app)
+    end
+  end
+
+  defp open(socket, app) do
     socket =
       socket
-      |> assign(:page_title, "Dashboard")
-      |> assign(:routers, Routers.list_routers(socket.assigns.current_scope.user))
+      |> assign(:page_title, "Route performance")
+      |> assign(:app, app)
+      |> assign(:routers, app.routers)
       |> assign(:spend_view, "chart")
       |> assign(:cost_basis, "actual")
       |> assign(:outliers, nil)
@@ -48,6 +64,11 @@ defmodule DodoRouterWeb.DashboardLive do
   end
 
   @impl true
+  def handle_params(%{"id" => id}, _, %{assigns: %{app: %{id: current}}} = socket)
+      when id != current do
+    {:noreply, redirect(socket, to: ~p"/applications/#{id}/costs/details")}
+  end
+
   def handle_params(params, _url, socket) do
     fleet = params["router_id"] == "all" and socket.assigns.routers != []
     router = unless fleet, do: find_selected_router(socket.assigns.routers, params["router_id"])
@@ -69,7 +90,10 @@ defmodule DodoRouterWeb.DashboardLive do
   @impl true
   def handle_event("select_router", %{"router_id" => router_id}, socket) do
     {:noreply,
-     push_patch(socket, to: ~p"/dashboard?router_id=#{router_id}&range=#{socket.assigns.range}")}
+     push_patch(socket,
+       to:
+         ~p"/applications/#{socket.assigns.app.id}/costs/details?router_id=#{router_id}&range=#{socket.assigns.range}"
+     )}
   end
 
   def handle_event("select_range", %{"range" => range}, socket) do
@@ -77,7 +101,8 @@ defmodule DodoRouterWeb.DashboardLive do
 
     params = Map.put(params, :router_id, socket.assigns.router_form[:router_id].value)
 
-    {:noreply, push_patch(socket, to: ~p"/dashboard?#{params}")}
+    {:noreply,
+     push_patch(socket, to: ~p"/applications/#{socket.assigns.app.id}/costs/details?#{params}")}
   end
 
   def handle_event("inspect_costs", _, socket) do
@@ -128,6 +153,9 @@ defmodule DodoRouterWeb.DashboardLive do
   end
 
   @impl true
+  def handle_info(:flow_membership_changed, socket),
+    do: {:noreply, redirect(socket, to: ~p"/applications/#{socket.assigns.app.id}/costs/details")}
+
   def handle_info(:refresh, socket) do
     schedule_refresh()
 
@@ -231,7 +259,6 @@ defmodule DodoRouterWeb.DashboardLive do
     |> assign(:spend_buckets, spend_ts.buckets)
     |> assign(:latency_series, latency_chart_series(latency_ts))
     |> assign(:provider_colors, provider_colors)
-    |> assign(:selected_router_steps, Routers.list_routing_steps(router))
     |> RequestStream.refresh(:recent_requests, socket.assigns.recent_request_ids, recent)
     |> assign(:recent_request_ids, Enum.map(recent, & &1.id))
   end
@@ -375,8 +402,14 @@ defmodule DodoRouterWeb.DashboardLive do
       <div id="router-overview" class="min-w-0">
         <header class="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
           <div class="min-w-0">
+            <.link
+              navigate={~p"/applications/#{@app.id}/costs"}
+              class="inline-flex gap-1 items-center text-sm text-primary mb-2"
+            >
+              <.icon name="hero-arrow-left" class="size-4" /> {@app.name} / Costs
+            </.link>
             <h1 class="text-2xl font-semibold tracking-tight text-base-content sm:text-3xl">
-              {if @fleet, do: "All routers", else: "Router overview"}
+              Route performance
             </h1>
             <p
               :if={@routers != []}
@@ -399,8 +432,8 @@ defmodule DodoRouterWeb.DashboardLive do
                 type="select"
                 field={@router_form[:router_id]}
                 id="dashboard-router"
-                label="Router"
-                options={[{"All routers", "all"} | Enum.map(@routers, &{&1.name, &1.id})]}
+                label="Route"
+                options={[{"All routes", "all"} | Enum.map(@routers, &{&1.name, &1.id})]}
                 class="select min-h-11 w-full min-w-0 rounded-lg border-base-300 bg-base-100 text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary"
               />
             </.form>
@@ -441,6 +474,7 @@ defmodule DodoRouterWeb.DashboardLive do
         <%= cond do %>
           <% @fleet -> %>
             <MonitorComponents.fleet
+              app_id={@app.id}
               rows={@streams.fleet}
               total={@total}
               affected={@affected}
@@ -465,6 +499,7 @@ defmodule DodoRouterWeb.DashboardLive do
                   }
                 />
                 <RequestComponents.recent
+                  app_id={@app.id}
                   logs={@streams.recent_requests}
                   router={@selected_router}
                   range={@range}
@@ -552,6 +587,7 @@ defmodule DodoRouterWeb.DashboardLive do
               </div>
 
               <MonitorComponents.explanation
+                app_id={@app.id}
                 analysis={@analysis}
                 outliers={@outliers}
                 router={@selected_router}
@@ -831,65 +867,15 @@ defmodule DodoRouterWeb.DashboardLive do
                 </p>
               </section>
 
-              <div class="mt-4 grid min-w-0 gap-3 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-                <div class="rounded-lg border border-base-300/50 bg-base-100 p-4">
-                  <div class="flex items-center justify-between mb-2">
-                    <p class="text-sm font-semibold text-base-content">Primary model and fallbacks</p>
-                    <p class="text-xs text-base-content/40">
-                      {pluralize(length(@selected_router_steps), "step")}
-                    </p>
-                  </div>
-                  <div class="space-y-1.5">
-                    <%= for {step, idx} <- Enum.with_index(@selected_router_steps) do %>
-                      <div class={[
-                        "flex items-center justify-between rounded-lg px-2.5 py-2",
-                        idx == 0 && "bg-accent/5 border-l-2 border-accent",
-                        idx > 0 && "bg-secondary/50"
-                      ]}>
-                        <div class="flex items-center gap-2 min-w-0">
-                          <div class="w-5 h-5 rounded flex items-center justify-center shrink-0 bg-base-200">
-                            <.provider_logo
-                              slug={Registry.to_key_slug(step.provider, step.plan_type || "standard")}
-                              class="w-3.5 h-3.5"
-                            />
-                          </div>
-                          <span class="text-sm font-medium text-base-content truncate">
-                            {step.provider} / {step.model}
-                          </span>
-                        </div>
-                        <span class={[
-                          "rounded-full px-2 py-0.5 text-xs font-semibold shrink-0",
-                          idx == 0 && "bg-green-50 text-success",
-                          idx == 1 && "bg-amber-50 text-warning",
-                          idx >= 2 && "bg-red-50 text-error"
-                        ]}>
-                          <%= cond do %>
-                            <% idx == 0 -> %>
-                              Primary
-                            <% idx == 1 -> %>
-                              Fallback
-                            <% true -> %>
-                              Last Resort
-                          <% end %>
-                        </span>
-                      </div>
-                    <% end %>
-                    <p
-                      :if={Enum.empty?(@selected_router_steps)}
-                      class="text-sm text-base-content/40 py-2"
-                    >
-                      No routing steps configured
-                    </p>
-                  </div>
-                </div>
+              <div class="mt-4">
                 <div
                   id="recent-sessions"
                   class="min-w-0 rounded-lg border border-base-300/50 bg-base-100 overflow-hidden"
                 >
                   <div class="flex items-center justify-between border-b border-base-300/50 px-4 py-2.5">
-                    <p class="text-sm font-semibold text-base-content">Recent Sessions</p>
+                    <p class="text-sm font-semibold text-base-content">Recent conversations</p>
                     <.link
-                      navigate={~p"/routers/#{@selected_router.id}/sessions"}
+                      navigate={~p"/applications/#{@app.id}/conversations"}
                       class="text-xs text-primary hover:underline"
                     >
                       View all
@@ -977,7 +963,7 @@ defmodule DodoRouterWeb.DashboardLive do
                       <code class="rounded bg-base-200 px-1 py-0.5 font-mono text-[11px]">
                         {session_name_header(@selected_router.session_header || "x-session-id")}
                       </code>
-                      to give it a readable name. The header name is configurable in the router's settings.
+                      to give it a readable name. The header name is configurable in the route's settings.
                     </p>
                   </div>
                 </div>
@@ -993,7 +979,7 @@ defmodule DodoRouterWeb.DashboardLive do
                   No requests in {window_phrase(@range)}
                 </h2>
                 <p class="mt-2 text-sm text-base-content/70">
-                  Requests sent through this router appear here as they finish.
+                  Requests sent through this route appear here as they finish.
                 </p>
                 <div class="mt-4 flex flex-wrap gap-2">
                   <.link
@@ -1006,52 +992,18 @@ defmodule DodoRouterWeb.DashboardLive do
                     navigate={~p"/routers/#{@selected_router.id}"}
                     class="btn btn-ghost min-h-11 rounded-lg"
                   >
-                    Open router
+                    Open route
                   </.link>
                 </div>
               </section>
             <% end %>
           <% true -> %>
-            <div class="rounded-lg border border-base-300/50 bg-base-100 p-8 text-center">
-              <div class="max-w-md mx-auto">
-                <div class="w-16 h-16 mx-auto mb-6 rounded-lg bg-secondary flex items-center justify-center">
-                  <.icon name="hero-bolt" class="size-8 text-accent" />
-                </div>
-                <h2 class="text-xl font-semibold mb-2 font-display">Welcome to DodoRouter</h2>
-                <p class="text-base-content/75 mb-5">
-                  Set up one model and follow its first response into Trace.
-                </p>
-                <ol id="first-request-steps" class="mx-auto mb-6 w-fit space-y-3 text-left text-sm">
-                  <li
-                    :for={
-                      {step, index} <-
-                        Enum.with_index(
-                          [
-                            "Connect a provider",
-                            "Choose a model",
-                            "Create a router",
-                            "Send a test request"
-                          ],
-                          1
-                        )
-                    }
-                    class="flex items-center gap-3"
-                  >
-                    <span class={[
-                      "grid size-6 place-items-center rounded-full text-xs font-semibold",
-                      if(index == 1, do: "bg-primary text-primary-content", else: "bg-base-200")
-                    ]}>
-                      {index}
-                    </span>
-                    {step}
-                  </li>
-                </ol>
-                <div class="flex justify-center gap-3">
-                  <.link navigate={~p"/setup"} class="btn btn-primary">Send your first request</.link>
-                  <a href={~p"/routers/new"} class="btn btn-ghost">Create Router</a>
-                </div>
-              </div>
-            </div>
+            <section class="rounded-2xl border border-base-300 bg-base-100 p-8 text-center">
+              <h2 class="text-xl font-semibold">No routes in {@app.name}</h2>
+              <.link navigate={~p"/applications/#{@app.id}/routing"} class="btn btn-primary mt-4">
+                Add a route
+              </.link>
+            </section>
         <% end %>
       </div>
     </Layouts.app>

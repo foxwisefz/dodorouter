@@ -1,4 +1,4 @@
-defmodule DodoRouterWeb.DashboardLiveMonitorTest do
+defmodule DodoRouterWeb.RoutePerformanceLiveMonitorTest do
   use DodoRouterWeb.ConnCase, async: true
 
   import Ecto.Query
@@ -8,6 +8,11 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
   alias DodoRouter.Logs.RequestLog
 
   setup :register_and_log_in_user
+
+  defp home_id(user) do
+    [app] = DodoRouter.Applications.ensure_home(DodoRouter.Accounts.Scope.for_user(user))
+    app.id
+  end
 
   defp sample(router, minutes_ago, attrs \\ %{}) do
     log = LogsFixtures.log_fixture(router, attrs)
@@ -29,7 +34,9 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
     sample(affected, 4, %{status: "fallback"})
     sample(affected, 90, %{status: "error"})
 
-    {:ok, view, _} = live(conn, ~p"/dashboard?router_id=all&range=1h")
+    {:ok, view, _} =
+      live(conn, ~p"/applications/#{home_id(user)}/costs/details?router_id=all&range=1h")
+
     refute has_element?(view, "#fleet-#{foreign.id}")
     assert has_element?(view, "#fleet-#{affected.id}:first-child", "1 of 2")
     assert has_element?(view, "#fleet-#{affected.id}", "50%")
@@ -38,7 +45,7 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
 
     assert has_element?(
              view,
-             "#fleet-#{affected.id} a[href='/dashboard?router_id=#{affected.id}&range=1h']"
+             "#fleet-#{affected.id} a[href='/applications/#{home_id(user)}/costs/details?router_id=#{affected.id}&range=1h']"
            )
 
     view |> element("#range-picker button[phx-value-range='24h']") |> render_click()
@@ -61,7 +68,10 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
     ok = sample(router, 6)
     fallback = sample(router, 5, %{status: "fallback", attempted_steps: attempt})
     sample(router, 4, %{traffic_type: "playground", status: "error"})
-    {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+    {:ok, view, _} =
+      live(conn, ~p"/applications/#{home_id(user)}/costs/details?router_id=#{router.id}&range=1h")
+
     assert has_element?(view, "#incidents", "anthropic")
     assert has_element?(view, "#incidents", "429")
     assert has_element?(view, "#incidents", "2 affected")
@@ -94,7 +104,10 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
     sample(router, 80, %{cache_read_tokens: 75, estimated_cost_usd: Decimal.new(2)})
     sample(router, 10, %{cache_read_tokens: 50, estimated_cost_usd: Decimal.new(1)})
     sample(router, 10, %{traffic_type: "playground", cache_read_tokens: 100})
-    {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+    {:ok, view, _} =
+      live(conn, ~p"/applications/#{home_id(user)}/costs/details?router_id=#{router.id}&range=1h")
+
     assert has_element?(view, "#kpi-cache", "50.0%")
     assert has_element?(view, "#kpi-cache", "75.0%")
     assert has_element?(view, "#kpi-spend", "$1.00 per delivery")
@@ -109,7 +122,10 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
   } do
     {router, _} = RoutersFixtures.router_fixture(user)
     for day <- 1..6, _ <- 1..10, do: sample(router, 1440 * day + 5)
-    {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+
+    {:ok, view, _} =
+      live(conn, ~p"/applications/#{home_id(user)}/costs/details?router_id=#{router.id}&range=1h")
+
     refute has_element?(view, "#health-summary", "Unusually quiet")
     for _ <- 1..10, do: sample(router, 1440 * 7 + 5)
     send(view.pid, :refresh)
@@ -137,7 +153,9 @@ defmodule DodoRouterWeb.DashboardLiveMonitorTest do
       })
     end
 
-    {:ok, view, _} = live(conn, ~p"/dashboard?router_id=#{router.id}&range=1h")
+    {:ok, view, _} =
+      live(conn, ~p"/applications/#{home_id(user)}/costs/details?router_id=#{router.id}&range=1h")
+
     assert has_element?(view, "#health-summary", "Slower")
     assert has_element?(view, "#health-summary", "500ms")
     assert has_element?(view, "#spend-drivers", "test-model")

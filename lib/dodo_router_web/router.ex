@@ -158,6 +158,8 @@ defmodule DodoRouterWeb.Router do
     get "/logs/:id/audio/:side", VoiceClipController, :show
     get "/playground/voice", RealtimeProxyController, :playground
 
+    get "/dashboard", LegacyNavigationController, :overview
+
     live_session :authenticated,
       on_mount: [
         {DodoRouterWeb.UserAuth, :ensure_authenticated},
@@ -175,6 +177,7 @@ defmodule DodoRouterWeb.Router do
       live "/applications/:id/conversations", ApplicationLive, :conversations
       live "/applications/:id/experiments", ApplicationLive, :experiments
       live "/applications/:id/routing", ApplicationLive, :routing
+      live "/applications/:id/costs/details", RoutePerformanceLive, :index
       live "/applications/:id/costs", ApplicationLive, :costs
       live "/setup", RouterLive.Setup, :new
       live "/routers", RouterLive.Index, :index
@@ -192,7 +195,6 @@ defmodule DodoRouterWeb.Router do
       live "/logs/:id", LogLive.Show, :show
       live "/logs/:id/replay", LogLive.Replay, :show
       live "/logs/:id/evals/new", EvalLive.New, :new
-      live "/evals", EvalLive.Index, :index
       live "/evals/:id", EvalLive.Show, :show
       live "/playground", PlaygroundLive, :index
 
@@ -208,12 +210,11 @@ defmodule DodoRouterWeb.Router do
       live "/experiments/pipelines/from-traffic", PipelineLive, :traffic
       live "/experiments/pipelines/:id", PipelineLive, :show
       live "/experiments/:id", ExperimentLive, :show
+      live "/evals", EvalLive.Index, :index
       live "/conversations", WorkspaceActivityLive, :conversations
-      live "/sessions/:session_id/timeline", ConversationLive, :show
       live "/sessions", WorkspaceActivityLive, :sessions
       live "/recordings", WorkspaceActivityLive, :recordings
-
-      live "/dashboard", DashboardLive, :index
+      live "/sessions/:session_id/timeline", ConversationLive, :show
     end
   end
 

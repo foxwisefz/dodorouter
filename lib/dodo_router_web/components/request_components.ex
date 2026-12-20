@@ -1,5 +1,5 @@
 defmodule DodoRouterWeb.RequestComponents do
-  @moduledoc "Request outcomes, presentation and drill-down links shared by the dashboard and logs."
+  @moduledoc "Request outcomes, presentation and drill-down links shared by route performance and logs."
   use DodoRouterWeb, :html
 
   alias DodoRouterWeb.Components.Charts
@@ -75,6 +75,7 @@ defmodule DodoRouterWeb.RequestComponents do
     """
   end
 
+  attr :app_id, :string, required: true
   attr :logs, :any, required: true
   attr :router, :map, required: true
   attr :range, :string, required: true
@@ -103,7 +104,7 @@ defmodule DodoRouterWeb.RequestComponents do
         class="divide-y divide-base-300/70 px-2 pb-2 sm:px-3"
       >
         <li :for={{id, log} <- @logs} id={id}>
-          <.recent_request log={log} range={@range} router={@router} basis={@basis} />
+          <.recent_request app_id={@app_id} log={log} range={@range} router={@router} basis={@basis} />
         </li>
       </ul>
     </section>
@@ -114,7 +115,9 @@ defmodule DodoRouterWeb.RequestComponents do
     log = assigns.log
     attempt = List.last(log.attempted_steps || []) || %{}
     provider = log.final_provider || attempt["provider"]
-    return_to = ~p"/dashboard?router_id=#{assigns.router.id}&range=#{assigns.range}"
+
+    return_to =
+      ~p"/applications/#{assigns.app_id}/costs/details?router_id=#{assigns.router.id}&range=#{assigns.range}"
 
     assigns =
       assign(assigns,
