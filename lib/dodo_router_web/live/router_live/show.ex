@@ -18,8 +18,21 @@ defmodule DodoRouterWeb.RouterLive.Show do
   alias DodoRouterWeb.RouterLive.Connect
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     router = Routers.get_router!(socket.assigns.current_user, id) |> Routers.with_routing_steps()
+
+    apps = DodoRouter.Applications.for_route(socket.assigns.current_scope, router.id)
+
+    app_id =
+      cond do
+        params["application_id"] in apps -> params["application_id"]
+        length(apps) == 1 -> hd(apps)
+        true -> nil
+      end
+
+    back = if app_id, do: ~p"/applications/#{app_id}/routing", else: ~p"/applications"
+    try_params = if app_id, do: [router_id: id, application_id: app_id], else: [router_id: id]
+    socket = assign(socket, routing_back: back, try_params: try_params)
 
     if connected?(socket) do
       Phoenix.PubSub.subscribe(DodoRouter.PubSub, "router:#{router.id}:events")
@@ -68,7 +81,6 @@ defmodule DodoRouterWeb.RouterLive.Show do
       |> assign(:baseline, RoutingVersion.snapshot(router, router.routing_steps))
       |> assign(:trial, nil)
       |> assign(:draft, nil)
-      |> assign(:new_api_key, Phoenix.Flash.get(socket.assigns.flash, :new_api_key))
       |> stream(:routing_steps, router.routing_steps)
       |> stream(:recent_logs, recent_logs)
 
@@ -97,7 +109,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
         |> show_steps(RoutingVersion.steps(draft))
 
       {:ok, _} ->
-        put_flash(socket, :error, "The experiment does not match this router configuration.")
+        put_flash(socket, :error, "The experiment does not match this route configuration.")
 
       {:error, msg} ->
         put_flash(socket, :error, msg)
@@ -167,6 +179,15 @@ defmodule DodoRouterWeb.RouterLive.Show do
   end
 
   @impl true
+  def handle_event("delete_route", _, socket) do
+    apps =
+      DodoRouter.Applications.for_route(socket.assigns.current_scope, socket.assigns.router.id)
+
+    {:ok, _} = Routers.delete_router(socket.assigns.router)
+    Enum.each(apps, &DodoRouter.Applications.notify(%{id: &1}))
+    {:noreply, push_navigate(socket, to: socket.assigns.routing_back)}
+  end
+
   def handle_event("set_api_format", %{"format" => format}, socket) do
     if List.keymember?(Connect.formats(), format, 0) do
       clients = Connect.clients(format)
@@ -570,7 +591,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
             <div>
               <div class="flex items-center gap-3">
                 <.link
-                  navigate={~p"/routers"}
+                  navigate={@routing_back}
                   class="p-2 rounded-lg hover:bg-base-200 transition-colors text-base-content/60 hover:text-base-content"
                 >
                   <svg
@@ -608,66 +629,21 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 navigate={~p"/routers/#{@router}/recordings"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
               >
-                <.icon name="hero-stop-circle" class="size-4" /> Recordings
+                <.icon name="hero-stop-circle" class="size-4" /> Captures
               </.link>
               <.link
                 navigate={~p"/routers/#{@router}/sessions"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
               >
-                <.icon name="hero-video-camera" class="size-4" /> Sessions
+                <.icon name="hero-video-camera" class="size-4" /> Conversations
               </.link>
               <.link
                 id="router-playground-link"
-                navigate={~p"/playground?router_id=#{@router.id}"}
+                navigate={~p"/playground?#{@try_params}"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
               >
-                <.icon name="hero-chat-bubble-left-right" class="size-4" /> Playground
+                <.icon name="hero-chat-bubble-left-right" class="size-4" /> Try it
               </.link>
-            </div>
-          </div>
-          
-    <!-- New API Key Alert -->
-          <div
-            :if={assigns[:new_api_key]}
-            class="card-bordered p-4 mb-6 border-warning/50 bg-warning/5"
-          >
-            <div class="flex gap-3">
-              <div class="stat-icon bg-warning/10 text-warning flex-shrink-0">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  class="h-5 w-5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                  />
-                </svg>
-              </div>
-              <div class="flex-1">
-                <h3 class="font-semibold text-warning">Save your router key</h3>
-                <p class="text-sm text-base-content/60">
-                  Your app uses this key to call DodoRouter. Copy it now. It only appears once.
-                </p>
-                <div class="flex items-start gap-2 mt-2">
-                  <code class="flex-1 p-3 bg-base-300 rounded-lg font-mono text-sm break-all select-all">
-                    {@new_api_key}
-                  </code>
-                  <button
-                    id="copy-new-api-key"
-                    phx-hook="CopyButton"
-                    data-copy={@new_api_key}
-                    class="p-3 rounded-lg bg-base-300 hover:bg-base-content/10 transition-colors shrink-0"
-                    title="Copy API key"
-                  >
-                    <.icon name="hero-clipboard" class="size-4 text-base-content/60" />
-                  </button>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -712,6 +688,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
           </div>
 
           <Connect.panel
+            application_id={@try_params[:application_id]}
             router={@router}
             format={@api_format}
             language={@code_language}
@@ -761,7 +738,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       class="size-4 text-base-content/40 cursor-help"
                     />
                     <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block w-64 p-2 text-xs bg-base-100 border border-base-300 rounded-lg shadow-lg text-base-content/80 z-50">
-                      When enabled, requests that exceed a model's context window will skip the fallback chain and fail immediately.
+                      When enabled, requests that exceed a model's context window will skip fallbacks and fail immediately.
                     </div>
                   </div>
                 </form>
@@ -891,7 +868,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                   <.link
                     :if={assigned? && is_nil(@draft)}
                     id={"test-step-#{step.id}"}
-                    navigate={~p"/playground?router_id=#{@router.id}&step_id=#{step.id}"}
+                    navigate={~p"/playground?#{@try_params ++ [step_id: step.id]}"}
                     class="btn btn-sm btn-ghost text-primary"
                     title="Try this model and key in Playground. Sending may incur provider charges."
                   >
@@ -1333,12 +1310,21 @@ defmodule DodoRouterWeb.RouterLive.Show do
           <.live_component
             module={DodoRouterWeb.RouterLive.FormComponent}
             id={@router.id}
-            title="Edit Router"
+            title="Edit route"
             action={:edit}
             router={@router}
             current_user={@current_user}
             patch={~p"/routers/#{@router}"}
           />
+          <button
+            id="delete-route"
+            type="button"
+            class="btn btn-ghost text-error mt-6"
+            phx-click="delete_route"
+            data-confirm={"Permanently delete #{@router.name} from every application, including its keys, logs and experiments?"}
+          >
+            Delete route
+          </button>
         </.modal>
       </div>
     </Layouts.app>
@@ -1660,7 +1646,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
           <p class="mt-1 text-sm text-base-content/70">
             {case @next_step do
               :provider ->
-                "Your app calls DodoRouter with a router key. A separate provider key connects DodoRouter to your model."
+                "Your app calls DodoRouter with an application key. A separate provider key connects DodoRouter to your model."
 
               :routing ->
                 "Choose your primary model and review the provider key that will be billed."
@@ -1669,7 +1655,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
                 "Each model needs a matching provider key. Review your draft before applying it."
 
               :request ->
-                "Run the example in your terminal with your router key. Your provider may charge for this request."
+                "Run the example in your terminal with your application key. Your provider may charge for this request."
             end}
           </p>
         </div>

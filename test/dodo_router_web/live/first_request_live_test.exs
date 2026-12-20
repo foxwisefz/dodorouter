@@ -43,7 +43,11 @@ defmodule DodoRouterWeb.FirstRequestLiveTest do
       |> LazyHTML.text()
       |> String.trim()
 
-    assert Routers.get_router_by_api_key(key_text).id == r.id
+    scope = DodoRouter.Accounts.Scope.for_user(u)
+    [app] = DodoRouter.Applications.list(scope)
+    assert String.starts_with?(key_text, "sk-dodo-app-")
+    assert DodoRouter.Applications.Keys.authenticate(app.id, r.slug, key_text).id == r.id
+    assert Routers.list_api_keys(scope, r.id) == []
     LogsFixtures.log_fixture(r, %{traffic_type: "playground"})
     refute has_element?(v, "#setup-delivered")
     LogsFixtures.log_fixture(r, %{status: "error", http_status: 429})
@@ -57,6 +61,26 @@ defmodule DodoRouterWeb.FirstRequestLiveTest do
     assert has_element?(v, "#setup-integrations pre", "/r/#{r.slug}/v1")
     refute has_element?(v, "#setup-integrations pre", key_text)
     assert has_element?(v, "#copy-config-codex")
+  end
+
+  test "additional routes never mint credentials or extend the first key", %{conn: c, user: user} do
+    scope = DodoRouter.Accounts.Scope.for_user(user)
+    [app] = DodoRouter.Applications.ensure_home(scope)
+    {:ok, first, secret} = Routers.create_route(scope, app.id, %{name: "First"})
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "anthropic"})
+    {:ok, v, _} = live(c, "/setup")
+    v |> form("#setup-existing", connection: %{key_id: key.id}) |> render_submit()
+    v |> form("#setup-model", step: %{model: "claude-sonnet"}) |> render_submit()
+    v |> form("#setup-router", router: %{name: "Second"}) |> render_submit()
+    refute has_element?(v, "#setup-router-key")
+    assert has_element?(v, "#setup-existing-key[type=password]")
+    assert has_element?(v, "a[href='/applications/#{app.id}/keys']")
+    second = Enum.find(Routers.list_routers(user), &(&1.id != first.id))
+    assert Routers.list_api_keys(scope, second.id) == []
+    assert [issued] = DodoRouter.Applications.Keys.list(scope, app.id)
+    assert issued.route_ids == [first.id]
+    refute issued.all_routes
+    refute DodoRouter.Applications.Keys.authenticate(app.id, second.slug, secret)
   end
 
   test "a stale or foreign key rolls back the new router and its client key", %{user: user} do

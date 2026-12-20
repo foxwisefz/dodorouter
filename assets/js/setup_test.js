@@ -5,7 +5,16 @@ export const SetupTest = {
     this.send = async () => {
       if (this.el.disabled) return
       const {slug, codex} = this.el.dataset
-      const key = document.getElementById("setup-router-key")?.textContent.trim()
+      const supplied = document.getElementById("setup-existing-key")
+      const key = supplied?.value.trim() || document.getElementById("setup-router-key")?.textContent.trim()
+      if (supplied) {
+        if (!key) {
+          supplied.value = ""
+          supplied.reportValidity()
+          return
+        }
+        supplied.value = ""
+      }
       if (!key || !/^[a-z0-9-]+$/.test(slug)) return
       const prompt = "Reply with the word pong."
       const responses = codex === "true"

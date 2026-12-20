@@ -1,15 +1,19 @@
 ---
 title: Core Concepts
-description: Routers, routing steps and fallback, provider keys vs router keys, plan types, reasoning effort, sessions, recordings, and logs.
+description: Applications, named routes, optional fallbacks, application and provider keys, plan types, reasoning effort, sessions, recordings, and logs.
 section: Core Concepts
 order: 4
 ---
 
 # Core concepts
 
-## Routers
+<a id="routers"></a>
 
-A router is the unit a client connects to. Each has a unique slug (used in the URL path), its own API keys, and its own routing chain. Most people create one router per application or environment (e.g. `my-agent-prod`, `my-agent-staging`), since the routing chain, session grouping, and logs are all scoped per router.
+## Applications and routes
+
+Create an application for each product. Give each job a route, such as `conversation`, `story-writing` or `narration`. Use [one application key and base URL](/docs/api/application-routes/) with the route slug in `X-Dodo-Route`. A client that cannot set custom headers can use the dedicated route URL. The API and MCP call a route a router.
+
+Connect related calls with a shared session ID and parent or cause IDs. **Live flow** displays observed traffic and confirmed links without a pipeline definition.
 
 ## Routing steps & fallback
 
@@ -19,11 +23,14 @@ For example, if the first provider returns a rate limit and the second answers, 
 
 By default a recognized context overflow can fall back to a model with a larger context window. Enable **Skip fallback on context overflow** on the router to stop at that error instead. [Inspect request outcomes](/docs/dashboard/#dashboard).
 
-## Provider keys vs. router API keys
+<a id="provider-keys-vs-router-api-keys"></a>
+
+## Credentials
 
 | Credential | Where it is used | What it grants |
 | --- | --- | --- |
-| Router API key | Your client sends it to the router URL. Create or revoke keys under **Router keys**. | Send requests through that router and manage its recording window. |
+| Application key | Create under **Routing → Application keys**. | Send traffic to authorized routes in one application. |
+| Legacy route key | Your client sends it to the router URL. Create or revoke keys under **Settings → Legacy route keys**. | Send requests through that router and manage its recording window. |
 | Provider key | Add the credential from the inference provider under **Provider connections** and assign it to a routing step. | DodoRouter can call that provider on your behalf. |
 | MCP OAuth authorization | Approve a connected agent at `/mcp` in the browser. | The agent can use the tools permitted by the scopes you approved. [Agent access](/docs/agent-access/). |
 
@@ -45,10 +52,10 @@ If your client already sends a conversation ID, configure the router's session h
 
 ## Recordings
 
-A recording groups a router's requests by a start and stop time. Use a session to follow one conversation across time. Use a recording to capture a whole workload, including calls from different sessions. Start and stop a capture on the router's **Recordings** page or through its [Recordings API](/docs/api/recordings/).
+A recording groups a router's requests by a start and stop time. Use a session to follow one conversation across time. Use a recording to capture a whole workload, including calls from different sessions. Start and stop a capture on the router's **Conversations → Captures** page or through its [Recordings API](/docs/api/recordings/).
 
 An evaluation can replay a sample from a recording against candidate models. [Compare models on real requests](/docs/evaluations/).
 
 ## Logs & replay
 
-Open a request in **Logs** to see its outcome, provider attempts, timing and any recorded usage or bodies. Large bodies can be truncated, and the detail page indicates when data is unavailable. If the stored request is replayable, **Replay** lets another model answer it and compares the responses. A replay makes a new provider call.
+Open a request in **Conversations → Search requests** to see its outcome, provider attempts, timing and any recorded usage or bodies. Large bodies can be truncated, and the detail page indicates when data is unavailable. If the stored request is replayable, **Replay** lets another model answer it and compares the responses. A replay makes a new provider call.

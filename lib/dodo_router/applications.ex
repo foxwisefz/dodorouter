@@ -18,6 +18,51 @@ defmodule DodoRouter.Applications do
   def list(scope),
     do: Repo.all(from a in owned(scope), order_by: a.name, select: %{id: a.id, name: a.name})
 
+  @doc "Provision a first application exactly once, including pre-application routes."
+  def ensure_home(scope) do
+    case list(scope) do
+      [] ->
+        {:ok, apps} =
+          Repo.transaction(fn ->
+            Repo.one!(
+              from u in DodoRouter.Accounts.User,
+                where: u.id == ^scope.user.id,
+                lock: "FOR UPDATE"
+            )
+
+            if list(scope) == [] do
+              ids = Enum.map(Routers.list_routers(scope.user), & &1.id)
+              {:ok, _} = save(scope, nil, "My application", ids)
+            end
+
+            list(scope)
+          end)
+
+        apps
+
+      apps ->
+        apps
+    end
+  end
+
+  def creation_target(scope, %{"application_id" => id}), do: get(scope, id)
+
+  def creation_target(scope, _) do
+    case ensure_home(scope) do
+      [app] -> get(scope, app.id)
+      _ -> nil
+    end
+  end
+
+  def for_route(scope, route_id) do
+    Repo.all(
+      from a in owned(scope),
+        join: r in assoc(a, :routers),
+        where: r.id == ^route_id and r.user_id == ^scope.user.id,
+        select: a.id
+    )
+  end
+
   def get(scope, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          %ClientApp{} = app <- Repo.get(owned(scope), uuid) do
@@ -101,7 +146,7 @@ defmodule DodoRouter.Applications do
     end
   end
 
-  defp notify(app),
+  def notify(app),
     do:
       Phoenix.PubSub.broadcast(
         DodoRouter.PubSub,
