@@ -155,7 +155,17 @@ If a session's cache use changes, open the first diverging request and check **C
 
 ## Comparing experiences
 
-**Experiments → Worth trying** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
+### Where to focus
+
+Open an application’s **Overview → Where to focus**. Dodo checks production traffic on page load and when you select **Refresh**. A shared route includes requests from every application using it. No provider calls or routing changes happen during discovery.
+
+- **Observed in production** compares the last 24 hours with the preceding 24. Choose **Inspect requests** for the route and time window. Failures and fallbacks open filtered requests. **See a test idea** links a cost or wait increase to a relevant comparison when one is available. If the route changed in the last day, **Check recent routing change** opens its [impact report](/docs/routing-changes/). Compare similar traffic before attributing a cause.
+- **Test idea** proposes an alternative on a connection used by captured traffic. A related shift on that route can move the idea up the list. Check the examples before assuming they represent the issue. Preview the comparison, review the estimate, then decide whether to run it. Compare outputs blind before revealing identities.
+- **Copy task for agent** prepares a read-only investigation or comparison estimate. Paste it into a connected [MCP client](/docs/agent-access/). Open **What will my agent do?** to inspect the task. Agents can start directly with `list_routers` and `list_opportunities`.
+
+Dodo shows up to five shifts, prioritizing failures, fallback use, time to first byte and mean list cost in that order. Each 24-hour period needs at least 20 production requests on the route. Failure or fallback share must rise by at least five percentage points with at least five recent events. Median first byte or mean list cost must increase at least 30% and by at least 200 ms or $0.001 respectively. Both periods need 20 measurements and 80% coverage of served responses for timing or of requests for pricing. Sparse data can leave the list empty.
+
+**Experiments → Worth testing** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
 
 From **Overview → Investigate**, choose **Try a change** on a linked request to open the conversation’s replay options. Choose a voice trial there or compare the writing and speech requests from that conversation. A failed request alone may have no replayable writing example.
 

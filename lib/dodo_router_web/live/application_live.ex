@@ -46,11 +46,7 @@ defmodule DodoRouterWeb.ApplicationLive do
 
       socket =
         if socket.assigns.live_action in [:overview, :experiments] and ids != [] do
-          assign_async(socket, :opportunity, fn ->
-            with {:ok, paths} <- DodoRouter.Pipelines.Experiences.discover(scope, ids, %{}) do
-              {:ok, %{opportunity: opportunity(paths)}}
-            end
-          end)
+          refresh_opportunities(socket)
         else
           socket
         end
@@ -59,45 +55,18 @@ defmodule DodoRouterWeb.ApplicationLive do
     end
   end
 
-  defp opportunity([]), do: nil
+  defp refresh_opportunities(socket) do
+    %{current_scope: scope, app: app, ids: ids} = socket.assigns
 
-  defp opportunity(paths) do
-    path =
-      Enum.find(paths, hd(paths), fn p ->
-        Enum.any?(p["suggestions"], &(&1["goal"] == "model"))
-      end)
-
-    suggestions =
-      for p <- paths,
-          s <- p["suggestions"],
-          s["goal"] in ~w(speed model cost),
-          do: %{
-            goal: s["goal"],
-            id: p["id"],
-            route: p["router"],
-            model: p["model"],
-            candidate: s["model"],
-            reason: s["reason"],
-            effort: p["reasoning_effort"],
-            next_effort: s["reasoning_effort"],
-            speech: get_in(p, ["speech", "model"]),
-            count: length(p["cases"])
-          }
-
-    alternative = Enum.find(path["suggestions"], &(&1["goal"] == "model"))
-
-    %{
-      options:
-        suggestions
-        |> Enum.uniq_by(& &1.goal)
-        |> Enum.uniq_by(&{&1.id, &1.candidate, &1.next_effort}),
-      model: path["model"],
-      router: path["router"],
-      id: path["id"],
-      candidate: alternative && alternative["model"],
-      speech: get_in(path, ["speech", "model"]),
-      count: length(path["cases"])
-    }
+    assign_async(
+      socket,
+      :opportunity,
+      fn ->
+        case DodoRouter.Applications.Opportunities.list(scope, app.id, ids, include_trials: true) do
+          {:ok, report} -> {:ok, %{opportunity: report}}
+          :error -> {:error, :unavailable}
+        end
+      end, reset: true)
   end
 
   @impl true
@@ -235,6 +204,11 @@ defmodule DodoRouterWeb.ApplicationLive do
   defp to_string_if_binary(_), do: ""
 
   @impl true
+  def handle_event("refresh_opportunities", _, %{assigns: %{live_action: action}} = socket)
+      when action in [:overview, :experiments] do
+    {:noreply, refresh_opportunities(socket)}
+  end
+
   def handle_event("save", %{"application" => attrs}, %{assigns: %{live_action: action}} = socket)
       when is_map(attrs) and action in [:new, :edit] do
     ids = for {id, "true"} <- Map.get(attrs, "routes", %{}) |> checked_map(), do: id
@@ -661,8 +635,9 @@ defmodule DodoRouterWeb.ApplicationLive do
                 app={@app}
                 pending={@streams.pending_reviews}
               />
-              <DodoRouterWeb.ExperimentGoals.recommendations
+              <DodoRouterWeb.OpportunityPanel.panel
                 :if={@live_action == :experiments && @history_page == 1}
+                mode={:experiments}
                 app={@app}
                 opportunity={@opportunity}
               />
@@ -681,6 +656,12 @@ defmodule DodoRouterWeb.ApplicationLive do
                 app={@app}
                 health={@health}
                 episodes={@streams.episodes}
+              />
+              <DodoRouterWeb.OpportunityPanel.panel
+                :if={@live_action == :overview}
+                mode={:overview}
+                app={@app}
+                opportunity={@opportunity}
               />
               <div :if={@live_action == :costs} class="space-y-2">
                 <p class="text-sm text-base-content/60">Production requests · Last 24 hours</p>
@@ -832,23 +813,6 @@ defmodule DodoRouterWeb.ApplicationLive do
                     Older
                   </.link>
                 </div>
-              </div>
-              <div :if={@live_action == :overview}>
-                <.async_result :let={path} assign={@opportunity}>
-                  <.link
-                    :if={path}
-                    id="compare-application"
-                    navigate={
-                      ~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id, path: path.id]}"
-                    }
-                    class="text-sm text-primary"
-                  >
-                    {if path.candidate,
-                      do: "Would #{path.candidate} work better than #{path.model}?",
-                      else: "Compare experiences on #{path.router}"}
-                    <.icon name="hero-arrow-right" class="size-4" />
-                  </.link>
-                </.async_result>
               </div>
               <div
                 :if={@live_action in [:overview, :routing, :costs]}
