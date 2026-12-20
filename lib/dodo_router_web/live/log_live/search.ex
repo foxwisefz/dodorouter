@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.LogLive.Search do
   @moduledoc false
 
-  @fields ~w(request_id session_id provider model from to before)
+  @fields ~w(recording_id request_id session_id provider model from to before)
 
   def parse(params) do
     for {key, value} <- Map.take(params, @fields),
@@ -37,6 +37,7 @@ defmodule DodoRouterWeb.LogLive.Search do
 
   def options(search) do
     [
+      recording_id: search["recording_id"],
       request_id: search["request_id"],
       session_id: search["session_id"],
       provider: search["provider"],
@@ -47,6 +48,7 @@ defmodule DodoRouterWeb.LogLive.Search do
 
   def matches?(log, search) do
     is_nil(search["before"]) and
+      matches_value?(Map.get(log, :recording_id), search["recording_id"]) and
       matches_value?(log.request_id, search["request_id"]) and
       matches_value?(Map.get(log, :session_id), search["session_id"]) and
       matches_value?(Map.get(log, :final_provider), search["provider"]) and

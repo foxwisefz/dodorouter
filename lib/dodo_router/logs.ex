@@ -920,6 +920,7 @@ defmodule DodoRouter.Logs do
         count: count(l.id)
       }
     )
+    |> maybe_filter_recording(opts[:recording_id])
     |> maybe_filter_lookup(opts)
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])

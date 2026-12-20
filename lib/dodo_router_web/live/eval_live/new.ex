@@ -18,7 +18,7 @@ defmodule DodoRouterWeb.EvalLive.New do
 
     cond do
       is_nil(recording) or recording.router_id != router.id ->
-        {:ok, redirect(socket, to: ~p"/routers/#{router.id}/recordings")}
+        {:ok, redirect(socket, to: ~p"/recordings?#{[router_id: router.id]}")}
 
       true ->
         case Evaluations.source_logs_from_recording(recording) do
@@ -26,7 +26,7 @@ defmodule DodoRouterWeb.EvalLive.New do
             {:ok,
              socket
              |> put_flash(:error, no_replayable_message(sample))
-             |> redirect(to: ~p"/routers/#{router.id}/recordings/#{recording.id}")}
+             |> redirect(to: ~p"/logs?#{[router_id: router.id, recording_id: recording.id]}")}
 
           %{selected: logs} = sample ->
             setup(socket, %{}, logs, recording, sample)
@@ -212,7 +212,7 @@ defmodule DodoRouterWeb.EvalLive.New do
   defp duplication_source(user, from_id), do: Evaluations.get_evaluation(user, from_id)
 
   defp back_path(%Recordings.Recording{} = recording, _log),
-    do: ~p"/routers/#{recording.router_id}/recordings/#{recording.id}"
+    do: ~p"/logs?#{[router_id: recording.router_id, recording_id: recording.id]}"
 
   defp back_path(nil, log), do: ~p"/logs/#{log.id}"
 

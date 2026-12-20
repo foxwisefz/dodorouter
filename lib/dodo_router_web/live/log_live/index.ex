@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.LogLive.Index do
   use DodoRouterWeb, :live_view
 
-  alias DodoRouter.{Applications, Logs}
+  alias DodoRouter.{Applications, Logs, Recordings}
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Logs.PendingLog
   alias DodoRouter.Usage
@@ -25,20 +25,33 @@ defmodule DodoRouterWeb.LogLive.Index do
 
   @impl true
   def handle_params(params, _url, socket) do
-    case Applications.resolve(socket.assigns.current_scope, params) do
-      :error ->
-        {:noreply, redirect(socket, to: ~p"/applications")}
+    scope = socket.assigns.current_scope
 
-      {:ok, app, routes} ->
-        router = Enum.find(routes, &(&1.id == params["router_id"]))
-
-        if params["router_id"] not in [nil, ""] && !router do
-          {:noreply, redirect(socket, to: ~p"/applications")}
-        else
-          filter(params, assign(socket, app: app, routers: routes), router)
-        end
+    with {:ok, app, routes} <- Applications.resolve(scope, params),
+         router = Enum.find(routes, &(&1.id == params["router_id"])),
+         true <- params["router_id"] in [nil, ""] or not is_nil(router),
+         {:ok, capture} <- capture(scope, router, params["recording_id"]) do
+      filter(params, assign(socket, app: app, routers: routes, capture: capture), router)
+    else
+      _ -> {:noreply, redirect(socket, to: ~p"/applications")}
     end
   end
+
+  defp capture(_, _, nil), do: {:ok, nil}
+
+  defp capture(scope, %{id: router_id}, id) when is_binary(id) do
+    case Recordings.get_recording(scope.user, id) do
+      %{router_id: ^router_id} = recording -> {:ok, recording}
+      _ -> :error
+    end
+  end
+
+  defp capture(_, _, _), do: :error
+
+  defp clear_filters(app, nil), do: ~p"/logs?#{Applications.params(app)}"
+
+  defp clear_filters(app, capture),
+    do: logs_path(app, capture.router_id, "", "", false, %{"recording_id" => capture.id})
 
   defp filter(params, socket, router) do
     status =
@@ -393,12 +406,24 @@ defmodule DodoRouterWeb.LogLive.Index do
       <section id="request-logs" class="min-w-0" aria-labelledby="logs-title">
         <header class="mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <.link
+            :if={!@capture}
             navigate={
               if @app, do: ~p"/applications/#{@app.id}/conversations", else: ~p"/conversations"
             }
             class="text-sm text-primary"
           >
             ← Conversations
+          </.link>
+          <.link
+            :if={@capture}
+            navigate={
+              if @app,
+                do: ~p"/applications/#{@app.id}/conversations?filter=captures",
+                else: ~p"/recordings?router_id=#{@selected_router.id}"
+            }
+            class="text-sm text-primary"
+          >
+            ← Captures
           </.link>
           <h1 id="logs-title" class="text-2xl font-semibold tracking-tight">Search requests</h1>
           <span id="logs-count" class="text-sm tabular-nums text-base-content/65">
@@ -415,9 +440,29 @@ defmodule DodoRouterWeb.LogLive.Index do
           </details>
           <span id="request-copy-result" class="text-xs"></span>
         </header>
+        <div
+          :if={@capture}
+          id="capture-context"
+          class="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-base-100 p-4"
+        >
+          <div class="grow min-w-0">
+            <p class="font-semibold break-all">{@capture.name || @capture.id}</p>
+            <p class="text-sm text-base-content/65">
+              {@selected_router.name} · Started
+              <.local_time id="capture-start" datetime={@capture.started_at} format="datetime" />
+            </p>
+          </div>
+          <.link
+            id="capture-comparison"
+            navigate={~p"/routers/#{@selected_router.id}/recordings/#{@capture.id}/evals/new"}
+            class="btn btn-outline btn-sm"
+          >
+            Create scored comparison
+          </.link>
+        </div>
         <div :if={@search["from"] || @search["to"]} class="mb-3 text-sm">
           Incident window · {@search["from"] || "Start"} – {@search["to"] || "Now"}
-          <.link patch={~p"/logs?#{Applications.params(@app)}"} class="link ml-2">
+          <.link patch={clear_filters(@app, @capture)} class="link ml-2">
             Clear filters
           </.link>
         </div>
@@ -430,6 +475,7 @@ defmodule DodoRouterWeb.LogLive.Index do
           class="logs-filters mb-5"
         >
           <.input
+            disabled={!is_nil(@capture)}
             field={@filters_form[:router_id]}
             type="select"
             label="Route"
@@ -546,7 +592,7 @@ defmodule DodoRouterWeb.LogLive.Index do
               <p class="font-semibold">No requests match these filters</p>
               <.link
                 id="logs-clear-filters"
-                patch={~p"/logs?#{Applications.params(@app)}"}
+                patch={clear_filters(@app, @capture)}
                 class="btn btn-sm btn-ghost mt-2"
               >
                 Clear filters

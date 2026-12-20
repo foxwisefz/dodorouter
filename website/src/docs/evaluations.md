@@ -19,7 +19,7 @@ Open an application’s **Experiments** page. **Experiment history** combines sc
 ## Choose the traffic
 
 - **Try one request.** Open **Conversations**, inspect a representative request and create a scored comparison. A request with a missing or truncated body may be unavailable for replay.
-- **Test a workload.** Open the captured traffic in **Conversations**, start a recording, run the workload and stop the recording. Open it and select **Benchmark this recording**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
+- **Test a workload.** Open **Conversations → Captures**, select a route, start a capture, run the workload and stop the capture. Open it and select **Create scored comparison**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
 
 ## Set up a fair comparison
 

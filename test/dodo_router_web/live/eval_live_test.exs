@@ -2001,7 +2001,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
     assert {:error, {:redirect, %{to: to, flash: flash}}} =
              live(conn, ~p"/routers/#{router.id}/recordings/#{recording.id}/evals/new")
 
-    assert to == "/routers/#{router.id}/recordings/#{recording.id}"
+    assert to == ~p"/logs?#{[router_id: router.id, recording_id: recording.id]}"
     assert flash["error"] =~ "can be replayed"
   end
 

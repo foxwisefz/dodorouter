@@ -895,7 +895,9 @@ defmodule DodoRouterWeb.EvalLive.Show do
                 <.link
                   :if={@recording}
                   id="eval-recording-link"
-                  navigate={~p"/routers/#{@recording.router_id}/recordings/#{@recording.id}"}
+                  navigate={
+                    ~p"/logs?#{[router_id: @recording.router_id, recording_id: @recording.id]}"
+                  }
                   class="rounded-full bg-base-200 px-2.5 py-1 hover:text-primary"
                 >
                   From recording: {@recording.name || "Recording"}
