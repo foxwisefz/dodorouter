@@ -113,6 +113,7 @@ defmodule DodoRouter.Logs do
   defp add_cache_diagnosis(attrs), do: attrs
 
   defp broadcast_log_created(log) do
+    DodoRouter.Applications.Flow.publish(log)
     # Preload router for display in live view
     log = Repo.preload(log, :router)
 

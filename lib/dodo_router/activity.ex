@@ -24,6 +24,7 @@ defmodule DodoRouter.Activity do
   use GenServer
 
   alias DodoRouter.Logs.PendingLog
+  alias DodoRouter.Applications.Flow
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
@@ -122,11 +123,14 @@ defmodule DodoRouter.Activity do
         %{entry | status: :fallback, log: apply_step_info(entry.log, step_info)}
       end)
 
+    if log = router_map[request_id].log, do: Flow.publish(log)
     {:noreply, %{state | routers: Map.put(state.routers, router_id, router_map)}}
   end
 
   @impl true
   def handle_cast({:request_completed, router_id, request_id}, state) do
+    Flow.finish(router_id, request_id)
+
     {:noreply,
      %{
        state
@@ -144,6 +148,7 @@ defmodule DodoRouter.Activity do
       {%{entries: entries}, owners} ->
         routers =
           Enum.reduce(entries, state.routers, fn {router_id, request_id}, acc ->
+            Flow.finish(router_id, request_id)
             notify_pending_removed(acc, router_id, request_id)
             remove_request(acc, router_id, request_id)
           end)
@@ -237,6 +242,8 @@ defmodule DodoRouter.Activity do
   end
 
   defp track(state, owner, router_id, request_id, log, status) do
+    if log, do: Flow.publish(log)
+
     entries =
       Map.put(Map.get(state.routers, router_id, %{}), request_id, %{status: status, log: log})
 

@@ -7,7 +7,9 @@ order: 11
 
 # Dashboard guide
 
-Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a request. Open a router to reach its sessions, recordings, routing chain and connection examples.
+Open your application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Connections** and **Settings** manage the account. Settings links to router keys and agent activity.
+
+With one application, the signed-in home opens it directly. With several, choose one. Without an application, you can still work with individual routers. Expand **Workspace tools** for the account-wide dashboard, incidents, logs, router sessions, recordings, evaluations, pipeline studio, playground and router directory. Existing links continue to work.
 
 ## Applications
 
@@ -15,11 +17,25 @@ Open **Applications** in the header, choose **New application**, name your produ
 
 - **Overview** shows the last 24 hours of production requests and recent conversations. When recent writing requests are eligible, the comparison card identifies the observed writer, sample count and linked narration. A suggested alternative comes from the model catalog for the same connection. It has not been tested yet. Session counts use distinct session IDs. Requests without a session still contribute to costs and errors.
 - **Conversations** groups related requests and events by exact session ID across the selected routers. Send a unique conversation ID on each participating route. Use parent or cause IDs for links and application events for playback evidence. Open a timeline, download its trace or compare the captured session.
-- **Experiments** opens [Compare experiences](/docs/pipeline-experiments/) on the selected traffic. Review the proposed inputs, connections and price before running. Experiments appear when their router and all recorded source routers belong to the application.
-- **Routing** opens the existing router controls. Any production change affects every caller of that router.
+- **Experiments** starts with Speed, Quality, Cost, Model or Custom. The first four set a goal for [Compare experiences](/docs/pipeline-experiments/). Custom opens manual selection. Expand **More ways to compare** for saved conversations, scoring rubrics, recordings and custom pipelines. Review the proposed inputs, connections and price before running. Experiments appear when their router and all recorded source routers belong to the application.
+- **Routing** shows your [application URL](/docs/api/application-routes/) and route slugs. **Try it** opens Playground. **Review routing** shows the primary model and optional fallbacks. Any production change affects every caller of that router.
 - **Costs** shows estimated production spend by router for 24 hours and how many requests have pricing. Playground activity and replays are excluded. Conversation totals cover the displayed session and can span a longer period.
 
 Choose **Switch application** to open another product. The main dashboard and workspace navigation still cover the whole account. Use **Edit application** to change membership or remove the grouping. This preserves the routers, logs and experiments. A shared router contributes all of its traffic to every application that includes it, so adding application totals can double-count spend. Use separate routers for separate reporting.
+
+### Live flow
+
+Choose **Live flow** from Overview or Routing. To focus on one conversation, choose **View flow** from its row or **Follow** in the activity feed. The viewer is read-only and needs no pipeline definition.
+
+Each lane shows a route and its latest observed model or application event. A pending request takes priority while it is active. Idle lanes show the configured models. Pulses represent grouped activity updates, so their speed and count do not measure latency or throughput. Some providers only emit a completed log. The viewer excludes Playground, replayed requests and cached idempotent responses.
+
+The activity feed shows up to 32 entries. **Inspect** opens the underlying request. **Latest linked path** connects unique parent or cause references in the same session within this window. For example, send a distinct `X-Dodo-Span-ID` with the writing request and its value as `X-Dodo-Parent-Span-ID` on narration. Send [application events](/docs/api/events/) to report actual playback. A completed synthesis alone cannot establish what the listener heard.
+
+**Pause** freezes the display while the application continues running. **Play recent activity** walks through the captured arrivals at one step per second. It makes no provider calls and does not reproduce the original timing. **Return to live** catches up. The graph shows routing metadata, session identifiers and event names. Avoid putting sensitive content in identifiers or event names.
+
+### Saved collections
+
+In **Conversations → Saved collections**, search across the application's routes and select 1–20 session IDs. Name the collection to reopen those conversations later. These are bookmarks. They do not copy content or extend retention. Opening a collection checks the current routes. Missing conversations are counted and have no links. Inspect or compare an individual conversation from the collection. Removing a collection preserves the underlying traffic. Recordings remain available for time-based capture.
 
 ## Dashboard
 
@@ -35,11 +51,11 @@ The end-user spending table shows requests, tokens and spend for the selected ro
 
 ## Routers
 
-Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
+Open a router to configure its **Primary model and fallbacks**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
-For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Routing Chain**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
+For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Primary model and fallbacks**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
 
 For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
@@ -153,7 +169,7 @@ Open a request's **Evaluations** menu or a recording's **Benchmark this recordin
 
 ## Playground
 
-**Playground** (in the sidebar, or the Playground button on a router's page) is a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
+**Playground** (under Workspace tools or **Try it** in Routing) is a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 

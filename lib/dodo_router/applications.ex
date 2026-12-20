@@ -66,6 +66,7 @@ defmodule DodoRouter.Applications do
 
         case Repo.insert_or_update(changes, stale_error_field: :lock_version) do
           {:ok, saved} ->
+            notify(saved)
             {:ok, saved}
 
           {:error, %{errors: errors}} ->
@@ -91,10 +92,22 @@ defmodule DodoRouter.Applications do
       |> change()
       |> optimistic_lock(:lock_version)
       |> Repo.delete(stale_error_field: :lock_version)
+      |> tap(fn
+        {:ok, removed} -> notify(removed)
+        _ -> :ok
+      end)
     else
       {:error, :unavailable}
     end
   end
+
+  defp notify(app),
+    do:
+      Phoenix.PubSub.broadcast(
+        DodoRouter.PubSub,
+        DodoRouter.Applications.Flow.app_topic(app.id),
+        :flow_membership_changed
+      )
 
   def memberships(scope, ids) do
     Repo.all(

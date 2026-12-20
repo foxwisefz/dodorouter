@@ -143,7 +143,7 @@ defmodule DodoRouter.Proxy do
         request_id,
         first_step,
         streaming,
-        Keyword.get(opts, :traffic_type, "proxy")
+        opts
       )
 
       try do
@@ -648,9 +648,17 @@ defmodule DodoRouter.Proxy do
 
   defp normalize_for_json(value), do: value
 
-  defp broadcast_request_started(router, request_id, first_step, streaming, traffic_type) do
+  defp broadcast_request_started(router, request_id, first_step, streaming, opts) do
+    traffic_type = Keyword.get(opts, :traffic_type, "proxy")
+
     pending_log =
       DodoRouter.Logs.PendingLog.build(router, request_id, first_step, streaming, traffic_type)
+      |> Map.put(:session_id, Keyword.get(opts, :session, %{})[:session_id])
+      |> Map.put(:replayed_from_id, Keyword.get(opts, :replayed_from_id))
+      |> Map.put(
+        :request_headers,
+        DodoRouter.Traces.Headers.encode(Keyword.get(opts, :client_headers, []) || [])
+      )
 
     # Stored so LiveViews that mount after this broadcast can still list the
     # in-flight row (Activity.list_pending/1).

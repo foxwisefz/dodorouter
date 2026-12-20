@@ -292,19 +292,33 @@ defmodule DodoRouterWeb.ApplicationLive do
                 Edit application
               </.link>
             </div>
-            <nav aria-label="Application" class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-3">
+              <h2 class="text-lg font-semibold">
+                {%{
+                  overview: "Overview",
+                  routing: "Routing",
+                  experiments: "Experiments",
+                  conversations: "Conversations",
+                  costs: "Costs"
+                }[@live_action]}
+              </h2>
               <.link
-                :for={{action, label, url} <- tabs(@app)}
-                navigate={url}
-                class={[
-                  "btn btn-sm",
-                  if(action == @live_action, do: "btn-primary", else: "btn-ghost")
-                ]}
-                aria-current={if action == @live_action, do: "page"}
+                :if={@live_action in [:overview, :routing]}
+                id="open-live-flow"
+                navigate={~p"/applications/#{@app.id}/flow"}
+                class="btn btn-sm bg-slate-900 text-emerald-200 border-none"
               >
-                {label}
+                <.icon name="hero-signal" class="size-4" /> Live flow
               </.link>
-            </nav>
+              <.link
+                :if={@live_action == :conversations}
+                id="open-collections"
+                navigate={~p"/applications/#{@app.id}/collections"}
+                class="btn btn-sm btn-outline"
+              >
+                <.icon name="hero-bookmark" class="size-4" /> Saved collections
+              </.link>
+            </div>
             <%= if @ids==[] do %>
               <div class="bg-base-100 rounded-xl p-6 space-y-4">
                 <h2 class="text-xl font-semibold">Connect your first router</h2>
@@ -314,6 +328,31 @@ defmodule DodoRouterWeb.ApplicationLive do
                 <.link navigate={~p"/routers/new"} class="btn btn-ghost">Create a router</.link>
               </div>
             <% else %>
+              <DodoRouterWeb.ExperimentGoals.chooser
+                :if={@live_action == :experiments}
+                application_id={@app.id}
+              />
+              <div :if={@live_action == :routing} class="rounded-xl bg-base-100 p-5 space-y-2">
+                <h2 class="font-semibold">One application URL</h2>
+                <code class="block break-all text-sm text-primary">
+                  {DodoRouterWeb.Endpoint.url()}/a/{@app.id}/v1
+                </code>
+                <p class="text-sm">
+                  Send <code>X-Dodo-Route</code>
+                  with the route slug below and authenticate with that route’s own key. Existing router URLs still work.
+                </p>
+              </div>
+              <div
+                :if={@live_action == :overview && @usage.errors > 0}
+                class="rounded-xl border border-warning/40 p-4 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  {@usage.errors} of {@usage.requests} requests failed in the last 24 hours.
+                </span>
+                <.link navigate={~p"/dashboard?router_id=all#incidents"} class="link text-sm">
+                  Review workspace incidents
+                </.link>
+              </div>
               <div :if={@live_action in [:overview, :costs]} class="space-y-2">
                 <p class="text-sm text-base-content/60">Production requests · Last 24 hours</p>
                 <div class="grid gap-3 sm:grid-cols-3">
@@ -457,6 +496,12 @@ defmodule DodoRouterWeb.ApplicationLive do
                         do: " · #{c.unpriced_requests} unpriced"}
                     </span>
                     <.link
+                      navigate={~p"/applications/#{@app.id}/flow?#{[session_id: c.session_id]}"}
+                      class="btn btn-ghost btn-sm"
+                    >
+                      View flow
+                    </.link>
+                    <.link
                       :if={c.requests > 0}
                       navigate={
                         ~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id, session_id: c.session_id]}"
@@ -525,8 +570,15 @@ defmodule DodoRouterWeb.ApplicationLive do
                       <% end %>
                     </div>
                     <.link
+                      :if={@live_action == :routing}
+                      navigate={~p"/playground?#{[router_id: r.id]}"}
+                      class="btn btn-ghost btn-sm"
+                    >
+                      Try it
+                    </.link>
+                    <.link
                       :if={@live_action != :costs}
-                      navigate={~p"/routers/#{r.id}/routing"}
+                      navigate={~p"/routers/#{r.id}" <> "#routing-chain-container"}
                       class="btn btn-sm btn-ghost"
                     >
                       Review routing →
@@ -539,15 +591,5 @@ defmodule DodoRouterWeb.ApplicationLive do
       </div>
     </Layouts.app>
     """
-  end
-
-  defp tabs(app) do
-    [
-      {:overview, "Overview", ~p"/applications/#{app.id}"},
-      {:conversations, "Conversations", ~p"/applications/#{app.id}/conversations"},
-      {:experiments, "Experiments", ~p"/applications/#{app.id}/experiments"},
-      {:routing, "Routing", ~p"/applications/#{app.id}/routing"},
-      {:costs, "Costs", ~p"/applications/#{app.id}/costs"}
-    ]
   end
 end
