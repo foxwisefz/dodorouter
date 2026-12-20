@@ -33,6 +33,38 @@ export function rulerTicks(duration, width) {
   return {ticks, pixels: duration ? step * width / duration : width}
 }
 
+export function requestIndex(events) {
+  return new Map(events.filter(e => e.name === "request" && e.log_id && e.id === e.log_id)
+    .map(e => [e.log_id,e]))
+}
+
+export function requestPath(logId, status, location) {
+  const query = new URLSearchParams(location.search)
+  const back = new URLSearchParams()
+  const target = new URLSearchParams()
+  for (const key of ["application_id","q","page","filter","previews","focus","router_id","first","last"]) {
+    if (query.has(key)) back.set(key,query.get(key))
+  }
+  back.set("request_id",logId)
+  if (back.has("application_id")) target.set("application_id",back.get("application_id"))
+  if (status === "fallback" || status === "error") target.set("tab","trace")
+  target.set("return_to",location.pathname + "?" + back + "#conversation-player")
+  return "/logs/" + encodeURIComponent(logId) + "?" + target
+}
+
+export function requestFacts(event, attempts) {
+  const attrs = event.attributes || {}
+  const delay = value => Number.isFinite(value) ? value + " ms" : null
+  return [
+    ["Status",event.status], ["Route",event.router], ["Model",event.label !== attrs.call_type && event.label],
+    ["Provider",attrs.provider], [attrs.timing === "first observation through log time" ? "Observed span" : "Duration",
+      event.duration_ms > 0 && delay(event.duration_ms)],
+    ["First audio",delay(attrs.first_audio_ms)], ["First byte",delay(attrs.ttfb_ms)],
+    ["Attempts",attempts > 0 && String(attempts)],
+    ["Cost",Number.isFinite(attrs.cost_usd) ? "$" + Number(attrs.cost_usd.toPrecision(4)) : null]
+  ].filter(([,v]) => typeof v === "string" && v.length)
+}
+
 export function traceData(trace) {
   let duration = ms(trace.duration_ms)
   const events = trace.events.map(event => {
@@ -415,6 +447,8 @@ export const ConversationTimeline = {
     const trace = traceData(JSON.parse(this.raw))
     this.duration = trace.duration
     this.events = trace.events
+    this.attempts = JSON.parse(this.el.dataset.attempts || "{}")
+    this.requests = requestIndex(this.events)
     this.voice = voiceTracks(this.events)
     if (!this.voice.missing.length) this.readAloud = false
     this.clips = this.events.filter(e => e.audio_url && e.duration_ms)
@@ -427,7 +461,9 @@ export const ConversationTimeline = {
     this.filter = focus === "transcript" && this.voice.captions.length ? "transcript" :
       focus === "interruptions" && interrupts.length ? "interruptions" :
       focus === "highlights" && highlights.length ? "highlights" : "all"
-    this.selected = previous || filterMoments(this.events,this.filter)[0]
+    const requested = !previous && this.requests.get(this.el.dataset.requestId || new URLSearchParams(window.location.search).get("request_id"))
+    if (requested) this.filter = "all"
+    this.selected = previous || requested || filterMoments(this.events,this.filter)[0]
     if (!previous && this.selected) this.position = this.selected.offset_ms
     this.position = Math.min(this.position,this.duration)
     this.el.replaceChildren()
@@ -828,16 +864,17 @@ export const ConversationTimeline = {
     const heading = node("div","ct-line")
     heading.append(previous, node("span","ct-count", (index+1) + " / " + items.length), next,
       node("span","ct-stamp",timecode(event.offset_ms)),node("strong","ct-title",momentTitle(event)))
+    const request = this.requests.get(event.log_id)
     if (event.log_id) {
       const link = node("a","ct-link","Open request")
-      link.href = "/logs/" + encodeURIComponent(event.log_id)
+      link.href = requestPath(event.log_id, request?.status, window.location)
       link.append(icon("hero-arrow-up-right"))
       heading.append(link)
     }
     this.inspector.replaceChildren(heading)
     const evidence = playbackEvidence(event)
-    const info = [tracks.get(event.track)[0],event.router,event.name !== event.label && event.name,
-      evidence || event.status,event.duration_ms && timecode(event.duration_ms) + " duration",
+    const info = [tracks.get(event.track)[0],!request && event.router,event.name !== event.label && event.name,
+      evidence || (event !== request && event.status),event !== request && event.duration_ms && timecode(event.duration_ms) + " duration",
       event.audio_url && event.attributes?.timing === "approximate" && "Approximate audio timing"].filter(Boolean)
     this.inspector.append(node("p","ct-info",info.join(" · ")))
     const attrs = event.attributes || {}
@@ -847,16 +884,24 @@ export const ConversationTimeline = {
       ["Discarded",Number.isFinite(attrs.discarded_words) ? attrs.discarded_words + " words" : null],
       ["X posts fetched", Number.isFinite(attrs.x_posts_fetched) ? String(attrs.x_posts_fetched) : null],
       ["X users fetched", Number.isFinite(attrs.x_users_fetched) ? String(attrs.x_users_fetched) : null],
-      ["Sources", Array.isArray(attrs.citations) && attrs.citations.length ? String(attrs.citations.length) : null],
+      ["Sources", Array.isArray(attrs.citations) && attrs.citations.length ? String(attrs.citations.length) : null]
+    ].filter(([,v])=>typeof v === "string" && v.length)
+    const metrics = request ? requestFacts(request,this.attempts[event.log_id]) : [
       ["First audio", Number.isFinite(attrs.first_audio_ms) ? attrs.first_audio_ms + " ms" : null],
       ["First byte", Number.isFinite(attrs.ttfb_ms) ? attrs.ttfb_ms + " ms" : null],
       ["Cost", Number.isFinite(attrs.cost_usd) ? "$" + Number(attrs.cost_usd.toPrecision(4)) : null]
     ].filter(([,v])=>typeof v === "string" && v.length)
-    if (facts.length) {
+    const groups = request ? [[facts,"Event"],[metrics,"Request"]] : [[[...facts,...metrics],"Event"]]
+    for (const [fields,group] of groups) {
+      if (!fields.length) continue
+      if (group === "Request" && event !== request) {
+        this.inspector.append(node("p","ct-request-heading","Related request"))
+      }
       const box = node("dl","ct-facts")
-      for (const [key,value] of facts) {
+      box.setAttribute("aria-label",group + " details")
+      for (const [key,value] of fields) {
         const item = node("div","")
-        item.append(node("dt","",key),node("dd","",value.replaceAll("_"," ")))
+        item.append(node("dt","",key),node("dd","",value))
         box.append(item)
       }
       this.inspector.append(box)

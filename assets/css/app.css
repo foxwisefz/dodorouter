@@ -4,6 +4,8 @@
 @import "tailwindcss" source(none);
 @import "./live-flow.css";
 @import "./conversation-timeline.css";
+@import "./wait-breakdown.css";
+@import "./investigation.css";
 @import "./experiment-compare.css";
 @import "./experiments.css";
 @import "./pipeline.css";

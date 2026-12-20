@@ -97,7 +97,41 @@ defmodule DodoRouter.Monitoring do
         do: DodoRouter.Monitoring.Spend.models(periods, start),
         else: []
 
-    %{rows: ordered, incidents: incidents, models: models, since: start, until: now}
+    snapshot = %{rows: ordered, incidents: incidents, models: models, since: start, until: now}
+    if opts[:hourly], do: Map.put(snapshot, :hours, hourly(base, start, hours)), else: snapshot
+  end
+
+  defp hourly(base, start, hours) do
+    counts =
+      from(l in base,
+        where: l.inserted_at >= ^start,
+        group_by: selected_as(:slot),
+        select: %{
+          slot:
+            selected_as(
+              fragment(
+                "floor(extract(epoch from (? - ?::timestamp)) / 3600)::integer",
+                l.inserted_at,
+                type(^start, :utc_datetime_usec)
+              ),
+              :slot
+            ),
+          total: count(),
+          failed: filter(count(), l.status == "error"),
+          recovered: filter(count(), l.status == "fallback")
+        }
+      )
+      |> Repo.all()
+      |> Map.new(&{&1.slot, &1})
+
+    for index <- 0..(hours - 1) do
+      from = DateTime.add(start, index, :hour)
+
+      Map.merge(Map.get(counts, index, %{total: 0, failed: 0, recovered: 0}), %{
+        from: from,
+        to: DateTime.add(from, 1, :hour)
+      })
+    end
   end
 
   defp period_stats(periods, start) do

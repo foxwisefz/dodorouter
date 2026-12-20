@@ -2,6 +2,9 @@ defmodule DodoRouterWeb.ApplicationLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Applications, Recordings, Routers, Traces.Conversations}
 
+  alias DodoRouter.Applications.Investigation
+  alias DodoRouterWeb.InvestigationComponents
+
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
@@ -24,6 +27,7 @@ defmodule DodoRouterWeb.ApplicationLive do
       socket =
         socket
         |> assign(
+          incident: nil,
           app: app,
           page_title: if(app, do: app.name, else: "Applications"),
           ids: ids,
@@ -131,22 +135,13 @@ defmodule DodoRouterWeb.ApplicationLive do
             |> show_rows(scope, ids, Enum.take(rows, 20), previews)
           end
 
-        a when a in [:overview, :routing, :costs] ->
-          socket =
-            if a == :routing,
-              do: socket,
-              else: assign(socket, usage: Applications.usage(scope, ids))
+        :overview ->
+          overview(socket, scope, ids, params)
 
+        a when a in [:routing, :costs] ->
           socket =
-            if a == :overview,
-              do:
-                show_rows(
-                  assign(socket, view: "all", q: "", page: 1, previews: true),
-                  scope,
-                  ids,
-                  Conversations.list(scope, ids, "", 3, 0),
-                  true
-                ),
+            if a == :costs,
+              do: assign(socket, usage: Applications.usage(scope, ids)),
               else: socket
 
           socket
@@ -158,6 +153,49 @@ defmodule DodoRouterWeb.ApplicationLive do
       end
 
     {:noreply, socket}
+  end
+
+  defp overview(socket, scope, ids, params) do
+    app = socket.assigns.app
+
+    cond do
+      params["id"] != app.id ->
+        redirect(socket, to: ~p"/applications")
+
+      Enum.any?(~w(router_id first last), &Map.has_key?(params, &1)) ->
+        case Investigation.fetch(scope, app.id, params) do
+          {:ok, incident} ->
+            socket
+            |> assign(incident: Map.delete(incident, :rows))
+            |> stream(:affected, incident.rows, reset: true, dom_id: &"affected-#{&1.id}")
+
+          :error ->
+            socket
+            |> put_flash(:error, "This incident is unavailable.")
+            |> redirect(to: ~p"/applications/#{app.id}")
+        end
+
+      true ->
+        snapshot = DodoRouter.Monitoring.snapshot(scope, app.routers, 24, hourly: true)
+
+        socket
+        |> assign(
+          incident: nil,
+          view: "all",
+          q: "",
+          page: 1,
+          previews: true,
+          health: InvestigationComponents.summary(snapshot),
+          members: Applications.memberships(scope, ids),
+          spend: %{}
+        )
+        |> stream(:episodes, snapshot.incidents,
+          reset: true,
+          dom_id: &"episode-#{&1.router_id}-#{DateTime.to_unix(&1.last, :microsecond)}"
+        )
+        |> stream(:routes, Applications.routes(scope, ids), reset: true)
+        |> show_rows(scope, ids, Conversations.list(scope, ids, "", 3, 0), true)
+    end
   end
 
   defp to_string_if_binary(s) when is_binary(s) and byte_size(s) <= 6, do: s
@@ -634,17 +672,22 @@ defmodule DodoRouterWeb.ApplicationLive do
                 Application keys
               </.link>
             </div>
-            <%= if @ids==[] do %>
-              <div class="bg-base-100 rounded-xl p-6 space-y-4">
-                <h2 class="text-xl font-semibold">Connect your first route</h2>
-                <.link navigate={~p"/applications/#{@app.id}/edit"} class="btn btn-primary">
-                  Choose existing routes
-                </.link>
-                <.link navigate={~p"/setup?#{[application_id: @app.id]}"} class="btn btn-ghost">
-                  Set up a route
-                </.link>
-              </div>
-            <% else %>
+            <div :if={@ids == []} class="bg-base-100 rounded-xl p-6 space-y-4">
+              <h2 class="text-xl font-semibold">Connect your first route</h2>
+              <.link navigate={~p"/applications/#{@app.id}/edit"} class="btn btn-primary">
+                Choose existing routes
+              </.link>
+              <.link navigate={~p"/setup?#{[application_id: @app.id]}"} class="btn btn-ghost">
+                Set up a route
+              </.link>
+            </div>
+            <InvestigationComponents.incident
+              :if={@incident}
+              app={@app}
+              incident={@incident}
+              requests={@streams.affected}
+            />
+            <%= if @ids != [] and is_nil(@incident) do %>
               <DodoRouterWeb.ExperimentGoals.chooser
                 :if={@live_action == :experiments}
                 application_id={@app.id}
@@ -659,21 +702,13 @@ defmodule DodoRouterWeb.ApplicationLive do
                   with the route slug below and authenticate with an application key. Existing route keys still work.
                 </p>
               </div>
-              <div
-                :if={@live_action == :overview && @usage.errors > 0}
-                class="rounded-xl border border-warning/40 p-4 flex flex-wrap items-center justify-between gap-2"
-              >
-                <span>
-                  {@usage.errors} of {@usage.requests} requests failed in the last 24 hours.
-                </span>
-                <.link
-                  navigate={~p"/logs?#{[application_id: @app.id, status: "error", range: "24h"]}"}
-                  class="link text-sm"
-                >
-                  Review failed requests
-                </.link>
-              </div>
-              <div :if={@live_action in [:overview, :costs]} class="space-y-2">
+              <InvestigationComponents.overview
+                :if={@live_action == :overview}
+                app={@app}
+                health={@health}
+                episodes={@streams.episodes}
+              />
+              <div :if={@live_action == :costs} class="space-y-2">
                 <p class="text-sm text-base-content/60">Production requests · Last 24 hours</p>
                 <div class="grid gap-3 sm:grid-cols-3">
                   <div
@@ -694,7 +729,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                 </div>
               </div>
               <div
-                :if={@live_action in [:overview, :experiments]}
+                :if={@live_action == :experiments}
                 class="rounded-2xl bg-slate-900 text-white p-7 space-y-3"
               >
                 <.async_result :let={path} assign={@opportunity}>
@@ -966,6 +1001,23 @@ defmodule DodoRouterWeb.ApplicationLive do
                     Older
                   </.link>
                 </div>
+              </div>
+              <div :if={@live_action == :overview}>
+                <.async_result :let={path} assign={@opportunity}>
+                  <.link
+                    :if={path}
+                    id="compare-application"
+                    navigate={
+                      ~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id, path: path.id]}"
+                    }
+                    class="text-sm text-primary"
+                  >
+                    {if path.candidate,
+                      do: "Would #{path.candidate} work better than #{path.model}?",
+                      else: "Compare experiences on #{path.router}"}
+                    <.icon name="hero-arrow-right" class="size-4" />
+                  </.link>
+                </.async_result>
               </div>
               <div
                 :if={@live_action in [:overview, :routing, :costs]}

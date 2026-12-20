@@ -9,6 +9,14 @@ order: 12
 
 Open **Conversations → Search requests** and paste the full request ID into **Request ID**. You can also press **⌘K** or **Ctrl+K**, paste the request ID and press **Enter**. Only requests belonging to your account appear.
 
+## Start with an incident
+
+From **Overview → Recent incidents**, choose **Investigate**. The link pins the route and time window. The total includes every completed production request on that route within the window. The list shows only failures and successful fallbacks, newest first, 20 per page. A single conversation can have several affected requests. Requests without a session ID have a **Request** link only.
+
+Choose **Conversation** to see the selected request on the conversation clock. **Where did the wait go?** shows up to six requests, including the selected one when available. Overlapping bars represent concurrent work. Adding their durations would double-count the overlap. A writer and speech request are linked only when the trace records the relationship.
+
+**First audio at router** and **First app playback** are separate milestones measured from the start of the trace. Only the application can acknowledge playback. A missing acknowledgment leaves playback unknown. Select a timeline event to inspect its request and attempts where available. Open the full request for provider details, then use **Back** to return to the investigation.
+
 ## Find a pattern
 
 Filter by the exact session ID, provider slug or model ID. Provider and model refer to the final step. Choose **Failed or recovered** to include requests saved by a fallback. A failed attempt's provider can differ from the provider that delivered the answer.

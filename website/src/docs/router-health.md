@@ -22,6 +22,10 @@ The overview puts routers needing attention first. The signal describes observat
 
 ## Investigate an incident
 
+**Overview → Recent incidents** shows up to eight groups from the last 24 hours across the application's routes. Choose **Investigate** to see the [affected conversations and requests](/docs/investigate/#start-with-an-incident). The window includes the first and last affected requests. Later issues do not extend a saved link. Removing the route from the application or losing access makes that link unavailable.
+
+### Route performance
+
 The eight most recent incident groups appear under **Incidents**. Each group spans a router's first to last consecutive issues, starting a new group after a gap of more than ten minutes between failures or recoveries. A single issue can form its own group. Groups cover the selected window only, so a longer incident can continue outside the displayed period.
 
 Expand a group to compare affected requests with all traffic during that interval. Latency and metered spend describe the whole interval. The group does not estimate the extra time or cost caused by the issue. A shared provider or HTTP status comes from the first recorded attempt when available, with final details as a fallback for failed requests. Different causes can overlap in time.

@@ -38,7 +38,7 @@ defmodule DodoRouterWeb.LogLive.Show do
         )
       end
 
-    socket = assign(socket, conversation_path: path)
+    socket = assign(socket, timeline_path: path)
     highlight_index = parse_message_param(params["message"])
 
     {req_messages, req_params} = MessageNormalizer.parse_request_body(log.request_body)
@@ -155,8 +155,41 @@ defmodule DodoRouterWeb.LogLive.Show do
   @impl true
   def handle_params(params, _uri, socket) do
     tab = if params["tab"] in ~w(trace changes), do: params["tab"], else: "conversation"
-    {:noreply, assign(socket, return_to: params["return_to"], active_tab: tab)}
+    origin = local_path(params["return_to"])
+    path = socket.assigns.timeline_path
+    conversation = conversation_link(path, origin, socket.assigns.log.id)
+
+    {:noreply,
+     assign(socket, return_to: origin, conversation_path: conversation, active_tab: tab)}
   end
+
+  defp local_path("/" <> _ = value) do
+    with {:ok, %URI{host: nil, path: "/" <> _ = path}} <- URI.new(value),
+         false <- String.starts_with?(URI.decode(path), "//"),
+         false <- String.contains?(URI.decode(path), "\\") do
+      value
+    else
+      _ -> nil
+    end
+  end
+
+  defp local_path(_), do: nil
+
+  defp conversation_link("/sessions/" <> _ = path, origin, log_id) do
+    target = URI.parse(path)
+    source = URI.parse(origin || "")
+    params = URI.decode_query(source.query || "")
+
+    if target.path == source.path and
+         params["application_id"] == URI.decode_query(target.query)["application_id"] and
+         params["request_id"] == log_id do
+      origin
+    else
+      path <> "&request_id=#{log_id}#conversation-player"
+    end
+  end
+
+  defp conversation_link(path, _, _), do: path
 
   @impl true
   def render(assigns) do
@@ -677,6 +710,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                 Session
               </div>
               <.link
+                id="log-session-link"
                 navigate={@conversation_path}
                 class="text-xs font-mono text-primary hover:underline break-all"
                 title="All requests in this session"

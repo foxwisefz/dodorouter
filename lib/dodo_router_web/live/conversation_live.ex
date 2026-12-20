@@ -58,6 +58,16 @@ defmodule DodoRouterWeb.ConversationLive do
             {"#{label} · #{key.label}", key.id}
           end
 
+        filters =
+          for {key, value} <-
+                Map.take(
+                  params,
+                  ~w(application_id q page filter previews focus request_id router_id first last)
+                ),
+              is_binary(value),
+              into: %{},
+              do: {key, value}
+
         socket =
           assign(socket,
             turn_keys: turn_keys,
@@ -65,7 +75,9 @@ defmodule DodoRouterWeb.ConversationLive do
               for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
-            directory: directory(params),
+            directory: directory(filters),
+            investigation?: investigation?(filters),
+            investigation_params: filters,
             heading: heading(scope, trace, params),
             router_ids: Enum.map(routers, & &1.id),
             router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
@@ -90,12 +102,20 @@ defmodule DodoRouterWeb.ConversationLive do
     end
   end
 
+  defp investigation?(params),
+    do: Enum.all?(~w(application_id router_id first last), &Map.has_key?(params, &1))
+
   defp directory(params) do
-    filters =
-      for {key, value} <- Map.take(params, ~w(q page filter previews)),
-          is_binary(value),
-          into: %{},
-          do: {key, value}
+    if investigation?(params) do
+      filters = Map.take(params, ~w(router_id first last page))
+      ~p"/applications/#{params["application_id"]}?#{filters}" <> "#investigation"
+    else
+      conversation_directory(params)
+    end
+  end
+
+  defp conversation_directory(params) do
+    filters = Map.take(params, ~w(q page filter previews))
 
     filters =
       if params["focus"] == "interruptions",
@@ -156,6 +176,14 @@ defmodule DodoRouterWeb.ConversationLive do
       end
 
     assign(socket,
+      attempts:
+        DodoRouterWeb.RequestEvidence.attempts(
+          socket.assigns.current_scope,
+          socket.assigns.router_ids,
+          t
+        ),
+      wait:
+        DodoRouterWeb.WaitBreakdown.build(t, socket.assigns.investigation_params["request_id"]),
       voice_turns: turns,
       turn_form: turn_form,
       trace: %{
@@ -419,7 +447,9 @@ defmodule DodoRouterWeb.ConversationLive do
           class="inline-flex items-center gap-2 text-sm text-base-content/60 hover:text-primary"
         >
           <.icon name="hero-arrow-left" class="size-4" /> {if @client_app,
-            do: @client_app.name <> " / "}Conversations
+            do: @client_app.name <> " / "}{if @investigation?,
+            do: "Investigation",
+            else: "Conversations"}
         </.link>
         <header class="flex flex-wrap items-center justify-between gap-4">
           <div class="min-w-0">
@@ -468,11 +498,11 @@ defmodule DodoRouterWeb.ConversationLive do
             </strong>
             {if @trace.summary.requests == 1, do: "request", else: "requests"}
           </span>
-          <span :if={@trace.summary.first_playback_ms}>
+          <span :if={!@wait && @trace.summary.first_playback_ms}>
             <strong class="font-semibold tabular-nums text-base-content">
               {seconds(@trace.summary.first_playback_ms)}
             </strong>
-            to first device playback
+            to first app playback
           </span>
           <span :if={@trace.summary.cost_usd}>
             <strong class="font-semibold tabular-nums text-base-content">
@@ -493,8 +523,16 @@ defmodule DodoRouterWeb.ConversationLive do
         <div :if={@trace.truncated} class="alert alert-warning">
           This is a partial trace. Totals reflect only the loaded events.
         </div>
+        <DodoRouterWeb.WaitBreakdown.panel
+          :if={@wait}
+          wait={@wait}
+          params={@investigation_params}
+          session_id={@session_id}
+        />
         <div
           id="conversation-player"
+          data-attempts={Jason.encode!(@attempts)}
+          data-request-id={@investigation_params["request_id"]}
           phx-hook="ConversationTimeline"
           phx-update="ignore"
           data-fork={if @choices != [], do: "enabled"}

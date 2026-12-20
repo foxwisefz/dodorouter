@@ -1,0 +1,59 @@
+#wait-breakdown {
+  container-type: inline-size;
+}
+.wait-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 26%) 1fr 6rem 4rem;
+  align-items: center;
+  gap: 1rem;
+  padding: .65rem .85rem;
+  font-size: .875rem;
+  border-radius: .7rem;
+  transition: background .15s ease;
+  scroll-margin-top: 6rem;
+}
+.wait-row[data-focused="true"] {
+  background: color-mix(in oklab, var(--color-primary) 6%, transparent);
+  box-shadow: inset 3px 0 var(--color-primary);
+}
+.wait-row:hover, .wait-row:focus-visible {
+  background: color-mix(in oklab, var(--color-primary) 10%, transparent);
+}
+.wait-dot {
+  display: inline-block;
+  border-radius: 50%;
+  width: .5rem;
+  height: .5rem;
+}
+.wait-track {
+  position: relative;
+  height: 1.75rem;
+  background: repeating-linear-gradient(to right, color-mix(in oklab, currentColor 8%, transparent) 0 1px, transparent 1px 10%);
+}
+.wait-interval {
+  position: absolute;
+  top: .5rem;
+  height: .75rem;
+  min-width: 2px;
+  border-radius: .25rem;
+  background: color-mix(in oklab, var(--color-primary) 40%, transparent);
+}
+.wait-row[data-focused="true"] .wait-interval {
+  background: var(--color-primary);
+}
+.wait-tick {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  box-shadow: 0 0 0 1px var(--color-base-100);
+}
+@container (width < 38rem) {
+  .wait-row {
+    grid-template-columns: 1fr auto auto;
+    gap: .375rem .75rem;
+  }
+  .wait-track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
