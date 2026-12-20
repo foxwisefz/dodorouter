@@ -168,6 +168,7 @@ defmodule DodoRouterWeb.Router do
       live "/applications", ApplicationLive, :index
       live "/applications/new", ApplicationLive, :new
       live "/applications/:id", ApplicationLive, :overview
+      live "/applications/:id/keys", ApplicationKeysLive, :index
       live "/applications/:id/flow", FlowLive, :show
       live "/applications/:id/collections", ApplicationCollectionsLive, :index
       live "/applications/:id/edit", ApplicationLive, :edit

@@ -9,7 +9,7 @@ order: 5
 
 ## Base URL & authentication
 
-For multiple routers under one product, use [one application URL](/docs/api/application-routes/) with an explicit `X-Dodo-Route` header and the selected router’s key.
+For multiple routers under one product, use [one application URL](/docs/api/application-routes/) with an explicit `X-Dodo-Route` header and an authorized application key or existing route key.
 
 Set the **router root** and an active **router API key** in your shell. Replace `my-agent` with the slug on your router page. For self-hosting, use your instance's host. In Bash or Zsh, run the second command, paste the key, and press Enter.
 
@@ -18,7 +18,7 @@ export DODO_ROUTER_URL="https://api.dodorouter.com/r/my-agent"
 read -rs DODO_ROUTER_API_KEY && export DODO_ROUTER_API_KEY
 ```
 
-Send the router key as `Authorization: Bearer …` or `x-api-key: …`. The key must belong to the router named in the URL. Configure the upstream provider credential on the routing step. [Create a router and provider key](/docs/quickstart/).
+Send an application key or existing route key as `Authorization: Bearer …` or `x-api-key: …`. The key must be authorized for the route named in the URL. Configure the upstream provider credential on the routing step. [Create a router and provider key](/docs/quickstart/).
 
 | Client | SDK base URL | Path appended by the SDK |
 |---|---|---|

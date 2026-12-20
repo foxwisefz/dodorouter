@@ -12,7 +12,7 @@ Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up
 
 ## Connect an agent
 
-Use **Copy command** on Evaluations or Agent Activity to get the Claude Code command for your instance. For other clients, choose Streamable HTTP with OAuth and use the displayed server URL. To check the connection, ask the agent to list your routers.
+Use **Copy command** in Experiments or Settings → Connected agents to get the Claude Code command for your instance. For other clients, choose Streamable HTTP with OAuth and use the displayed server URL. To check the connection, ask the agent to list your routers.
 
 For hosted Claude Code connections, run the following command.
 
@@ -136,7 +136,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 
 Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 
-The same IDs and slugs let a developer configure [one application proxy URL](/docs/api/application-routes/). The app sends its router key directly to the proxy. MCP continues to use OAuth.
+The same IDs and slugs let a developer configure [one application proxy URL](/docs/api/application-routes/). The app sends an authorized application key or existing route key directly to the proxy. MCP continues to use OAuth.
 
 To see what one customer spent, send `X-Dodo-User-Id: customer-42` on that customer's proxy requests. Then call `get_spend` with the following arguments on a connection with `logs:read`. Include `router` if the connection reaches multiple routers.
 
@@ -228,8 +228,8 @@ A router's API key sends traffic. It cannot read traffic back, and that is delib
 
 So:
 
-- Your router key on `/mcp` → **401**. Use the OAuth flow.
-- An agent connection on `/r/{router}/v1/chat/completions` → **401**. Use the router key.
+- An application or route key on `/mcp` → **401**. Use the OAuth flow.
+- An agent connection on `/r/{router}/v1/chat/completions` → **401**. Use an authorized application key or route key.
 
 To test a prompt change on a stored request, supply `prompt_variants` to `create_eval`. To collect a new source request, send it from your application using the router API key.
 
@@ -296,7 +296,7 @@ For Gemini Live and cross-provider voice replays, `get_log` with body access als
 
 Read Gemini tool declarations in `request_body.setup.tools` and calling options in `request_body.setup.toolConfig`. To read the system prompt sent at Gemini Live setup, inspect `request_body.setup.systemInstruction.parts[].text` with the same body scope. An empty `setup` means this connection supplied no instruction text. A resumed connection can still have earlier context. A null request body on an older turn means its setup was never captured. [System prompt fields and limits](/docs/api/gemini-live/#system-prompt).
 
-Dashboard Playground calls are excluded from `list_logs` and production spend. Use `get_log` with the ID from a Playground turn’s log link to inspect that call. [Playground](/docs/dashboard/#playground).
+Calls from Routing → Try it are excluded from `list_logs` and production spend. Use `get_log` with the ID from a Playground turn’s log link to inspect that call. [Playground](/docs/dashboard/#playground).
 
 ## Give an agent access to Gemini Live recordings
 

@@ -17,6 +17,9 @@ defmodule DodoRouterWeb.Plugs.ApiAuth do
          %{} = router <- get_router(conn, api_key) do
       if Billing.subscribed?(router.user) do
         conn
+        |> put_private(:dodo_credential_fingerprint, :crypto.hash(:sha256, api_key))
+        |> delete_req_header("authorization")
+        |> delete_req_header("x-api-key")
         |> consume_route()
         |> assign(:current_router, router)
       else
@@ -48,6 +51,19 @@ defmodule DodoRouterWeb.Plugs.ApiAuth do
     end
   end
 
+  # The exact length keeps all existing sk-dodo- route keys working.
+  defp get_router(
+         %{path_params: %{"application_id" => id}} = conn,
+         <<"sk-dodo-app-", _::binary-size(43)>> = key
+       ) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         [slug] <- get_req_header(conn, "x-dodo-route") do
+      DodoRouter.Applications.Keys.authenticate(uuid, slug, key)
+    else
+      _ -> nil
+    end
+  end
+
   # The header selects a member, never a substitute for the key's router.
   defp get_router(%{path_params: %{"application_id" => id}} = conn, api_key) do
     with {:ok, application_id} <- Ecto.UUID.cast(id),
@@ -59,6 +75,16 @@ defmodule DodoRouterWeb.Plugs.ApiAuth do
       router
     else
       _ -> nil
+    end
+  end
+
+  # Dedicated SDK URLs select a route by path. Only the key identifies the application.
+  defp get_router(
+         %{path_params: %{"router_slug" => slug}} = conn,
+         <<"sk-dodo-app-", _::binary-size(43)>> = key
+       ) do
+    if get_req_header(conn, "x-dodo-route") in [[], [slug]] do
+      DodoRouter.Applications.Keys.authenticate(:from_key, slug, key)
     end
   end
 
@@ -85,10 +111,7 @@ defmodule DodoRouterWeb.Plugs.ApiAuth do
   defp consume_route(conn), do: delete_req_header(conn, "x-dodo-route")
 
   # Bind request controls to the same credential selected by this plug.
-  def credential_fingerprint(conn) do
-    {:ok, key} = extract_bearer_token(conn)
-    :crypto.hash(:sha256, key)
-  end
+  def credential_fingerprint(conn), do: Map.fetch!(conn.private, :dodo_credential_fingerprint)
 
   defp extract_bearer_token(conn) do
     case get_req_header(conn, "authorization") do

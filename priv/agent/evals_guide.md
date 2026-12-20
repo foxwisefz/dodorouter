@@ -682,7 +682,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 
 Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 
-When configuring an application client, the shared proxy root is `/a/{application_id}`. Send exactly one `X-Dodo-Route` header with the selected router slug and use that router’s key on each request or WebSocket upgrade. Keep MCP on its existing OAuth endpoint. Never place a proxy key in MCP arguments.
+When configuring an application client, the shared proxy root is `/a/{application_id}`. Send exactly one `X-Dodo-Route` header with the selected router slug and use an application key permitted for that route or the existing router key on each request or WebSocket upgrade. For clients without custom headers, the same authorized application key works at the dedicated `/r/{router_slug}` root. The first key created during setup covers only the first route. Keep MCP on its existing OAuth endpoint. Never place a proxy key in MCP arguments.
 
 Found a rough edge — a missing field, a payload that blew your context, a
 warning that would have saved a run? `send_feedback` goes straight to the
