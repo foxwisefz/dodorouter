@@ -9,6 +9,8 @@ order: 5
 
 ## Base URL & authentication
 
+For multiple routers under one product, use [one application URL](/docs/api/application-routes/) with an explicit `X-Dodo-Route` header and the selected router’s key.
+
 Set the **router root** and an active **router API key** in your shell. Replace `my-agent` with the slug on your router page. For self-hosting, use your instance's host. In Bash or Zsh, run the second command, paste the key, and press Enter.
 
 ```bash

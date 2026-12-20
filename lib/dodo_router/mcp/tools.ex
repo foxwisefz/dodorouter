@@ -52,7 +52,7 @@ defmodule DodoRouter.MCP.Tools do
       name: "list_routers",
       title: "List routers",
       description:
-        "Every reachable router with its applications (id and name). Routers can be shared. Group by application ID and pass the selected router slug to router tools.",
+        "Every reachable router with its applications (id and name). Routers can be shared. Group by application ID and pass the selected router slug to router tools. Application proxy clients use /a/{application_id} with X-Dodo-Route set to that slug and its matching router key.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
     },

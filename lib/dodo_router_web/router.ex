@@ -73,39 +73,43 @@ defmodule DodoRouterWeb.Router do
     plug DodoRouterWeb.Plugs.OAuthPrincipal
   end
 
-  # LLM Proxy API - Router-specific endpoint
-  scope "/r/:router_slug/v1", DodoRouterWeb do
-    pipe_through :proxy_api
+  # Both URL shapes share controllers and the same per-router authorization.
+  for prefix <- ["/r/:router_slug", "/a/:application_id"] do
+    scope prefix, DodoRouterWeb do
+      scope "/v1" do
+        pipe_through :proxy_api
 
-    get "/models", ProxyController, :models
-    post "/events", TraceEventsController, :create
-    post "/audio/speech", SpeechController, :create
-    post "/audio/speech/cancel", SpeechController, :cancel
-    post "/traces", TraceEventsController, :traces
-    post "/chat/completions", ProxyController, :create
-    post "/messages", AnthropicProxyController, :create
-    post "/messages/count_tokens", AnthropicProxyController, :count_tokens
-    post "/responses", ResponsesProxyController, :create
-    get "/realtime", RealtimeProxyController, :connect
-  end
+        get "/models", ProxyController, :models
+        post "/events", TraceEventsController, :create
+        post "/audio/speech", SpeechController, :create
+        post "/audio/speech/cancel", SpeechController, :cancel
+        post "/traces", TraceEventsController, :traces
+        post "/chat/completions", ProxyController, :create
+        post "/messages", AnthropicProxyController, :create
+        post "/messages/count_tokens", AnthropicProxyController, :count_tokens
+        post "/responses", ResponsesProxyController, :create
+        get "/realtime", RealtimeProxyController, :connect
+      end
 
-  # Google SDKs send their router key as a query parameter or Google header.
-  # Normalize it here, then apply the ordinary proxy authorization pipeline.
-  scope "/r/:router_slug/ws", DodoRouterWeb do
-    pipe_through [:gemini_live_credentials, :proxy_api]
+      # Google SDKs send their router key as a query parameter or Google header.
+      # Normalize it here, then apply the ordinary proxy authorization pipeline.
+      scope "/ws" do
+        pipe_through [:gemini_live_credentials, :proxy_api]
 
-    get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
-        RealtimeProxyController,
-        :gemini
-  end
+        get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            RealtimeProxyController,
+            :gemini
+      end
 
-  # Recordings API - start/stop server-side request capture
-  scope "/r/:router_slug", DodoRouterWeb do
-    pipe_through :proxy_api
+      # Recordings API - start/stop server-side request capture
+      scope "/recordings" do
+        pipe_through :proxy_api
 
-    post "/recordings/start", RecordingsController, :start
-    get "/recordings/active", RecordingsController, :active
-    post "/recordings/active/stop", RecordingsController, :stop
+        post "/start", RecordingsController, :start
+        get "/active", RecordingsController, :active
+        post "/active/stop", RecordingsController, :stop
+      end
+    end
   end
 
   # MCP endpoint, revision 2026-07-28. Router-unscoped: the protocol is

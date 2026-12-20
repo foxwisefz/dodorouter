@@ -136,6 +136,8 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 
 Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 
+The same IDs and slugs let a developer configure [one application proxy URL](/docs/api/application-routes/). The app sends its router key directly to the proxy. MCP continues to use OAuth.
+
 To see what one customer spent, send `X-Dodo-User-Id: customer-42` on that customer's proxy requests. Then call `get_spend` with the following arguments on a connection with `logs:read`. Include `router` if the connection reaches multiple routers.
 
 ```json
