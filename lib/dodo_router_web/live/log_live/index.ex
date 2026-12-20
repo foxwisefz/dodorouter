@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.LogLive.Index do
   use DodoRouterWeb, :live_view
 
-  alias DodoRouter.{Logs, Routers}
+  alias DodoRouter.{Applications, Logs}
   alias DodoRouter.Logs.MessageNormalizer
   alias DodoRouter.Logs.PendingLog
   alias DodoRouter.Usage
@@ -16,8 +16,7 @@ defmodule DodoRouterWeb.LogLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(:page_title, "Request Logs")
-     |> assign(:routers, Routers.list_routers(socket.assigns.current_user))
+     |> assign(:page_title, "Search requests")
      |> assign(:router_ids, MapSet.new())
      |> assign(:window_timer, nil)
      |> assign(:visible_rows, [])
@@ -26,6 +25,22 @@ defmodule DodoRouterWeb.LogLive.Index do
 
   @impl true
   def handle_params(params, _url, socket) do
+    case Applications.resolve(socket.assigns.current_scope, params) do
+      :error ->
+        {:noreply, redirect(socket, to: ~p"/applications")}
+
+      {:ok, app, routes} ->
+        router = Enum.find(routes, &(&1.id == params["router_id"]))
+
+        if params["router_id"] not in [nil, ""] && !router do
+          {:noreply, redirect(socket, to: ~p"/applications")}
+        else
+          filter(params, assign(socket, app: app, routers: routes), router)
+        end
+    end
+  end
+
+  defp filter(params, socket, router) do
     status =
       cond do
         params["status"] in @statuses -> params["status"]
@@ -46,12 +61,6 @@ defmodule DodoRouterWeb.LogLive.Index do
           _ -> ""
         end
       end
-
-    router_id = params["router_id"]
-
-    router =
-      if router_id not in [nil, ""],
-        do: Routers.get_router!(socket.assigns.current_user, router_id)
 
     router_ids = if router, do: [router.id], else: Enum.map(socket.assigns.routers, & &1.id)
     router_ids = MapSet.new(router_ids)
@@ -82,13 +91,16 @@ defmodule DodoRouterWeb.LogLive.Index do
      |> assign(:favorites_only, favorites)
      |> assign(:failures_only, status == "issues")
      |> assign(:search, search)
-     |> assign(:logs_path, logs_path(router && router.id, range, status, favorites, search))
+     |> assign(
+       :logs_path,
+       logs_path(socket.assigns.app, router && router.id, range, status, favorites, search)
+     )
      |> assign(:latency_percentiles, router && Logs.latency_percentiles(router))
      |> schedule_window_refresh()
      |> reload_logs()}
   end
 
-  defp logs_path(router_id, range, status, favorites, search) do
+  defp logs_path(app, router_id, range, status, favorites, search) do
     # Legacy failures URLs imply the last 24 hours, so the explicit all-time
     # selection needs its own representation on the return trip.
     range =
@@ -100,6 +112,7 @@ defmodule DodoRouterWeb.LogLive.Index do
 
     params =
       [
+        application_id: app && app.id,
         router_id: router_id,
         range: range,
         status: status in @statuses && status,
@@ -116,6 +129,7 @@ defmodule DodoRouterWeb.LogLive.Index do
 
   defp query_opts(assigns) do
     [
+      router_ids: Enum.map(assigns.routers, & &1.id),
       limit: @limit,
       favorites_only: assigns.favorites_only,
       failures_only: assigns.failures_only,
@@ -305,7 +319,8 @@ defmodule DodoRouterWeb.LogLive.Index do
 
     {:noreply,
      push_patch(socket,
-       to: logs_path(id, a.range, a.status, a.favorites_only, Map.delete(a.search, "before"))
+       to:
+         logs_path(a.app, id, a.range, a.status, a.favorites_only, Map.delete(a.search, "before"))
      )}
   end
 
@@ -317,7 +332,7 @@ defmodule DodoRouterWeb.LogLive.Index do
     favorites = Map.get(params, "favorites", to_string(a.favorites_only)) == "true"
     search = a.search |> Map.merge(params) |> Map.delete("before") |> Search.parse()
     search = if range == a.range, do: search, else: Map.drop(search, ~w(from to))
-    {:noreply, push_patch(socket, to: logs_path(router, range, status, favorites, search))}
+    {:noreply, push_patch(socket, to: logs_path(a.app, router, range, status, favorites, search))}
   end
 
   def handle_event("toggle_favorite", %{"id" => id}, socket) do
@@ -329,6 +344,7 @@ defmodule DodoRouterWeb.LogLive.Index do
 
   defp page_path(a, cursor) do
     logs_path(
+      a.app,
       a.selected_router_id,
       a.range,
       a.status,
@@ -376,7 +392,15 @@ defmodule DodoRouterWeb.LogLive.Index do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <section id="request-logs" class="min-w-0" aria-labelledby="logs-title">
         <header class="mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 id="logs-title" class="text-2xl font-semibold tracking-tight">Request Logs</h1>
+          <.link
+            navigate={
+              if @app, do: ~p"/applications/#{@app.id}/conversations", else: ~p"/conversations"
+            }
+            class="text-sm text-primary"
+          >
+            ← Conversations
+          </.link>
+          <h1 id="logs-title" class="text-2xl font-semibold tracking-tight">Search requests</h1>
           <span id="logs-count" class="text-sm tabular-nums text-base-content/65">
             <%= if @log_count > @log_shown_count do %>
               showing {@log_shown_count} of {pluralize(@log_count, @count_label)}
@@ -393,7 +417,9 @@ defmodule DodoRouterWeb.LogLive.Index do
         </header>
         <div :if={@search["from"] || @search["to"]} class="mb-3 text-sm">
           Incident window · {@search["from"] || "Start"} – {@search["to"] || "Now"}
-          <.link patch={~p"/logs"} class="link ml-2">Clear filters</.link>
+          <.link patch={~p"/logs?#{Applications.params(@app)}"} class="link ml-2">
+            Clear filters
+          </.link>
         </div>
 
         <.form
@@ -406,8 +432,8 @@ defmodule DodoRouterWeb.LogLive.Index do
           <.input
             field={@filters_form[:router_id]}
             type="select"
-            label="Router"
-            options={[{"All routers", ""} | Enum.map(@routers, &{&1.name, &1.id})]}
+            label="Route"
+            options={[{"All routes", ""} | Enum.map(@routers, &{&1.name, &1.id})]}
             class="select select-sm w-full"
           />
           <.input
@@ -518,7 +544,11 @@ defmodule DodoRouterWeb.LogLive.Index do
               <.link navigate={~p"/routers"} class="btn btn-sm btn-ghost mt-3">View routers</.link>
             <% else %>
               <p class="font-semibold">No requests match these filters</p>
-              <.link id="logs-clear-filters" patch={~p"/logs"} class="btn btn-sm btn-ghost mt-2">
+              <.link
+                id="logs-clear-filters"
+                patch={~p"/logs?#{Applications.params(@app)}"}
+                class="btn btn-sm btn-ghost mt-2"
+              >
                 Clear filters
               </.link>
             <% end %>

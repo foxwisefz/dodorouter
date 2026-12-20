@@ -24,6 +24,6 @@ forge config set model openai_compatible "${DODO_ROUTER_URL##*/}"
 forge -p "Reply with the word pong."
 ```
 
-Look for the assistant's answer in the terminal. In **Logs**, select your router and open the request containing the prompt. If Forge reports `Empty completion received` and retries, stop the prompt and check the assistant text and finish reason in that trace, even if the router recorded HTTP `200`.
+Look for the assistant's answer in the terminal. In **Conversations → Search requests**, select your router and open the request containing the prompt. If Forge reports `Empty completion received` and retries, stop the prompt and check the assistant text and finish reason in that trace, even if the router recorded HTTP `200`.
 
 Once the single prompt returns an answer in the terminal, run `forge` for an interactive session.

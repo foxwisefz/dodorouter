@@ -107,7 +107,7 @@ window.addEventListener("phx:page-loading-start", _info => {
 // Root layout survives live navigation. Derive scope from the URL, never
 // from another tab or the previous page's application.
 function syncWorkspaceNavigation() {
-  const {pathname, search, hash} = window.location
+  const {pathname, search} = window.location
   const candidate = pathname.match(/^\/applications\/([^/]+)/)?.[1] || new URLSearchParams(search).get("application_id")
   const scoped = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(candidate)
   document.querySelectorAll("[data-workspace-heading]").forEach(el => {
@@ -118,10 +118,13 @@ function syncWorkspaceNavigation() {
     const target = scoped && applicationSuffix !== undefined
       ? `/applications/${candidate}${applicationSuffix}` : workspaceUrl
     link.setAttribute("href", target)
-    const page = pathname === "/dashboard" && hash === "#kpi-spend" ? pathname + hash : pathname
-    const active = page === target ||
+    const active = pathname === target ||
+      (applicationSuffix === "/costs" && pathname.endsWith("/costs/details")) ||
+      (applicationSuffix === "" && pathname.endsWith("/flow")) ||
+      (link.title === "Settings" && ["/providers", "/api-keys", "/agent-activity"].includes(pathname)) ||
+      (applicationSuffix === "/routing" && (pathname.startsWith("/routers/") || pathname === "/playground" || pathname.endsWith("/keys"))) ||
       (applicationSuffix === "/experiments" && pathname.startsWith("/experiments/")) ||
-      (applicationSuffix === "/conversations" && pathname.startsWith("/sessions/"))
+      (applicationSuffix === "/conversations" && (pathname.startsWith("/sessions/") || pathname.startsWith("/logs") || pathname.endsWith("/collections")))
     if (active) link.setAttribute("aria-current", "page")
     else link.removeAttribute("aria-current")
   })
@@ -177,21 +180,6 @@ document.addEventListener("DOMContentLoaded", () => {
   syncWorkspaceNavigation()
   const staticItems = [
     {label: "Applications", path: "/applications", icon: "home", keywords: ["switch", "product"]},
-    {label: "Pipeline Studio", path: "/experiments/pipelines", icon: "beaker", keywords: ["custom"]},
-    {label: "Conversations", path: "/conversations", icon: "clock", keywords: ["sessions", "timeline", "playback"]},
-    {label: "Sessions by router", path: "/sessions", icon: "clock", keywords: ["turns", "jobs"]},
-    {label: "Experiments", path: "/experiments", icon: "beaker", keywords: ["fork", "replay", "compare"]},
-    {label: "Recordings", path: "/recordings", icon: "clock", keywords: ["capture"]},
-    {label: "Incidents", path: "/dashboard?router_id=all#incidents", icon: "clock", keywords: ["fleet", "failures"]},
-    {label: "Agent activity", path: "/agent-activity", icon: "key", keywords: ["mcp", "oauth"]},
-    {label: "Playground", path: "/playground", icon: "beaker", keywords: ["test", "voice"]},
-    {label: "Guided setup", path: "/setup", icon: "server", keywords: ["onboarding"]},
-    {label: "Dashboard", path: "/dashboard", icon: "home", keywords: ["home", "dashboard"]},
-    {label: "Requests", path: "/logs", icon: "clock", keywords: ["logs", "requests", "log", "request"]},
-    {label: "Evaluations", path: "/evals", icon: "beaker", keywords: ["evals", "evaluation", "quality", "judge"]},
-    {label: "Routers", path: "/routers", icon: "adjustments-horizontal", keywords: ["routers", "router"]},
-    {label: "Router keys", path: "/api-keys", icon: "key", keywords: ["api", "keys", "key", "tokens"]},
-    {label: "Provider connections", path: "/providers", icon: "server", keywords: ["providers", "provider"]},
     {label: "Settings", path: "/users/settings", icon: "cog-6-tooth", keywords: ["settings", "config", "preferences"]},
   ]
 
@@ -222,12 +210,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = modal?.getAttribute("data-routers")
       if (data) routerItems = JSON.parse(data)
     } catch {}
-    const appItems = Array.from(document.querySelectorAll('#desktop-sidebar [data-workspace-url][href^="/applications/"]'), link => ({
+    const appItems = Array.from(document.querySelectorAll('#desktop-sidebar [data-application-suffix]'), link => ({
       label: link.title, path: link.getAttribute("href"), icon: "home", keywords: ["application"]
     }))
-    const workspaceItems = staticItems.map(item => appItems.some(app => app.label === item.label)
-      ? {...item, label: "Workspace · " + item.label} : item)
-    return [...contextCommands(document), ...appItems, ...workspaceItems, ...routerItems]
+    return [...contextCommands(document), ...appItems, ...staticItems, ...routerItems]
   }
 
   const modal = document.getElementById("go-to-modal")

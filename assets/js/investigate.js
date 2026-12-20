@@ -1,6 +1,6 @@
 import {nextRow} from "./commands"
 
-const selectedSelector = "#logs [data-selected], #workspace-entries [data-selected], #session-timeline > [data-selected]"
+const selectedSelector = "#logs [data-selected], #app-conversations [data-selected], #app-captures [data-selected], #session-timeline > [data-selected]"
 // Page-level listeners survive LiveView patches. A navigation rebuilds the
 // request stream, so keep a row anchor rather than a scroll offset.
 const byId = id => document.getElementById(id)
@@ -57,18 +57,18 @@ document.addEventListener("keydown", event => {
       event.target.closest("input, textarea, select, [role=textbox], [role=dialog]") ||
       document.querySelector("dialog[open], #go-to-modal:not(.hidden)")) return
   const detail = byId("request-detail")
-  const activity = byId("workspace-entries")
+  const activity = byId("app-search") && (byId("app-conversations") || byId("app-captures"))
   const list = byId("request-logs") || activity || byId("session-timeline")
   if (!detail && !list) return
   const key = event.key.toLowerCase()
   const selected = document.querySelector(selectedSelector)
   const link = activity ? selected : selected?.querySelector(".request-open, a[href^='/logs/']")
   if (list && (key === "j" || key === "k")) {
-    const rows = Array.from(list.querySelectorAll("#logs tr:has(.request-open), :scope > [data-entry-id], :scope > article[data-request-id]"))
+    const rows = Array.from(list.querySelectorAll("#logs tr:has(.request-open), a[data-entry-id], :scope > article[data-request-id]"))
     const next = nextRow(rows, selected, key)
     if (next) highlight(next)
   } else if (list && key === "f" && !byId("session-timeline")) {
-    document.querySelector('#activity-search input[type=search], #request-logs input[name="filters[request_id]"]')?.focus()
+    document.querySelector('#app-search input[name=q], #request-logs input[name="filters[request_id]"]')?.focus()
   } else if (list && key === "?" && byId("investigation-help")) {
     byId("investigation-help").open = !byId("investigation-help").open
   } else if (detail && key === "escape") {

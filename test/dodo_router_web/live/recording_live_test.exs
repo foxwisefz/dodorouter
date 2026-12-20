@@ -19,7 +19,7 @@ defmodule DodoRouterWeb.RecordingLiveTest do
 
       {:ok, _live, html} = live(conn, ~p"/routers/#{router.id}/recordings")
 
-      assert html =~ "Recordings"
+      assert html =~ "Captures"
       assert html =~ "Test Recording"
       assert html =~ recording.status
     end

@@ -22,7 +22,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
         |> Enum.filter(&voice_session?/1)
         |> Map.new(&{&1.request_id, &1.session_id})
       )
-      |> assign(:page_title, "Sessions — #{router.slug}")
+      |> assign(:page_title, "Route conversations — #{router.slug}")
       |> stream_configure(:sessions,
         dom_id: fn row -> "conversation-" <> Base.url_encode64(row.session_id, padding: false) end
       )
@@ -98,7 +98,7 @@ defmodule DodoRouterWeb.SessionLive.Index do
               ←
             </.link>
             <div>
-              <h1 class="text-2xl font-bold">Sessions</h1>
+              <h1 class="text-2xl font-bold">Route conversations</h1>
               <p class="text-sm text-base-content/50">{@router.name}</p>
             </div>
           </div>

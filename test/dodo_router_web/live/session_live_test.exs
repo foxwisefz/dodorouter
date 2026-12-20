@@ -201,7 +201,7 @@ defmodule DodoRouterWeb.SessionLiveTest do
 
       {:ok, _live, html} = live(conn, ~p"/routers/#{router.id}/sessions")
 
-      assert html =~ "Sessions"
+      assert html =~ "Route conversations"
       assert html =~ session_id
     end
 

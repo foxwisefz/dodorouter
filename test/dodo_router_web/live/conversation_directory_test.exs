@@ -33,14 +33,15 @@ defmodule DodoRouterWeb.ConversationDirectoryTest do
   end
 
   test "find an interrupted conversation and control visible content across filters", ctx do
-    {:ok, v, _} = live(ctx.conn, ~p"/conversations")
-    assert has_element?(v, "#workspace-entries", "Tell me a bedtime story")
+    path = redirected_to(get(ctx.conn, ~p"/conversations"))
+    {:ok, v, _} = live(ctx.conn, path)
+    assert has_element?(v, "#app-conversations", "Tell me a bedtime story")
     refute render(v) =~ "foreign words"
     v |> element("#view-interruptions") |> render_click()
 
     assert has_element?(
              v,
-             "a[href='/sessions/mixed/timeline?focus=interruptions']",
+             "a[href*='focus=interruptions']",
              "1 interruption"
            )
 
@@ -53,7 +54,7 @@ defmodule DodoRouterWeb.ConversationDirectoryTest do
 
     assert has_element?(
              detail,
-             "#conversation-back[href='/conversations?filter=interruptions&previews=off']"
+             "#conversation-back[href='#{path}?filter=interruptions&previews=off']"
            )
 
     {:ok, v, _} =
@@ -63,8 +64,8 @@ defmodule DodoRouterWeb.ConversationDirectoryTest do
     v |> element("#view-errors") |> render_click()
     assert has_element?(v, "[data-entry-id=failed]", "1 failed")
     refute has_element?(v, "[data-entry-id=mixed]")
-    v |> form("#activity-search", search: %{q: "nothing"}) |> render_change()
-    assert has_element?(v, "#no-entries", "No matches")
+    v |> form("#app-search", q: "nothing") |> render_submit()
+    assert has_element?(v, "#app-empty", "No matching")
   end
 
   test "search counts the whole conversation and MCP metadata stays scoped", ctx do

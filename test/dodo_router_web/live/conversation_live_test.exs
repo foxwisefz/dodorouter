@@ -25,16 +25,16 @@ defmodule DodoRouterWeb.ConversationLiveTest do
   end
 
   test "workspace groups the two routers and refreshes only on demand", ctx do
-    {:ok, view, _} = live(ctx.conn, ~p"/conversations")
+    {:ok, view, _} = live(ctx.conn, redirected_to(get(ctx.conn, ~p"/conversations")))
     assert has_element?(view, "#replay-lab[phx-hook=ReplayLab]")
 
     assert has_element?(
              view,
-             "#workspace-entries a[href='/sessions/kids/timeline']",
+             "#app-conversations a[href^='/sessions/kids/timeline']",
              ctx.voice.slug
            )
 
-    assert has_element?(view, "#workspace-entries a", ctx.writer.slug)
+    assert has_element?(view, "#app-conversations a", ctx.writer.slug)
     {:ok, v, html} = live(ctx.conn, ~p"/sessions/kids/timeline")
     assert html =~ "Kids bedtime story"
 
@@ -90,15 +90,17 @@ defmodule DodoRouterWeb.ConversationLiveTest do
 
   test "app-only conversations are discoverable", ctx do
     Events.ingest(ctx.voice, [%{"name" => "playback.discarded"}], "new-session")
-    {:ok, view, _} = live(ctx.conn, ~p"/conversations?q=new-session")
+
+    {:ok, view, _} =
+      live(ctx.conn, redirected_to(get(ctx.conn, ~p"/conversations?q=new-session")))
 
     assert has_element?(
              view,
-             "#workspace-entries a[href='/sessions/new-session/timeline?q=new-session']",
+             "#app-conversations a[href^='/sessions/new-session/timeline'][href*='q=new-session']",
              "1 event"
            )
 
-    refute has_element?(view, "a[href='/sessions/kids/timeline']")
+    refute has_element?(view, "a[href^='/sessions/kids/timeline']")
     {:ok, v, _} = live(ctx.conn, ~p"/sessions/new-session/timeline")
     refute has_element?(v, "#trace-fork")
   end
@@ -116,7 +118,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     second =
       LogsFixtures.log_with_session(ctx.writer, "next", %{request_body: ctx.log.request_body})
 
-    {:ok, v, _} = live(ctx.conn, ~p"/experiments")
+    {:ok, v, _} = live(ctx.conn, ~p"/experiments?view=batch")
     assert has_element?(v, "#experiment-compare")
 
     v
@@ -128,7 +130,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     render_async(v, @replay_timeout)
     assert has_element?(v, "#batch-summary a", "kids")
     assert has_element?(v, "#batch-summary a", "next")
-    assert has_element?(v, "#saved a", "Story")
+    assert has_element?(v, "#batch-summary a[href^='/experiments/']")
 
     {:ok, detail, _} =
       v |> element("#batch-summary a", "kids") |> render_click() |> follow_redirect(ctx.conn)

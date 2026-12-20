@@ -176,7 +176,7 @@ defmodule DodoRouterWeb.LogLive.Show do
             </.link>
             <details id="log-evaluations" class="group relative">
               <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
-                <.icon name="hero-beaker" class="size-4" /> Evaluations
+                <.icon name="hero-beaker" class="size-4" /> Experiments
                 <span
                   :if={@evaluations != []}
                   class="rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary"
@@ -190,7 +190,7 @@ defmodule DodoRouterWeb.LogLive.Show do
               </summary>
               <div class="absolute left-0 z-50 mt-2 w-64 max-w-[calc(100vw-3rem)] overflow-hidden sm:right-0 sm:left-auto rounded-xl border border-base-300/70 bg-base-100 shadow-xl">
                 <div class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
-                  Evaluations for this log
+                  Experiments for this log
                 </div>
                 <div :if={@evaluations == []} class="px-3 py-3 text-sm text-base-content/45">
                   No evaluations yet
@@ -214,7 +214,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     navigate={~p"/logs/#{@log.id}/evals/new"}
                     class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary transition hover:bg-primary/5"
                   >
-                    <.icon name="hero-plus" class="size-4" /> Create new evaluation
+                    <.icon name="hero-plus" class="size-4" /> Create scored comparison
                   </.link>
                 </div>
               </div>
@@ -234,7 +234,7 @@ defmodule DodoRouterWeb.LogLive.Show do
               navigate={~p"/logs/#{@log.id}/replay"}
               class="btn btn-primary btn-soft btn-sm gap-2"
             >
-              <.icon name="hero-arrow-path" class="w-4 h-4" /> Replay
+              <.icon name="hero-arrow-path" class="w-4 h-4" /> Try a change
               <span :if={@replay_count > 0} class="badge badge-sm">{@replay_count}</span>
             </.link>
             <button

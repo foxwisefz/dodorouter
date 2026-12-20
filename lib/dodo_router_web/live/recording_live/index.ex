@@ -17,7 +17,7 @@ defmodule DodoRouterWeb.RecordingLive.Index do
     socket =
       socket
       |> assign(:router, router)
-      |> assign(:page_title, "Recordings — #{router.slug}")
+      |> assign(:page_title, "Captures — #{router.slug}")
       |> assign(:active_recording, active_recording)
       |> assign(:show_start_form, false)
       |> assign(:recording_name, "")
@@ -102,7 +102,7 @@ defmodule DodoRouterWeb.RecordingLive.Index do
               ←
             </.link>
             <div>
-              <h1 class="text-2xl font-bold">Recordings</h1>
+              <h1 class="text-2xl font-bold">Captures</h1>
               <p class="text-sm text-base-content/50">{@router.name}</p>
             </div>
           </div>

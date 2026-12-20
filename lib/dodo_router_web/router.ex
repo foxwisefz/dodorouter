@@ -160,6 +160,9 @@ defmodule DodoRouterWeb.Router do
 
     get "/evals", LegacyNavigationController, :experiments
     get "/dashboard", LegacyNavigationController, :overview
+    get "/recordings", LegacyNavigationController, :recordings
+    get "/sessions", LegacyNavigationController, :sessions
+    get "/conversations", LegacyNavigationController, :conversations
 
     live_session :authenticated,
       on_mount: [
@@ -211,9 +214,6 @@ defmodule DodoRouterWeb.Router do
       live "/experiments/pipelines/from-traffic", PipelineLive, :traffic
       live "/experiments/pipelines/:id", PipelineLive, :show
       live "/experiments/:id", ExperimentLive, :show
-      live "/conversations", WorkspaceActivityLive, :conversations
-      live "/sessions", WorkspaceActivityLive, :sessions
-      live "/recordings", WorkspaceActivityLive, :recordings
       live "/sessions/:session_id/timeline", ConversationLive, :show
     end
   end

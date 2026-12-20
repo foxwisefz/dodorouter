@@ -1116,6 +1116,12 @@ defmodule DodoRouter.Logs do
 
   defp maybe_filter_lookup(query, opts) do
     query =
+      case opts[:router_ids] do
+        nil -> query
+        ids -> where(query, [l], l.router_id in ^ids)
+      end
+
+    query =
       case opts[:request_id] do
         nil ->
           query

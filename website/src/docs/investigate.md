@@ -7,7 +7,7 @@ order: 12
 
 # Investigate a request
 
-Open **Logs** and paste the full request ID into **Request ID**. You can also press **⌘K** or **Ctrl+K**, paste the request ID and press **Enter**. Only requests belonging to your account appear.
+Open **Conversations → Search requests** and paste the full request ID into **Request ID**. You can also press **⌘K** or **Ctrl+K**, paste the request ID and press **Enter**. Only requests belonging to your account appear.
 
 ## Find a pattern
 

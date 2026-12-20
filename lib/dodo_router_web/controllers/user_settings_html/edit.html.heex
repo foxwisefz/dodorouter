@@ -10,8 +10,16 @@
     <section class="rounded-xl border border-base-300/50 bg-base-100 p-6">
       <h2 class="text-sm font-semibold mb-3">Activity &amp; access</h2>
       <div class="flex flex-wrap gap-3">
-        <.link href={~p"/api-keys"} class="btn btn-sm">Router keys</.link>
-        <.link href={~p"/agent-activity"} class="btn btn-sm">Agent activity</.link>
+        <.link href={~p"/providers"} class="btn btn-sm">Provider connections</.link>
+        <.link
+          :for={app <- DodoRouter.Applications.list(@current_scope)}
+          href={~p"/applications/#{app.id}/keys"}
+          class="btn btn-sm"
+        >
+          {app.name} keys
+        </.link>
+        <.link href={~p"/api-keys"} class="btn btn-sm">Legacy route keys</.link>
+        <.link href={~p"/agent-activity"} class="btn btn-sm">Connected agents</.link>
       </div>
     </section>
 

@@ -65,11 +65,7 @@ defmodule DodoRouterWeb.ConversationLive do
               for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
-            directory:
-              if(socket.assigns.client_app,
-                do: ~p"/applications/#{socket.assigns.client_app.id}/conversations",
-                else: directory(params)
-              ),
+            directory: directory(params),
             heading: heading(scope, trace, params),
             router_ids: Enum.map(routers, & &1.id),
             router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
@@ -106,7 +102,9 @@ defmodule DodoRouterWeb.ConversationLive do
         do: Map.put(filters, "filter", "interruptions"),
         else: filters
 
-    ~p"/conversations?#{filters}"
+    if id = params["application_id"],
+      do: ~p"/applications/#{id}/conversations?#{filters}",
+      else: ~p"/conversations?#{filters}"
   end
 
   defp heading(scope, trace, params) do
@@ -448,15 +446,13 @@ defmodule DodoRouterWeb.ConversationLive do
             >
               <.icon name="hero-arrow-down-tray" class="size-4" /> Export trace
             </.link>
-            <.link
-              id="compare-session"
-              navigate={
-                ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "session_id", @session_id)}"
-              }
+            <a
+              :if={@choices != [] || @turn_form || (@microphone && !@trace.truncated)}
+              href="#try-change"
               class="btn btn-sm btn-primary"
             >
-              <.icon name="hero-beaker" class="size-4" /> Compare experiences
-            </.link>
+              <.icon name="hero-beaker" class="size-4" /> Try a change
+            </a>
           </div>
         </header>
         <div class="flex flex-wrap gap-x-7 gap-y-2 text-sm text-base-content/65">
@@ -506,6 +502,30 @@ defmodule DodoRouterWeb.ConversationLive do
           data-trace={Jason.encode!(@trace)}
         >
         </div>
+        <section
+          id="try-change"
+          class="scroll-mt-24 flex flex-wrap gap-3 items-center justify-between border-t border-base-300 pt-5"
+        >
+          <div>
+            <h2 class="text-xl font-semibold">Try a change</h2>
+            <p class="text-sm text-base-content/65">
+              {if @choices != [] || @turn_form || (@microphone && !@trace.truncated),
+                do: "Compare with the original conversation. Live routing stays unchanged.",
+                else:
+                  "No text requests or recorded microphone turns are available for this conversation."}
+            </p>
+          </div>
+          <.link
+            :if={@choices != []}
+            id="compare-session"
+            navigate={
+              ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "session_id", @session_id)}"
+            }
+            class="btn btn-sm btn-primary"
+          >
+            <.icon name="hero-beaker" class="size-4" /> Compare writers and voices
+          </.link>
+        </section>
         <details
           :if={@choices != []}
           id="fork-panel"
@@ -513,7 +533,7 @@ defmodule DodoRouterWeb.ConversationLive do
           class="rounded-2xl border border-base-300 bg-base-100 p-5 open:border-primary/40"
         >
           <summary id="show-fork" class="cursor-pointer font-semibold">
-            Fork conversation
+            Replay text requests
             <span class="ml-2 text-sm font-normal text-base-content/65">
               Try a different model or prompt
             </span>

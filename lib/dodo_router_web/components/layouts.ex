@@ -113,8 +113,7 @@ defmodule DodoRouterWeb.Layouts do
       {"Conversations", "hero-chat-bubble-left-right", ~p"/conversations", "/conversations"},
       {"Experiments", "hero-beaker", ~p"/experiments", "/experiments"},
       {"Routing", "hero-adjustments-horizontal", ~p"/routers", "/routing"},
-      {"Costs", "hero-currency-dollar", ~p"/dashboard#kpi-spend", "/costs"},
-      {"Connections", "hero-server", ~p"/providers", nil},
+      {"Costs", "hero-currency-dollar", ~p"/dashboard?section=costs", "/costs"},
       {"Settings", "hero-cog-6-tooth", ~p"/users/settings", nil}
     ]
 
@@ -130,7 +129,7 @@ defmodule DodoRouterWeb.Layouts do
       </p>
       <%= for {label, icon, global, suffix} <- @destinations do %>
         <% target = if @app_id && suffix, do: "/applications/" <> @app_id <> suffix, else: global %>
-        <div :if={label == "Connections"} class="my-4 border-t border-base-300/60"></div>
+        <div :if={label == "Settings"} class="my-4 border-t border-base-300/60"></div>
         <a
           href={target}
           title={label}
@@ -143,32 +142,6 @@ defmodule DodoRouterWeb.Layouts do
           <span class="sidebar-label">{label}</span>
         </a>
       <% end %>
-      <details class="sidebar-section border-t border-base-300/60 pt-3 mt-4">
-        <summary class="px-3 py-2 text-xs text-base-content/60 cursor-pointer hover:text-base-content">
-          Workspace tools
-        </summary>
-        <div class="pl-4 py-1 text-sm text-base-content/70">
-          <a
-            :for={
-              {label, path} <- [
-                {"Dashboard", ~p"/dashboard"},
-                {"Incidents", ~p"/dashboard?router_id=all#incidents"},
-                {"Logs", ~p"/logs"},
-                {"Sessions by router", ~p"/sessions"},
-                {"Recordings", ~p"/recordings"},
-                {"Evaluations", ~p"/evals"},
-                {"Pipeline Studio", ~p"/experiments/pipelines"},
-                {"Playground", ~p"/playground"},
-                {"All routers", ~p"/routers"}
-              ]
-            }
-            href={path}
-            class="block rounded-lg px-3 py-2 hover:bg-secondary"
-          >
-            {label}
-          </a>
-        </div>
-      </details>
     </nav>
     <small class="sidebar-label text-base-content/50 px-6 py-4">
       v{Application.spec(:dodo_router, :vsn) |> to_string()}

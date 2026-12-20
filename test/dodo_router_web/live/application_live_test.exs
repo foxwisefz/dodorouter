@@ -90,4 +90,58 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
     assert has_element?(p, "option[value='#{c.a.id}']")
     refute has_element?(p, "option[value='#{c.other.id}']")
   end
+
+  test "old destinations resolve within the owning application", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
+    {:ok, _} = Applications.save(c.scope, nil, "Another", [c.b.id])
+
+    for {path, suffix} <- [
+          {"/dashboard", "/costs/details?router_id=#{c.a.id}"},
+          {"/evals", "/experiments"},
+          {"/conversations", "/conversations"},
+          {"/recordings", "/conversations?filter=captures"}
+        ] do
+      assert redirected_to(get(c.conn, path <> "?router_id=" <> c.a.id)) ==
+               "/applications/#{app.id}" <> suffix
+    end
+  end
+
+  test "request search and excerpts exclude another application with the same session ID", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
+
+    LogsFixtures.log_with_session(c.other, "same", %{
+      request_body:
+        Jason.encode!(%{messages: [%{role: "user", content: "Other application message"}]})
+    })
+
+    log =
+      LogsFixtures.log_with_session(c.a, "same", %{
+        request_body:
+          Jason.encode!(%{messages: [%{role: "user", content: "Selected application message"}]})
+      })
+
+    {:ok, v, html} = live(c.conn, "/applications/#{app.id}/conversations")
+    assert has_element?(v, "#app-conversations", "Selected application message")
+    refute html =~ "Other application message"
+    {:ok, requests, html} = live(c.conn, "/logs?application_id=#{app.id}")
+    assert html =~ log.id
+    refute html =~ "Other application message"
+    refute has_element?(requests, "option[value='#{c.other.id}']")
+
+    assert {:error, {:redirect, _}} =
+             live(c.conn, "/logs?application_id=#{app.id}&router_id=#{c.other.id}")
+  end
+
+  test "ambiguous bookmarks let the owner choose an application without losing the search", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
+    {:ok, _} = Applications.save(c.scope, nil, "Another", [c.b.id])
+    target = redirected_to(get(c.conn, "/conversations?q=bedtime"))
+    assert target =~ "/applications?"
+    {:ok, v, _} = live(c.conn, target)
+
+    assert has_element?(
+             v,
+             "#applications a[href='/applications/#{app.id}/conversations?q=bedtime']"
+           )
+  end
 end

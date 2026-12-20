@@ -27,7 +27,7 @@ export function contextCommands(doc) {
     ["Newest exchanges first", "#order-newest"],
     ["Oldest exchanges first", "#order-oldest"],
     ["Toggle routing history", "#routing-history summary"],
-    ["Search this list", "#activity-search input[type=search], #request-logs input[name='filters[request_id]']"]
+    ["Search this list", "#app-search input[name=q], #request-logs input[name='filters[request_id]']"]
   ].flatMap(([label, selector]) => {
     const target = doc.querySelector(selector)
     if (!target || target.disabled) return []

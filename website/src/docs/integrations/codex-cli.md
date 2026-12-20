@@ -34,7 +34,7 @@ From a project directory, send a single prompt.
 codex exec "Reply with the word pong."
 ```
 
-In **Logs**, select your router and open the request containing that prompt. Its trace shows the serving model and provider. If Codex reports a disconnected stream, inspect the error on that request before retrying. An `unsupported_responses_item` error naming a `namespace` tool means the selected route needs a Responses-format provider. [Responses API](/docs/api/responses/).
+In **Conversations → Search requests**, select your router and open the request containing that prompt. Its trace shows the serving model and provider. If Codex reports a disconnected stream, inspect the error on that request before retrying. An `unsupported_responses_item` error naming a `namespace` tool means the selected route needs a Responses-format provider. [Responses API](/docs/api/responses/).
 
 ## Compare DodoRouter with direct Codex
 

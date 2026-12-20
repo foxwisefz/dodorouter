@@ -16,7 +16,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       {:ok, _live, html} = live(conn, ~p"/logs")
 
-      assert html =~ "Request Logs"
+      assert html =~ "Search requests"
       assert html =~ log.final_provider
     end
 
@@ -86,7 +86,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       {:ok, live, html} = live(conn, ~p"/logs")
 
-      assert html =~ "Request Logs"
+      assert html =~ "Search requests"
       assert has_element?(live, "#logs-empty")
       assert render(live) =~ "No requests yet"
     end

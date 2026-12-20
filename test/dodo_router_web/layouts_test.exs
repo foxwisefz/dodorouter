@@ -3,7 +3,7 @@ defmodule DodoRouterWeb.LayoutsTest do
 
   setup :register_and_log_in_user
 
-  test "both menus expose the seven application and account destinations", %{
+  test "both menus expose the six application and account destinations", %{
     conn: conn,
     user: user
   } do
@@ -24,7 +24,6 @@ defmodule DodoRouterWeb.LayoutsTest do
                "/applications/#{app.id}/experiments",
                "/applications/#{app.id}/routing",
                "/applications/#{app.id}/costs",
-               "/providers",
                "/users/settings"
              ]
     end
@@ -33,14 +32,11 @@ defmodule DodoRouterWeb.LayoutsTest do
     assert redirected_to(get(conn, ~p"/")) == ~p"/applications"
   end
 
-  test "workspace tools preserve direct links without crowding the primary menu", %{conn: conn} do
-    html = conn |> get(~p"/routers") |> html_response(200)
-    document = LazyHTML.from_document(html)
-
-    for route <- ~w(/logs /sessions /recordings /evals /playground /experiments/pipelines) do
-      assert Enum.count(
-               LazyHTML.query(document, "nav[aria-label=Primary] details a[href='#{route}']")
-             ) == 2
-    end
+  test "account tools are in settings and the workspace drawer is retired", %{conn: conn} do
+    html = conn |> get(~p"/applications") |> html_response(200)
+    refute html =~ "Workspace tools"
+    refute html =~ "Pipeline Studio"
+    settings = conn |> get(~p"/users/settings") |> html_response(200)
+    for route <- ~w(/providers /api-keys /agent-activity), do: assert(settings =~ route)
   end
 end

@@ -7,21 +7,21 @@ order: 11
 
 # Dashboard guide
 
-Open your application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Connections** and **Settings** manage the account. Settings links to router keys and agent activity.
+Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Settings** contains provider connections, keys and connected agents.
 
-With one application, the signed-in home opens it directly. With several, choose one. Without an application, you can still work with individual routers. Expand **Workspace tools** for the account-wide dashboard, incidents, logs, router sessions, recordings, evaluations, pipeline studio, playground and router directory. Existing links continue to work.
+Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.
 
 ## Applications
 
-Open **Applications** in the header, choose **New application**, name your product and select its existing routers. For example, Walkbot can group conversation, writing and narration. This includes historical and future traffic on those routers. Endpoints, routing order, credentials, billing and agent permissions stay the same.
+One application represents one product. A voice assistant might have Conversation, Story writing and Narration routes. Use **Switch application → New application** to create another product. Existing routes can be shared.
 
 - **Overview** shows the last 24 hours of production requests and recent conversations. When recent writing requests are eligible, the comparison card identifies the observed writer, sample count and linked narration. A suggested alternative comes from the model catalog for the same connection. It has not been tested yet. Session counts use distinct session IDs. Requests without a session still contribute to costs and errors.
 - **Conversations** groups related requests and events by exact session ID across the selected routers. Send a unique conversation ID on each participating route. Use parent or cause IDs for links and application events for playback evidence. Open a timeline, download its trace or compare the captured session.
-- **Experiments** starts with Speed, Quality, Cost, Model or Custom. The first four set a goal for [Compare experiences](/docs/pipeline-experiments/). Custom opens manual selection. Expand **More ways to compare** for saved conversations, scoring rubrics, recordings and custom pipelines. Review the proposed inputs, connections and price before running. Experiments appear when their router and all recorded source routers belong to the application.
-- **Routing** shows your [application URL](/docs/api/application-routes/) and route slugs. **Try it** opens Playground. **Review routing** shows the primary model and optional fallbacks. Any production change affects every caller of that router.
+- **Experiments** brings together saved comparisons, scored evaluations and conversation experiments from the application’s routes. Historical results stay at their original URLs. Choose Speed, Quality, Cost, Model or Custom to start a comparison.
+- **Routing** shows your [application URL](/docs/api/application-routes/) and named routes. Choose **Add route** to add one, **Try it** to test a model, or **Review routing** to configure the primary model and optional fallbacks.
 - **Costs** shows estimated production spend by router for 24 hours and how many requests have pricing. Playground activity and replays are excluded. Conversation totals cover the displayed session and can span a longer period.
 
-Choose **Switch application** to open another product. The main dashboard and workspace navigation still cover the whole account. Use **Edit application** to change membership or remove the grouping. This preserves the routers, logs and experiments. A shared router contributes all of its traffic to every application that includes it, so adding application totals can double-count spend. Use separate routers for separate reporting.
+Choose **Edit application** to change membership. Each shared route contributes all its traffic to each application that includes it. Summing those totals can double-count spend. Adding a route grants access to keys authorized for all routes. Removing it ends access through this application. Deleting the application removes its keys and saved collections. Its routes, existing route keys, logs and experiments remain.
 
 ### Live flow
 
@@ -37,11 +37,13 @@ The activity feed shows up to 32 entries. **Inspect** opens the underlying reque
 
 In **Conversations → Saved collections**, search across the application's routes and select 1–20 session IDs. Name the collection to reopen those conversations later. These are bookmarks. They do not copy content or extend retention. Opening a collection checks the current routes. Missing conversations are counted and have no links. Inspect or compare an individual conversation from the collection. Removing a collection preserves the underlying traffic. Recordings remain available for time-based capture.
 
-## Dashboard
+<a id="dashboard"></a>
+
+## Route performance
 
 Timestamps use your browser’s local time. Hover for the full date and time zone. Before the page connects, times are marked UTC. Summary durations use milliseconds below one second and seconds for longer calls. Recording latency covers all measured non-realtime calls, including requests beyond the first 100.
 
-Use **All routers** to compare your fleet and review [router health and incidents](/docs/router-health/). Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
+From **Overview → Route health** or **Costs → Route performance**, choose **All routes** to compare [health and incidents](/docs/router-health/) within this application. Select one route to inspect spend, failures, latency and cache use over one hour, 24 hours, seven days or 30 days.
 
 **Request outcomes** shows how many client requests received a successful response, alongside the total for that window. **Served directly** means the first attempt succeeded. **Recovered by fallback** means a later attempt delivered the response. Both count toward the delivery rate. **Failed** means the request ended in an error. Select any outcome to see its requests. When the window has no requests, **View request history** opens the same router across all time.
 
@@ -49,9 +51,11 @@ Use **All routers** to compare your fleet and review [router health and incident
 
 The end-user spending table shows requests, tokens and spend for the selected router and time range. Switch between metered cost and API list price, or look up a specific customer by their exact ID. Requests without an identifier appear under **Unattributed**. A user’s spend shows **Unknown** if any request in that group lacks a price on the selected basis. The request detail page also shows the recorded user ID. [Tag requests with an end user](/docs/api/#track-usage-by-application-user).
 
-## Routers
+<a id="routers"></a>
 
-Open a router to configure its **Primary model and fallbacks**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
+## Routing
+
+Open a route to configure its **Primary model and fallbacks**, connect your app and inspect recent requests. **Route setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
@@ -69,19 +73,23 @@ Add ElevenLabs under **Provider connections** and select it under **Edit Router 
 
 ## Providers
 
-Open **Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
+Open **Settings → Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
 
 ## API Keys
 
-Open **Router keys** to manage the credentials your apps use to call DodoRouter. Each router card shows its endpoint URL and active API keys, with names, masked prefixes, and creation dates. Use **Create key** to add a key for another client without interrupting existing clients. Copy the secret immediately: it is shown only once. **Revoke** disables just the selected key after confirmation. To rotate safely, create a replacement, update the client, then revoke the old key. Activity counts apply to the whole router, across all its keys.
+Choose **Routing → Application keys** or open the application’s keys in **Settings**. Name the key and select specific routes or **All current and future routes**. Copy the secret once and store it securely. To rotate, create a replacement, update the client, then revoke the old key. **Settings → Legacy route keys** manages older credentials. [See request examples](/docs/api/application-routes/).
 
-## Agent Activity
+<a id="agent-activity"></a>
 
-What coding agents connected over [MCP](/docs/agent-access/) have been doing with your traffic. There is nothing to create here — agents connect over OAuth and you approve them in the browser — so the page is the record: which agents are connected, how many calls each made, which of them actually read prompt and response text, and every individual call filterable by allowed / denied / errored. Refused calls are recorded too, which is what makes the page worth reading.
+## Connected agents
 
-## Logs
+Open **Settings → Connected agents** to review MCP connections, calls, requested content and denied actions. [Connect an agent using OAuth](/docs/agent-access/).
 
-Choose **Logs** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
+<a id="logs"></a>
+
+## Search requests
+
+Choose **Conversations → Search requests** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
 
 Request timestamps use your browser's local timezone in the router's recent
 logs, the Requests list, dashboard recent requests, session and recording logs,
@@ -107,7 +115,7 @@ For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation
 
 ## Sessions & Recordings
 
-Use **Sessions** or **Recordings** to search across your routers by ID, name or router. The same session ID on two routers has separate histories.
+**Conversations** combines related activity across the application’s routes by session ID. **Captures** searches existing recording windows and lets you start or stop a capture on a selected route. **Saved collections** bookmarks individual conversations.
 
 Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the whole session chronologically. With more than 100 exchanges the chart groups consecutive requests into 100 columns. Each bar links to the exchange with the highest value for that metric in the group. Rows have independent scales. Expand **Response preview** for up to 500 characters of retained text, including Messages, Responses, Gemini and chat formats.
 
@@ -115,11 +123,15 @@ For an unnamed session, the detail page uses a short excerpt of the first reques
 
 Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
 
+### Try a change
+
+Open a conversation and choose **Try a change**. Text requests can be compared with different models or prompts. For saved voice turns, choose a question or replay a microphone recording when available. Inspect the selected inputs and provider charges before starting. From an individual request, **Try a change** opens the single-request comparison. The original live route stays unchanged.
+
 ### Follow a conversation across routers
 
 Select **Conversations** in the sidebar or command palette. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
 
-Filter by **Interruptions**, **Failed requests**, **Playback** or **Multiple routers**. The directory counts application reports of interruptions, discards and cancellations. The timeline can also show provider interruptions. Playback counts reported starts. Missing playback reports leave the listener experience unknown. Activity bars group request completions and app events into 24 intervals per conversation, with failed requests in red. Each row scales independently. Span includes estimated request starts. Known cost excludes unpriced requests. Use **Hide previews** to omit prompt and transcript excerpts while keeping names and IDs.
+Filter by **Interruptions**, **Errors**, **Playback** or **Multiple routes**. The directory counts application reports of interruptions, discards and cancellations. The timeline can also show provider interruptions. Playback counts reported starts. Missing playback reports leave the listener experience unknown. Activity bars group request completions and app events into 24 intervals per conversation, with failed requests in red. Each row scales independently. Span includes estimated request starts. Known cost excludes unpriced requests. Use **Hide previews** to omit prompt and transcript excerpts while keeping names and IDs.
 
 Open a row from **Interruptions** to jump to the first interruption. **All**, **Highlights** and **Interruptions** in the player narrow the list of moments. Choose a moment to inspect its evidence and related events. Use the Conversations back link to restore your search and filter.
 
@@ -137,7 +149,7 @@ Open **Experiments** to [compare models](/docs/evaluations/) on individual reque
 
 ### Inspect a single router
 
-Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the session ID first, followed by the user ID when supplied and the latest model. IDs longer than 16 characters show their first and last six characters. Hover over either ID to see it in full. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+Open a route and choose **Conversations** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the session ID first, followed by the user ID when supplied and the latest model. IDs longer than 16 characters show their first and last six characters. Hover over either ID to see it in full. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
 
 A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
 
@@ -151,25 +163,27 @@ A reply stays in one speaker row when the first audio arrives between transcript
 
 **Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In a voice-only session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
 
-Use **Recordings** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
+Use **Conversations → Captures** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
 
 If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
-## Pipeline experiments
+## Comparing experiences
 
 Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
 
 Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
 
-## Evaluations
+### Scored comparisons
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
 
-Open a request's **Evaluations** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
+Open a request's **Experiments** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 
-## Playground
+<a id="playground"></a>
 
-**Playground** (under Workspace tools or **Try it** in Routing) is a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
+## Try a model
+
+Open **Routing → Try it** for a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 

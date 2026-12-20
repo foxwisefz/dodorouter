@@ -1,6 +1,6 @@
 defmodule DodoRouterWeb.ApplicationLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Applications, Pipelines, Routers, Traces.Conversations}
+  alias DodoRouter.{Applications, Routers, Traces.Conversations}
 
   @impl true
   def mount(params, _, socket) do
@@ -11,7 +11,14 @@ defmodule DodoRouterWeb.ApplicationLive do
       {:ok,
        socket |> put_flash(:error, "Application unavailable.") |> redirect(to: ~p"/applications")}
     else
-      apps = Applications.list(scope)
+      destination = DodoRouterWeb.ApplicationPath.options(params)
+
+      apps =
+        case Ecto.UUID.cast(destination["router_id"]) do
+          {:ok, route_id} -> Map.get(Applications.memberships(scope, [route_id]), route_id, [])
+          _ -> Applications.list(scope)
+        end
+
       ids = if app, do: Enum.map(app.routers, & &1.id), else: []
 
       socket =
@@ -21,6 +28,7 @@ defmodule DodoRouterWeb.ApplicationLive do
           page_title: if(app, do: app.name, else: "Applications"),
           ids: ids,
           app_count: length(apps),
+          destination: destination,
           error: nil,
           selected: ids,
           form: to_form(%{"name" => app && app.name}, as: :application)
@@ -82,8 +90,7 @@ defmodule DodoRouterWeb.ApplicationLive do
           |> stream(:options, options, reset: true)
 
         :experiments ->
-          studies = Pipelines.list(scope, ids)
-          socket |> assign(study_count: length(studies)) |> stream(:studies, studies, reset: true)
+          DodoRouterWeb.ExperimentHistory.load(socket, scope, socket.assigns.app, params)
 
         :conversations ->
           q =
@@ -98,11 +105,35 @@ defmodule DodoRouterWeb.ApplicationLive do
               _ -> 1
             end
 
-          rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20)
+          view =
+            if params["filter"] in ["captures" | Conversations.filters()],
+              do: params["filter"],
+              else: "all"
 
-          socket
-          |> assign(q: q, search: to_form(%{"q" => q}), page: page, more: length(rows) > 20)
-          |> stream(:conversations, Enum.take(rows, 20), reset: true)
+          previews = params["previews"] != "off"
+
+          socket =
+            assign(socket,
+              q: q,
+              search: to_form(%{"q" => q}),
+              page: page,
+              view: view,
+              previews: previews
+            )
+
+          if view == "captures" do
+            rows = DodoRouter.WorkspaceActivity.captures(scope, ids, q, page)
+
+            socket
+            |> assign(more: length(rows) > 30)
+            |> stream(:captures, Enum.take(rows, 30), reset: true)
+          else
+            rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20, view)
+
+            socket
+            |> assign(more: length(rows) > 20)
+            |> show_rows(scope, ids, Enum.take(rows, 20), previews)
+          end
 
         a when a in [:overview, :routing, :costs] ->
           socket =
@@ -113,8 +144,12 @@ defmodule DodoRouterWeb.ApplicationLive do
           socket =
             if a == :overview,
               do:
-                stream(socket, :conversations, Conversations.list(scope, ids, "", 3, 0),
-                  reset: true
+                show_rows(
+                  assign(socket, view: "all", q: "", page: 1, previews: true),
+                  scope,
+                  ids,
+                  Conversations.list(scope, ids, "", 3, 0),
+                  true
                 ),
               else: socket
 
@@ -160,7 +195,161 @@ defmodule DodoRouterWeb.ApplicationLive do
 
   def handle_event("search", %{"q" => q}, socket) when is_binary(q) do
     {:noreply,
-     push_patch(socket, to: ~p"/applications/#{socket.assigns.app.id}/conversations?#{[q: q]}")}
+     push_patch(socket,
+       to: directory(socket.assigns.app, q, 1, socket.assigns.view, socket.assigns.previews)
+     )}
+  end
+
+  defp query(q, page, view, previews) do
+    [q: q, page: page, filter: view, previews: if(previews, do: "on", else: "off")]
+    |> Enum.reject(&(&1 in [{:q, ""}, {:page, 1}, {:filter, "all"}, {:previews, "on"}]))
+  end
+
+  defp directory(app, q, page, view, previews) do
+    options = query(q, page, view, previews)
+    ~p"/applications/#{app.id}/conversations?#{options}"
+  end
+
+  defp span(ms) when ms >= 3_600_000,
+    do: "#{div(ms, 3_600_000)}h #{div(rem(ms, 3_600_000), 60000)}m"
+
+  defp span(ms) when ms >= 60000, do: "#{div(ms, 60000)}m #{div(rem(ms, 60000), 1000)}s"
+  defp span(ms) when ms >= 1000, do: "#{Float.round(ms / 1000, 1)}s"
+  defp span(ms), do: "#{ms} ms"
+
+  defp conversation(assigns) do
+    row = assigns.row
+
+    title =
+      row.name || row.preview ||
+        cond do
+          row.voice_requests > 0 -> "Voice conversation"
+          row.requests == 0 -> "Application activity"
+          true -> "Conversation"
+        end
+
+    params = query(assigns.q, assigns.page, assigns.view, assigns.previews)
+
+    params =
+      if assigns.view == "interruptions",
+        do: [focus: "interruptions"] ++ Keyword.delete(params, :filter),
+        else: params
+
+    params = [application_id: assigns.app.id] ++ params
+    assigns = assign(assigns, title: title, path: ~p"/sessions/#{row.id}/timeline?#{params}")
+
+    ~H"""
+    <.link id={@id} data-entry-id={@row.id} navigate={@path} class="cv-line cv-row w-full min-w-0">
+      <span class="cv-subject">
+        <span class={[
+          "cv-symbol",
+          (@row.voice_requests > 0 or @row.playback_starts > 0) && "cv-sound"
+        ]}>
+          <.icon
+            name={
+              cond do
+                @row.voice_requests > 0 or @row.playback_starts > 0 -> "hero-microphone"
+                @row.requests == 0 -> "hero-bolt"
+                true -> "hero-chat-bubble-left-right"
+              end
+            }
+            class="size-4"
+          />
+        </span>
+        <span class="min-w-0">
+          <span class="block truncate font-semibold" title={@title}>{@title}</span>
+          <span
+            :if={@row.name && @row.preview && @row.name != @row.preview}
+            class="cv-muted block truncate"
+          >
+            {@row.preview}
+          </span>
+          <span class="cv-muted block truncate" title={Enum.join(@row.routers," · ")<>" · "<>@row.id}>
+            {Enum.join(@row.routers, " · ")} · <span class="font-mono">{@row.id}</span>
+          </span>
+        </span>
+      </span>
+      <span
+        class="cv-trend"
+        title="Request completions and application events over time. Taller bars mean more activity in this conversation. Red marks failed requests."
+      >
+        <svg viewBox="0 0 120 22" width="120" height="22" aria-hidden="true">
+          <rect
+            :for={{{h, failed}, i} <- Enum.with_index(@row.bars)}
+            x={i * 5}
+            y={(22 - h) / 2}
+            width="3.5"
+            height={h}
+            rx="1.75"
+            class={
+              cond do
+                failed -> "fill-error"
+                h == 2 -> "fill-base-content/15"
+                true -> "fill-primary/65"
+              end
+            }
+          />
+        </svg>
+        <span class="cv-muted">
+          {pluralize(@row.requests, "request")} · {pluralize(@row.application_events, "event")}
+        </span>
+      </span>
+      <span class="cv-signals">
+        <span :if={@row.errors > 0} class="text-error">
+          <.icon name="hero-exclamation-circle" class="size-3.5" /> {@row.errors} failed
+        </span>
+        <span :if={@row.interruptions > 0} class="text-warning">
+          <.icon name="hero-pause-circle" class="size-3.5" /> {pluralize(
+            @row.interruptions,
+            "interruption"
+          )}
+        </span>
+        <span :if={@row.playback_starts > 0} class="text-success">
+          <.icon name="hero-play-circle" class="size-3.5" /> {pluralize(
+            @row.playback_starts,
+            "playback start"
+          )}
+        </span>
+        <span :if={@row.errors + @row.interruptions + @row.playback_starts == 0} class="cv-muted">
+          {if @row.voice_requests > 0, do: "Playback unknown", else: "—"}
+        </span>
+      </span>
+      <span class="cv-cost">
+        {if @row.cost_usd, do: format_usd(@row.cost_usd), else: "—"}
+        <span :if={@row.unpriced_requests > 0} class="cv-muted block">
+          {@row.unpriced_requests} unpriced
+        </span>
+      </span>
+      <span class="cv-time">
+        <.local_time id={"time-"<>@id} datetime={@row.last_activity} format="datetime" />
+        <span :if={@row.span > 0} class="cv-muted block">{span(@row.span)} span</span>
+      </span>
+      <.icon name="hero-chevron-right" class="cv-chevron size-4" />
+    </.link>
+    """
+  end
+
+  defp show_rows(socket, scope, ids, rows, previews) do
+    sessions = Enum.map(rows, & &1.session_id)
+
+    snippets =
+      if previews && sessions != [],
+        do: DodoRouter.Logs.SessionInsights.conversation_previews(scope, sessions, ids),
+        else: %{}
+
+    activity = if sessions != [], do: Conversations.activity(scope, sessions, ids), else: %{}
+
+    entries =
+      Enum.map(rows, fn row ->
+        Map.merge(row, %{
+          id: row.session_id,
+          preview: snippets[row.session_id],
+          bars: Map.get(activity, row.session_id, []),
+          span: DateTime.diff(row.last_activity, row.started_at, :millisecond)
+        })
+      end)
+
+    stream(socket, :conversations, entries, reset: true)
   end
 
   defp checked_map(m) when is_map(m), do: m
@@ -189,19 +378,28 @@ defmodule DodoRouterWeb.ApplicationLive do
               </.link>
             </div>
             <p class="text-base-content/70">
-              Group the routers behind a product to see its conversations, experiments and costs together.
+              {if @destination == %{},
+                do:
+                  "Group the routes behind a product to see its conversations, experiments and costs together.",
+                else: "Choose an application to continue."}
             </p>
             <div :if={@app_count == 0} class="rounded-2xl bg-base-100 p-8">
               <h2 class="text-xl font-semibold">Start with a product you’re building</h2>
               <p class="mt-2 max-w-xl">
-                For a voice assistant, choose the routers that handle conversation, writing and narration. Keep using the same keys and endpoints.
+                For a voice assistant, choose the routes that handle conversation, writing and narration. Keep using the same keys and endpoints.
               </p>
             </div>
             <div id="applications" phx-update="stream" class="grid gap-4 sm:grid-cols-2">
               <.link
                 :for={{id, item} <- @streams.apps}
                 id={id}
-                navigate={~p"/applications/#{item.id}"}
+                navigate={
+                  DodoRouterWeb.ApplicationPath.destination(
+                    item,
+                    @destination,
+                    @destination["destination"]
+                  )
+                }
                 class="card bg-base-100 border border-base-300 p-6 hover:border-primary flex-row items-center justify-between gap-4"
               >
                 <span class="font-semibold text-lg break-all">{item.name}</span>
@@ -226,9 +424,16 @@ defmodule DodoRouterWeb.ApplicationLive do
                 maxlength="80"
                 placeholder="Walkbot"
               />
-              <p class="font-semibold">Which routers serve this application?</p>
+              <.link
+                :if={@app}
+                navigate={~p"/applications/#{@app.id}/keys"}
+                class="btn btn-sm btn-outline"
+              >
+                Application keys
+              </.link>
+              <p class="font-semibold">Which routes serve this application?</p>
               <p class="text-sm text-base-content/70">
-                Includes all past and future traffic on selected routers. Shared routers count in each application. Membership never changes production routing.
+                Includes past and future traffic on these routes. Keys for all routes will gain access to any route you add. Removing a route stops application keys from using it.
               </p>
               <div id="application-options" phx-update="stream" class="grid sm:grid-cols-2 gap-3">
                 <div
@@ -250,7 +455,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                 </div>
               </div>
               <p :if={@available == 0}>
-                Save the application first, then create a router and add it here.
+                Save your application to set up its first route.
               </p>
               <p :if={@error} role="alert" class="alert alert-error">{@error}</p>
               <button class="btn btn-primary" type="submit">Save application</button>
@@ -259,9 +464,9 @@ defmodule DodoRouterWeb.ApplicationLive do
               :if={@app}
               class="btn btn-ghost text-error"
               phx-click="remove"
-              data-confirm="Remove this application grouping? All routers, keys, experiments and logs will remain."
+              data-confirm="Delete this application, its keys and saved collections? Clients using its URL or keys will stop working. Routes, legacy keys, experiments and logs will remain."
             >
-              Remove application
+              Delete application
             </button>
           <% true -> %>
             <div class="flex flex-wrap justify-between items-center gap-3">
@@ -318,14 +523,45 @@ defmodule DodoRouterWeb.ApplicationLive do
               >
                 <.icon name="hero-bookmark" class="size-4" /> Saved collections
               </.link>
+              <.link
+                :if={@live_action in [:overview, :costs] && @ids != []}
+                navigate={~p"/applications/#{@app.id}/costs/details?router_id=all"}
+                class="btn btn-sm btn-outline"
+              >
+                {if @live_action == :costs, do: "Route performance", else: "Route health"}
+              </.link>
+              <DodoRouterWeb.ReplayLab.lab :if={@live_action == :conversations} />
+              <.link
+                :if={@live_action == :conversations}
+                navigate={~p"/logs?#{[application_id: @app.id]}"}
+                class="btn btn-sm btn-outline"
+              >
+                Search requests
+              </.link>
+              <.link
+                :if={@live_action == :routing}
+                navigate={~p"/routers/new?#{[application_id: @app.id]}"}
+                class="btn btn-sm btn-primary"
+              >
+                Add route
+              </.link>
+              <.link
+                :if={@live_action == :routing}
+                navigate={~p"/applications/#{@app.id}/keys"}
+                class="btn btn-sm btn-outline"
+              >
+                Application keys
+              </.link>
             </div>
             <%= if @ids==[] do %>
               <div class="bg-base-100 rounded-xl p-6 space-y-4">
-                <h2 class="text-xl font-semibold">Connect your first router</h2>
+                <h2 class="text-xl font-semibold">Connect your first route</h2>
                 <.link navigate={~p"/applications/#{@app.id}/edit"} class="btn btn-primary">
-                  Choose existing routers
+                  Choose existing routes
                 </.link>
-                <.link navigate={~p"/routers/new"} class="btn btn-ghost">Create a router</.link>
+                <.link navigate={~p"/setup?#{[application_id: @app.id]}"} class="btn btn-ghost">
+                  Set up a route
+                </.link>
               </div>
             <% else %>
               <DodoRouterWeb.ExperimentGoals.chooser
@@ -339,7 +575,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                 </code>
                 <p class="text-sm">
                   Send <code>X-Dodo-Route</code>
-                  with the route slug below and authenticate with that route’s own key. Existing router URLs still work.
+                  with the route slug below and authenticate with an application key. Existing route keys still work.
                 </p>
               </div>
               <div
@@ -349,8 +585,11 @@ defmodule DodoRouterWeb.ApplicationLive do
                 <span>
                   {@usage.errors} of {@usage.requests} requests failed in the last 24 hours.
                 </span>
-                <.link navigate={~p"/dashboard?router_id=all#incidents"} class="link text-sm">
-                  Review workspace incidents
+                <.link
+                  navigate={~p"/logs?#{[application_id: @app.id, status: "error", range: "24h"]}"}
+                  class="link text-sm"
+                >
+                  Review failed requests
                 </.link>
               </div>
               <div :if={@live_action in [:overview, :costs]} class="space-y-2">
@@ -416,7 +655,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                   <% else %>
                     <h2 class="text-2xl font-semibold">No eligible writing requests yet</h2>
                     <p class="text-slate-300">
-                      Send a text request with prompt capture enabled on a connected router. Voice-only sessions remain available in Conversations.
+                      Send a text request with prompt capture enabled on a connected route. Voice-only sessions remain available in Conversations.
                     </p>
                     <.link
                       id="compare-application"
@@ -428,26 +667,21 @@ defmodule DodoRouterWeb.ApplicationLive do
                   <% end %>
                 </.async_result>
               </div>
-              <div :if={@live_action == :experiments}>
-                <h2 class="text-lg font-semibold">Recent experiments</h2>
-                <p :if={@study_count == 0}>No comparisons yet for these routers.</p>
-                <div id="app-studies" phx-update="stream">
-                  <.link
-                    :for={{dom, s} <- @streams.studies}
-                    id={dom}
-                    navigate={~p"/experiments/pipelines/#{s.id}?#{[application_id: @app.id]}"}
-                    class="flex justify-between gap-3 py-4 border-b border-base-300 hover:text-primary"
-                  >
-                    <span>{s.name}</span><span>{s.status}</span>
-                  </.link>
-                </div>
-              </div>
+              <DodoRouterWeb.ExperimentHistory.history
+                :if={@live_action == :experiments}
+                app={@app}
+                history={@streams.history}
+                page={@history_page}
+                more={@history_more}
+              />
               <div
                 :if={@live_action in [:overview, :conversations]}
                 class="bg-base-100 rounded-xl p-5"
               >
                 <div class="flex flex-wrap gap-3 items-center justify-between">
-                  <h2 class="text-lg font-semibold">Recent conversations</h2>
+                  <h2 class="text-lg font-semibold">
+                    {if @view == "captures", do: "Captures", else: "Recent conversations"}
+                  </h2>
                   <.link
                     :if={@live_action == :overview}
                     navigate={~p"/applications/#{@app.id}/conversations"}
@@ -464,37 +698,105 @@ defmodule DodoRouterWeb.ApplicationLive do
                   >
                     <.input
                       field={@search[:q]}
-                      placeholder="Name, router or session ID"
+                      placeholder={
+                        if @view == "captures",
+                          do: "Name, route or capture ID",
+                          else: "Name, route or session ID"
+                      }
                       aria-label="Search conversations"
                     />
                     <button class="btn">Find</button>
                   </.form>
                 </div>
-                <div id="app-conversations" phx-update="stream">
+                <div :if={@live_action == :conversations} class="flex flex-wrap gap-2 py-3">
+                  <.link
+                    :for={
+                      {key, label} <- [
+                        {"all", "All"},
+                        {"errors", "Errors"},
+                        {"interruptions", "Interruptions"},
+                        {"playback", "Playback"},
+                        {"multiple_routers", "Multiple routes"},
+                        {"captures", "Captures"}
+                      ]
+                    }
+                    id={"view-"<>key}
+                    class={[
+                      "btn btn-sm",
+                      if(@view == key, do: "bg-base-content text-base-100", else: "btn-ghost")
+                    ]}
+                    patch={directory(@app, @q, 1, key, @previews)}
+                  >
+                    {label}
+                  </.link>
+                  <.link
+                    :if={@view != "captures"}
+                    id="toggle-excerpts"
+                    class="btn btn-sm btn-ghost ml-auto"
+                    patch={directory(@app, @q, @page, @view, !@previews)}
+                  >
+                    {if @previews, do: "Hide previews", else: "Show previews"}
+                  </.link>
+                </div>
+                <div
+                  :if={@live_action == :conversations}
+                  class="flex gap-3 items-center text-xs text-base-content/65"
+                >
+                  <details id="investigation-help">
+                    <summary class="cursor-pointer">Keyboard shortcuts</summary>
+                    J / K select a row · Enter opens · C copies its ID · F searches
+                  </details>
+                  <span id="request-copy-result"></span>
+                </div>
+                <div :if={@view == "captures"}>
+                  <div class="flex flex-wrap gap-2 my-3">
+                    <.link
+                      :for={r <- @app.routers}
+                      navigate={~p"/routers/#{r.id}/recordings?#{[application_id: @app.id]}"}
+                      class="btn btn-sm"
+                    >
+                      Capture on {r.name}
+                    </.link>
+                  </div>
+                  <div id="app-captures" phx-update="stream">
+                    <p id="no-captures" class="hidden only:block py-4">No matching captures.</p>
+                    <.link
+                      :for={{dom, row} <- @streams.captures}
+                      data-entry-id={row.id}
+                      id={dom}
+                      navigate={
+                        ~p"/routers/#{row.router_id}/recordings/#{row.id}?#{[application_id: @app.id]}"
+                      }
+                      class="flex flex-wrap gap-3 py-3 border-b border-base-300"
+                    >
+                      <span class="grow">{row.name || row.id}</span>{row.router} · {row.status}
+                      <.local_time id={dom<>"-time"} datetime={row.at} format="datetime" />
+                    </.link>
+                  </div>
+                </div>
+                <div
+                  :if={@view != "captures"}
+                  id="app-conversations"
+                  class="cv-directory"
+                  phx-update="stream"
+                >
                   <div id="app-empty" class="hidden only:block py-4">
                     No matching conversations. Send a shared session ID to group related calls.
                   </div>
                   <div
                     :for={{dom, c} <- @streams.conversations}
                     id={dom}
-                    class="flex flex-wrap items-center gap-3 py-4 border-b border-base-300 last:border-0"
+                    class="flex flex-wrap items-center justify-end gap-2 pb-3 border-b border-base-300 last:border-0"
                   >
-                    <.link
-                      navigate={~p"/sessions/#{c.session_id}/timeline?#{[application_id: @app.id]}"}
-                      class="flex-1 min-w-40 hover:text-primary"
-                    >
-                      <p class="font-semibold truncate">{c.name || c.session_id}</p>
-                      <p class="text-sm opacity-70">
-                        {Enum.join(c.routers, " · ")} · {c.requests} {if c.requests == 1,
-                          do: "request",
-                          else: "requests"} ·
-                        <.local_time id={dom<>"-time"} datetime={c.last_activity} format="datetime" />
-                      </p>
-                    </.link>
-                    <span class="text-sm tabular-nums">
-                      {cost(c.cost_usd)}{if c.unpriced_requests > 0,
-                        do: " · #{c.unpriced_requests} unpriced"}
-                    </span>
+                    <.conversation
+                      id={dom<>"-row"}
+                      row={c}
+                      app={@app}
+                      q={@q}
+                      page={@page}
+                      view={@view}
+                      previews={@previews}
+                    />
                     <.link
                       navigate={~p"/applications/#{@app.id}/flow?#{[session_id: c.session_id]}"}
                       class="btn btn-ghost btn-sm"
@@ -504,25 +806,25 @@ defmodule DodoRouterWeb.ApplicationLive do
                     <.link
                       :if={c.requests > 0}
                       navigate={
-                        ~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id, session_id: c.session_id]}"
+                        ~p"/sessions/#{c.session_id}/timeline?#{[application_id: @app.id]}" <> "#try-change"
                       }
                       class="btn btn-ghost btn-sm text-primary"
                     >
-                      Compare
+                      Try a change
                     </.link>
                   </div>
                 </div>
                 <div :if={@live_action == :conversations} class="flex gap-3">
                   <.link
                     :if={@page > 1}
-                    patch={~p"/applications/#{@app.id}/conversations?#{[q: @q, page: @page - 1]}"}
+                    patch={directory(@app, @q, @page - 1, @view, @previews)}
                     class="btn btn-sm"
                   >
                     Newer
                   </.link>
                   <.link
                     :if={@more}
-                    patch={~p"/applications/#{@app.id}/conversations?#{[q: @q, page: @page + 1]}"}
+                    patch={directory(@app, @q, @page + 1, @view, @previews)}
                     class="btn btn-sm"
                   >
                     Older
@@ -534,13 +836,13 @@ defmodule DodoRouterWeb.ApplicationLive do
                 class="bg-base-100 rounded-xl p-5"
               >
                 <h2 class="text-lg font-semibold">
-                  {if @live_action == :costs, do: "Cost by router · Last 24 hours", else: "Routing"}
+                  {if @live_action == :costs, do: "Cost by route · Last 24 hours", else: "Routing"}
                 </h2>
                 <p class="text-sm text-base-content/60">
                   {if @live_action == :costs,
                     do:
                       "Shared traffic counts in each application. Unpriced requests are excluded from the estimate.",
-                    else: "Changes to shared routers affect all applications using them."}
+                    else: "Changes to shared routes affect all applications using them."}
                 </p>
                 <div id="app-routes" phx-update="stream">
                   <div
@@ -550,12 +852,22 @@ defmodule DodoRouterWeb.ApplicationLive do
                   >
                     <.link
                       id={"app-route-"<>r.id}
-                      navigate={~p"/routers/#{r.id}"}
-                      class="hover:text-primary"
+                      navigate={
+                        if @live_action == :costs,
+                          do: ~p"/applications/#{@app.id}/costs/details?router_id=#{r.id}",
+                          else: ~p"/routers/#{r.id}?#{[application_id: @app.id]}"
+                      }
+                      class="hover:text-primary grow min-w-0"
                     >
                       <p class="font-semibold">{r.name}</p>
                       <p class="text-sm break-all">
-                        {r.slug} · {Enum.map_join(r.routing_steps, " → ", & &1.model)}
+                        {r.slug}
+                        <span :if={r.routing_steps != []} class="text-base-content/65">
+                          · {hd(r.routing_steps).model}
+                          <span :if={length(r.routing_steps) > 1}>
+                            · {pluralize(length(r.routing_steps) - 1, "fallback")}
+                          </span>
+                        </span>
                       </p>
                       <p :if={others(@members, r.id, @app) != ""} class="text-xs opacity-75">
                         Also in {others(@members, r.id, @app)}
@@ -571,14 +883,14 @@ defmodule DodoRouterWeb.ApplicationLive do
                     </div>
                     <.link
                       :if={@live_action == :routing}
-                      navigate={~p"/playground?#{[router_id: r.id]}"}
+                      navigate={~p"/playground?#{[router_id: r.id, application_id: @app.id]}"}
                       class="btn btn-ghost btn-sm"
                     >
                       Try it
                     </.link>
                     <.link
                       :if={@live_action != :costs}
-                      navigate={~p"/routers/#{r.id}" <> "#routing-chain-container"}
+                      navigate={~p"/routers/#{r.id}?#{[application_id: @app.id]}" <> "#routing-chain-container"}
                       class="btn btn-sm btn-ghost"
                     >
                       Review routing →

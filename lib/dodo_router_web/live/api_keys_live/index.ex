@@ -12,7 +12,7 @@ defmodule DodoRouterWeb.ApiKeysLive.Index do
 
     {:ok,
      socket
-     |> assign(:page_title, "Router keys")
+     |> assign(:page_title, "Legacy route keys")
      |> assign(:base_url, DodoRouterWeb.Endpoint.url())
      |> assign(:router_usage, Logs.usage_summary_for_routers(Enum.map(routers, & &1.id)))
      |> assign(:new_key, nil)
@@ -89,9 +89,9 @@ defmodule DodoRouterWeb.ApiKeysLive.Index do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="max-w-3xl">
         <div class="mb-8">
-          <h1 class="text-2xl font-bold text-base-content">Router keys</h1>
+          <h1 class="text-2xl font-bold text-base-content">Legacy route keys</h1>
           <p class="text-base-content/50 text-sm mt-1">
-            Your app uses a router API key to call DodoRouter. Give each client its own key. Add and revoke keys independently for each router.
+            These keys work on a single route. For new clients, open Routing → Application keys and select the routes the client needs.
           </p>
         </div>
 

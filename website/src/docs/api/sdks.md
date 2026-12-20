@@ -131,6 +131,6 @@ node messages.mjs
 
 ## Verify the result
 
-Each script prints the model that answered on the first line and the assistant's text below it, typically `pong`. To see which steps the router tried, open **Logs** in the dashboard, select the request, and open **Trace**. [Read a request trace](/docs/quickstart/#inspect-this-request).
+Each script prints the model that answered on the first line and the assistant's text below it, typically `pong`. To see which steps the router tried, open **Conversations → Search requests** in the dashboard, select the request, and open **Trace**. [Read a request trace](/docs/quickstart/#inspect-this-request).
 
 The OpenAI clients above can also call `client.responses.create` with a text `input` and read `output_text`. [Responses API](/docs/api/responses/).
