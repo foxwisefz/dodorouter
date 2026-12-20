@@ -18,6 +18,9 @@ defmodule DodoRouterWeb.ExperimentHistory do
 
     ids = Enum.map(app.routers, & &1.id)
 
+    pending =
+      if page == 1, do: DodoRouter.Applications.ExperimentHistory.pending(scope, ids), else: []
+
     rows =
       DodoRouter.Applications.ExperimentHistory.list(scope, ids, (page - 1) * @size, @size + 1)
 
@@ -38,7 +41,25 @@ defmodule DodoRouterWeb.ExperimentHistory do
           end
 
         summary =
-          if row.result, do: DodoRouterWeb.ExperimentLive.highlight(row).summary, else: row.state
+          cond do
+            row.result ->
+              DodoRouterWeb.ExperimentLive.highlight(row).summary
+
+            row.progress && row.progress.ready == 0 ->
+              "No complete pairs"
+
+            row.progress && row.progress.ready > row.progress.reviewed ->
+              "#{row.progress.reviewed} of #{row.progress.ready} reviewed"
+
+            row.progress && row.progress.ready < row.progress.total ->
+              "Review finished · Partial results"
+
+            row.progress ->
+              "Review finished"
+
+            true ->
+              row.state
+          end
 
         %{
           id: row.kind <> "-" <> row.id,
@@ -51,8 +72,47 @@ defmodule DodoRouterWeb.ExperimentHistory do
       end)
 
     socket
-    |> assign(history_page: page, history_more: length(rows) > @size)
+    |> assign(pending?: pending != [], history_page: page, history_more: length(rows) > @size)
+    |> stream(:pending_reviews, pending, reset: true)
     |> stream(:history, entries, reset: true)
+  end
+
+  def queue(assigns) do
+    ~H"""
+    <section class="rounded-2xl bg-base-100 border border-base-300 p-5" id="review-queue">
+      <h2 class="text-lg font-semibold tracking-tight">Ready for blind review</h2>
+      <div id="pending-reviews" phx-update="stream" class="divide-y divide-base-300">
+        <div :for={{dom, s} <- @pending} id={dom}>
+          <.link
+            id={"resume-#{s.id}"}
+            navigate={~p"/experiments/pipelines/#{s.id}?application_id=#{@app.id}"}
+            class="flex items-center flex-wrap gap-4 pt-4 pb-2 group"
+          >
+            <span class="size-10 rounded-full bg-primary/10 text-primary grid place-items-center">
+              <.icon name="hero-eye-slash" class="size-5" />
+            </span>
+            <div class="grow">
+              <strong>{s.reviewed} of {s.ready} reviewed</strong>
+              <span :if={s.total > s.ready} class="text-sm"> ·  {s.total - s.ready} incomplete</span>
+              <p class="text-xs text-base-content/65">
+                <.local_time id={dom <> "-time"} datetime={s.at} format="datetime" />
+              </p>
+            </div>
+            <progress
+              class="progress progress-primary w-32"
+              aria-label="Reviewed scenarios"
+              max={s.ready}
+              value={s.reviewed}
+            >
+            </progress>
+            <span class="font-semibold text-sm text-primary group-hover:underline">
+              {if s.reviewed > 0, do: "Continue review", else: "Start review"} →
+            </span>
+          </.link>
+        </div>
+      </div>
+    </section>
+    """
   end
 
   def history(assigns) do
@@ -77,7 +137,7 @@ defmodule DodoRouterWeb.ExperimentHistory do
               {s.label} · <.local_time id={dom <> "-date"} datetime={s.at} format="datetime" />
             </p>
           </div>
-          <span class="text-sm capitalize tabular-nums">{s.summary}</span>
+          <span class="text-sm text-right tabular-nums">{s.summary}</span>
           <.icon name="hero-chevron-right" class="size-4 opacity-50 group-hover:opacity-100" />
         </.link>
       </div>

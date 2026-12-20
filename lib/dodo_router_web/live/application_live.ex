@@ -48,7 +48,7 @@ defmodule DodoRouterWeb.ApplicationLive do
         if socket.assigns.live_action in [:overview, :experiments] and ids != [] do
           assign_async(socket, :opportunity, fn ->
             with {:ok, paths} <- DodoRouter.Pipelines.Experiences.discover(scope, ids, %{}) do
-              {:ok, %{opportunity: opportunity(List.first(paths))}}
+              {:ok, %{opportunity: opportunity(paths)}}
             end
           end)
         else
@@ -59,12 +59,38 @@ defmodule DodoRouterWeb.ApplicationLive do
     end
   end
 
-  defp opportunity(nil), do: nil
+  defp opportunity([]), do: nil
 
-  defp opportunity(path) do
+  defp opportunity(paths) do
+    path =
+      Enum.find(paths, hd(paths), fn p ->
+        Enum.any?(p["suggestions"], &(&1["goal"] == "model"))
+      end)
+
+    suggestions =
+      for p <- paths,
+          s <- p["suggestions"],
+          s["goal"] in ~w(speed model cost),
+          do: %{
+            goal: s["goal"],
+            id: p["id"],
+            route: p["router"],
+            model: p["model"],
+            candidate: s["model"],
+            reason: s["reason"],
+            effort: p["reasoning_effort"],
+            next_effort: s["reasoning_effort"],
+            speech: get_in(p, ["speech", "model"]),
+            count: length(p["cases"])
+          }
+
     alternative = Enum.find(path["suggestions"], &(&1["goal"] == "model"))
 
     %{
+      options:
+        suggestions
+        |> Enum.uniq_by(& &1.goal)
+        |> Enum.uniq_by(&{&1.id, &1.candidate, &1.next_effort}),
       model: path["model"],
       router: path["router"],
       id: path["id"],
@@ -688,9 +714,15 @@ defmodule DodoRouterWeb.ApplicationLive do
               requests={@streams.affected}
             />
             <%= if @ids != [] and is_nil(@incident) do %>
-              <DodoRouterWeb.ExperimentGoals.chooser
-                :if={@live_action == :experiments}
-                application_id={@app.id}
+              <DodoRouterWeb.ExperimentHistory.queue
+                :if={@live_action == :experiments && @pending?}
+                app={@app}
+                pending={@streams.pending_reviews}
+              />
+              <DodoRouterWeb.ExperimentGoals.recommendations
+                :if={@live_action == :experiments && @history_page == 1}
+                app={@app}
+                opportunity={@opportunity}
               />
               <div :if={@live_action == :routing} class="rounded-xl bg-base-100 p-5 space-y-2">
                 <h2 class="font-semibold">One application URL</h2>
@@ -728,61 +760,10 @@ defmodule DodoRouterWeb.ApplicationLive do
                   </div>
                 </div>
               </div>
-              <div
-                :if={@live_action == :experiments}
-                class="rounded-2xl bg-slate-900 text-white p-7 space-y-3"
-              >
-                <.async_result :let={path} assign={@opportunity}>
-                  <:loading>Looking for recent examples…</:loading>
-                  <:failed>
-                    Recent examples unavailable.
-                    <.link
-                      class="link"
-                      navigate={~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id]}"}
-                    >
-                      Open comparison
-                    </.link>
-                  </:failed>
-                  <%= if path do %>
-                    <p class="text-sm text-emerald-200 break-all">
-                      {path.router} · {path.count} recent {if path.count == 1,
-                        do: "example",
-                        else: "examples"}
-                    </p>
-                    <h2 class="text-2xl font-semibold tracking-tight break-words">
-                      {if path.candidate,
-                        do: "Would #{path.candidate} work better than #{path.model}?",
-                        else: "How does #{path.model} compare?"}
-                    </h2>
-                    <p class="text-slate-300 max-w-xl">
-                      {if path.speech,
-                        do: "Keep #{path.speech} and the recorded voice settings fixed.",
-                        else: "No linked narration. Compare text or choose a test voice."} Review the examples and price before you run.
-                    </p>
-                    <.link
-                      id="compare-application"
-                      navigate={
-                        ~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id, path: path.id]}"
-                      }
-                      class="btn bg-emerald-200 text-slate-900 border-none"
-                    >
-                      Compare experiences <.icon name="hero-arrow-right" class="size-4" />
-                    </.link>
-                  <% else %>
-                    <h2 class="text-2xl font-semibold">No eligible writing requests yet</h2>
-                    <p class="text-slate-300">
-                      Send a text request with prompt capture enabled on a connected route. Voice-only sessions remain available in Conversations.
-                    </p>
-                    <.link
-                      id="compare-application"
-                      navigate={~p"/experiments/pipelines/from-traffic?#{[application_id: @app.id]}"}
-                      class="btn"
-                    >
-                      Find traffic
-                    </.link>
-                  <% end %>
-                </.async_result>
-              </div>
+              <DodoRouterWeb.ExperimentGoals.chooser
+                :if={@live_action == :experiments && @history_page == 1}
+                application_id={@app.id}
+              />
               <DodoRouterWeb.ExperimentHistory.history
                 :if={@live_action == :experiments}
                 app={@app}

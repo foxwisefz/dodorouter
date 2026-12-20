@@ -241,6 +241,13 @@ defmodule DodoRouterWeb.InvestigationComponents do
               Conversation →
             </.link>
             <.link
+              :if={r.session_id}
+              class="btn btn-sm"
+              navigate={~p"/sessions/#{r.session_id}/timeline?#{Map.merge(@params, %{application_id: @app.id, request_id: r.id})}" <> "#try-change"}
+            >
+              Try a change
+            </.link>
+            <.link
               class="btn btn-sm"
               navigate={
                 ~p"/logs/#{r.id}?#{[application_id: @app.id, tab: "trace", return_to: incident_path(@app, @params)]}"

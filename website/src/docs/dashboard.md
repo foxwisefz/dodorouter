@@ -155,6 +155,12 @@ If a session's cache use changes, open the first diverging request and check **C
 
 ## Comparing experiences
 
+**Experiments → Changes worth testing** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
+
+From **Overview → Investigate**, choose **Try a change** on a linked request to open the conversation’s replay options. Choose a voice trial there or compare the writing and speech requests from that conversation. A failed request alone may have no replayable writing example.
+
+**Ready for blind review** surfaces up to three recent unfinished reviews, even when newer experiments have pushed them off the first history page. A scenario is eligible when every sample has completed with audio or text. History includes running experiments, drafts, finished reviews, scored comparisons and replays. Reopen a comparison to continue voting or reveal the results.
+
 Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
 
 Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.

@@ -114,6 +114,16 @@ defmodule DodoRouterWeb.PipelineLiveTest do
 
     scope = DodoRouter.Accounts.Scope.for_user(user)
     {:ok, app} = DodoRouter.Applications.save(scope, nil, "Story app", [router.id])
+    {:ok, home, _} = live(conn, ~p"/applications/#{app.id}/experiments")
+    render_async(home, 5000)
+    assert has_element?(home, "#suggest-model[href*='path='][href*='goal=model']", "studio-new")
+    assert has_element?(home, "#experiment-discovery", "2 examples")
+
+    {:ok, recommended, _} =
+      home |> element("#suggest-model") |> render_click() |> follow_redirect(conn)
+
+    render_async(recommended, 5000)
+    assert has_element?(recommended, "#experience-path", "studio-control")
     {:ok, overview, _} = live(conn, ~p"/applications/#{app.id}")
     render_async(overview, 5000)
     assert render(overview) =~ "Would studio-new work better than studio-control?"

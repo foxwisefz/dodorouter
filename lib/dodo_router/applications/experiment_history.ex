@@ -3,6 +3,57 @@ defmodule DodoRouter.Applications.ExperimentHistory do
   import Ecto.Query
   alias DodoRouter.{Logs.Evaluation, Logs.RequestLog, Pipelines, Repo, Traces.Experiment}
 
+  # Count complete scenarios instead of individual samples. A preference is
+  # written to every run in a single transaction, including a tied vote.
+  defp progress(scope, ids) do
+    scenarios =
+      from e in Pipelines.owned(scope, ids),
+        join: r in Pipelines.Run,
+        on: r.experiment_id == e.id,
+        where:
+          e.status in ["completed", "failed"] and
+            fragment("cardinality(?) > 0", e.source_router_ids),
+        group_by: [e.id, e.inserted_at, r.scenario],
+        select: %{
+          id: e.id,
+          at: e.inserted_at,
+          ready:
+            count() >= 2 and
+              count() ==
+                filter(
+                  count(),
+                  r.status == "completed" and
+                    (not is_nil(r.wav) or
+                       fragment(
+                         "(?[cardinality(?)] ->> 'output') ~ '[^[:space:]]'",
+                         r.stages,
+                         r.stages
+                       ))
+                ),
+          voted:
+            fragment("bool_and(to_jsonb(?) @> '[{\"source\":\"preference\"}]'::jsonb)", r.ratings)
+        }
+
+    from s in subquery(scenarios),
+      group_by: [s.id, s.at],
+      select: %{
+        id: s.id,
+        at: s.at,
+        total: count(),
+        ready: filter(count(), s.ready),
+        reviewed: filter(count(), s.ready and s.voted)
+      }
+  end
+
+  def pending(scope, ids) do
+    from(p in subquery(progress(scope, ids)),
+      where: p.ready > p.reviewed,
+      order_by: [desc: p.at, desc: p.id],
+      limit: 3
+    )
+    |> Repo.all()
+  end
+
   def list(scope, ids, offset, limit) do
     comparisons =
       from e in Pipelines.owned(scope, ids),
@@ -65,6 +116,17 @@ defmodule DodoRouter.Applications.ExperimentHistory do
             )
           )
 
-    Enum.map(rows, fn row -> Map.put(row, :result, results[row.id]) end)
+    studies = for %{kind: "comparison", id: id} <- rows, do: id
+
+    counts =
+      if studies == [],
+        do: %{},
+        else:
+          Repo.all(from p in subquery(progress(scope, ids)), where: p.id in ^studies)
+          |> Map.new(&{&1.id, &1})
+
+    Enum.map(rows, fn row ->
+      Map.merge(row, %{result: results[row.id], progress: counts[row.id]})
+    end)
   end
 end
