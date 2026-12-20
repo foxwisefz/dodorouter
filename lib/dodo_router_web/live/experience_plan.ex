@@ -12,8 +12,9 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
     state = %{
       paths: nil,
+      preferred: params["path"],
       voices: [],
-      filters: filters,
+      filters: Map.merge(filters, socket.assigns.app_params),
       routers: Enum.map(routers, &{&1.slug, &1.id}),
       keys: Map.new(keys, &{&1.id, &1.label}),
       providers: Map.new(keys, &{&1.id, &1.provider_slug}),
@@ -37,7 +38,20 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
   def loaded(socket, {:ok, {:ok, paths, voices}}) do
     plan = %{socket.assigns.planner | paths: paths, voices: voices}
-    assign(socket, :planner, choose(plan, List.first(paths)))
+
+    selected =
+      if plan.preferred,
+        do: Enum.find(paths, &(&1["id"] == plan.preferred)),
+        else: List.first(paths)
+
+    if plan.preferred && !selected do
+      unavailable(
+        socket,
+        "That example is no longer available. Use Find traffic to choose again."
+      )
+    else
+      assign(socket, :planner, choose(plan, selected))
+    end
   end
 
   def loaded(socket, {:ok, {:error, msg}}), do: unavailable(socket, msg)
@@ -251,7 +265,11 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@path["router"]}
                 </strong>
-                <small>{length(@path["cases"])} recent {if length(@path["cases"])==1, do: "example",else: "examples"}</small>
+                <small>
+                  {length(@path["cases"])} recent {if length(@path["cases"]) == 1,
+                    do: "example",
+                    else: "examples"}
+                </small>
               </div>
               <.icon name="hero-arrow-right" class="size-5 opacity-40" />
               <div>
@@ -259,7 +277,11 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@path["model"]}
                 </strong>
-                <small>Writing · {@path["reasoning_effort"] || "Default"} reasoning · {@plan.keys[@path["provider_key_id"]]}</small>
+                <small>
+                  Writing · {@path["reasoning_effort"] || "Default"} reasoning · {@plan.keys[
+                    @path["provider_key_id"]
+                  ]}
+                </small>
               </div>
               <.icon name="hero-arrow-right" class="size-5 opacity-40" />
               <div :if={@speech}>
@@ -267,7 +289,9 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@speech["model"]}
                 </strong>
-                <small>{@speech["router"]} · Voice {@speech["voice"]} · {@speech["connection"]}</small>
+                <small>
+                  {@speech["router"]} · Voice {@speech["voice"]} · {@speech["connection"]}
+                </small>
               </div>
               <div :if={!@speech}>
                 <.icon name="hero-document-text" class="size-5 text-primary" />

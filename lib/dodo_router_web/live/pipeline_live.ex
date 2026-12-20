@@ -1,6 +1,6 @@
 defmodule DodoRouterWeb.PipelineLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Pipelines, Providers, Routers}
+  alias DodoRouter.{Pipelines, Providers}
 
   alias DodoRouterWeb.{TrafficStudy, ExperiencePlan, ExperienceReview}
 
@@ -8,7 +8,25 @@ defmodule DodoRouterWeb.PipelineLive do
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
-    routers = Routers.list_routers(scope.user)
+
+    case DodoRouter.Applications.resolve(scope, params) do
+      :error ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> redirect(to: ~p"/applications")}
+
+      {:ok, app, routers} ->
+        open(
+          assign(socket, client_app: app, app_params: DodoRouter.Applications.params(app)),
+          params,
+          routers
+        )
+    end
+  end
+
+  defp open(socket, params, routers) do
+    scope = socket.assigns.current_scope
     ids = Enum.map(routers, & &1.id)
 
     socket =
@@ -144,7 +162,11 @@ defmodule DodoRouterWeb.PipelineLive do
     filters =
       params |> Map.take(~w(router_id session_id)) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
 
-    {:noreply, push_navigate(socket, to: ~p"/experiments/pipelines/from-traffic?#{filters}")}
+    {:noreply,
+     push_navigate(socket,
+       to:
+         ~p"/experiments/pipelines/from-traffic?#{Map.merge(filters, socket.assigns.app_params)}"
+     )}
   end
 
   def handle_event("plan-" <> action, payload, socket) do
@@ -261,7 +283,9 @@ defmodule DodoRouterWeb.PipelineLive do
   end
 
   defp navigate(socket, {:ok, %{id: id}}),
-    do: {:noreply, push_navigate(socket, to: ~p"/experiments/pipelines/#{id}")}
+    do:
+      {:noreply,
+       push_navigate(socket, to: ~p"/experiments/pipelines/#{id}?#{socket.assigns.app_params}")}
 
   defp navigate(socket, {:error, msg}), do: failure(socket, msg)
   defp updated(socket, {:ok, _}), do: {:noreply, socket |> assign(:error, nil) |> refresh()}
@@ -340,6 +364,14 @@ defmodule DodoRouterWeb.PipelineLive do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <main class="pipeline space-y-5">
         <.link
+          :if={@client_app}
+          navigate={~p"/applications/#{@client_app.id}/experiments"}
+          class="text-primary text-sm"
+        >
+          <.icon name="hero-arrow-left" class="size-4" /> {@client_app.name} / Experiments
+        </.link>
+        <.link
+          :if={!@client_app}
           class="inline-flex items-center gap-1 text-sm text-base-content/65 hover:text-primary"
           navigate={
             if @experiment && !@experiment["study"],
@@ -364,7 +396,7 @@ defmodule DodoRouterWeb.PipelineLive do
             <ExperiencePlan.editor plan={@planner} error={@error} />
           <% @live_action == :traffic -> %>
             <.link
-              navigate={~p"/experiments/pipelines/from-traffic"}
+              navigate={~p"/experiments/pipelines/from-traffic?#{@app_params}"}
               class="link link-primary text-sm"
             >
               Use suggested scenarios
@@ -388,10 +420,10 @@ defmodule DodoRouterWeb.PipelineLive do
             />
           <% @experiment -> %>
             <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">{@error}</p>
-            <.review exp={@experiment} reveal={@reveal} />
+            <.review app_params={@app_params} exp={@experiment} reveal={@reveal} />
           <% true -> %>
             <.link
-              navigate={~p"/experiments/pipelines/from-traffic"}
+              navigate={~p"/experiments/pipelines/from-traffic?#{@app_params}"}
               id="from-traffic"
               class="pipe-title pipe-hero transition-colors hover:border-primary"
             >
@@ -693,7 +725,9 @@ defmodule DodoRouterWeb.PipelineLive do
             :if={@study && !@working}
             id="study-reuse"
             class="btn btn-sm"
-            navigate={~p"/experiments/pipelines/from-traffic?#{[experiment_id: @exp["id"]]}"}
+            navigate={
+              ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "experiment_id", @exp["id"])}"
+            }
           >
             {if @draft, do: "Review and run draft", else: "Reuse setup"}
           </.link>
@@ -729,7 +763,7 @@ defmodule DodoRouterWeb.PipelineLive do
         <.link
           id="pipeline-copy"
           class="btn btn-sm my-3"
-          navigate={~p"/experiments/pipelines?#{[copy: @exp["id"]]}"}
+          navigate={~p"/experiments/pipelines?#{Map.put(@app_params, "copy", @exp["id"])}"}
         >
           <.icon name="hero-document-duplicate" class="size-4" />Edit a copy
         </.link>

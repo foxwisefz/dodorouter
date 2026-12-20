@@ -643,7 +643,7 @@ or response text — bodies stay behind `get_log` and its own scope.
 | Tool | Purpose | Scope |
 |---|---|---|
 | `get_guide` | This guide | — |
-| `list_routers` | Every router this token reaches | — |
+| `list_routers` | Reachable routers with their application IDs and names | — |
 | `list_logs` | Recent requests, with `evaluable` per row; the drill-down for every aggregate | `logs:read` |
 | `list_conversations` | Search shared session IDs, names and routers with `q`. Optional `filter` accepts `all`, `multiple_routers`, `errors`, `interruptions` or `playback`. Interruptions count app-reported stops, discards and cancellations. Playback counts starts. Check `unpriced_requests` alongside `cost_usd`. | `logs:read` |
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
@@ -679,6 +679,8 @@ or response text — bodies stay behind `get_log` and its own scope.
 | `retry_eval` | Re-run only the failed runs | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Tell the team what worked and what did not | — |
+
+Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 
 Found a rough edge — a missing field, a payload that blew your context, a
 warning that would have saved a run? `send_feedback` goes straight to the

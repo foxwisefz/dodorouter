@@ -51,7 +51,8 @@ defmodule DodoRouter.MCP.Tools do
     %{
       name: "list_routers",
       title: "List routers",
-      description: "Every router this token can reach. Most other tools take a router slug.",
+      description:
+        "Every reachable router with its applications (id and name). Routers can be shared. Group by application ID and pass the selected router slug to router tools.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
     },
@@ -808,10 +809,16 @@ defmodule DodoRouter.MCP.Tools do
 
   defp run("list_routers", principal, _args) do
     routers = Agents.routers_for(principal.user, principal)
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+    groups = DodoRouter.Applications.memberships(scope, Enum.map(routers, & &1.id))
 
     {:ok,
      %{
-       routers: Enum.map(routers, &%{id: &1.id, name: &1.name, slug: &1.slug}),
+       routers:
+         Enum.map(
+           routers,
+           &%{id: &1.id, name: &1.name, slug: &1.slug, applications: Map.get(groups, &1.id, [])}
+         ),
        reaches_all_routers: principal.all_routers,
        scopes: principal.scopes
      }}

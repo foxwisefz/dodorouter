@@ -9,6 +9,18 @@ order: 11
 
 Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a request. Open a router to reach its sessions, recordings, routing chain and connection examples.
 
+## Applications
+
+Open **Applications** in the header, choose **New application**, name your product and select its existing routers. For example, Walkbot can group conversation, writing and narration. This includes historical and future traffic on those routers. Endpoints, routing order, credentials, billing and agent permissions stay the same.
+
+- **Overview** shows the last 24 hours of production requests and recent conversations. When recent writing requests are eligible, the comparison card identifies the observed writer, sample count and linked narration. A suggested alternative comes from the model catalog for the same connection. It has not been tested yet. Session counts use distinct session IDs. Requests without a session still contribute to costs and errors.
+- **Conversations** groups related requests and events by exact session ID across the selected routers. Send a unique conversation ID on each participating route. Use parent or cause IDs for links and application events for playback evidence. Open a timeline, download its trace or compare the captured session.
+- **Experiments** opens [Compare experiences](/docs/pipeline-experiments/) on the selected traffic. Review the proposed inputs, connections and price before running. Experiments appear when their router and all recorded source routers belong to the application.
+- **Routing** opens the existing router controls. Any production change affects every caller of that router.
+- **Costs** shows estimated production spend by router for 24 hours and how many requests have pricing. Playground activity and replays are excluded. Conversation totals cover the displayed session and can span a longer period.
+
+Choose **Switch application** to open another product. The main dashboard and workspace navigation still cover the whole account. Use **Edit application** to change membership or remove the grouping. This preserves the routers, logs and experiments. A shared router contributes all of its traffic to every application that includes it, so adding application totals can double-count spend. Use separate routers for separate reporting.
+
 ## Dashboard
 
 Timestamps use your browser’s local time. Hover for the full date and time zone. Before the page connects, times are marked UTC. Summary durations use milliseconds below one second and seconds for longer calls. Recording latency covers all measured non-realtime calls, including requests beyond the first 100.

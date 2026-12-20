@@ -87,7 +87,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | Tool | What it does | Needs |
 |---|---|---|
 | `get_guide` | The full evaluation workflow, in prose. **An agent should read this first.** | — |
-| `list_routers` | Every router this connection reaches | — |
+| `list_routers` | Reachable routers with their application IDs and names | — |
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
 | `list_conversations` | Search shared session IDs, names and routers with `q`. Optional `filter` accepts `all`, `multiple_routers`, `errors`, `interruptions` or `playback`. Interruptions count app-reported stops, discards and cancellations. Playback counts starts. Check `unpriced_requests` alongside `cost_usd`. | `logs:read` |
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
@@ -133,6 +133,8 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `retry_eval` | Re-run only the runs that failed | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Send feedback about the agent surface to the DodoRouter team | — |
+
+Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 
 To see what one customer spent, send `X-Dodo-User-Id: customer-42` on that customer's proxy requests. Then call `get_spend` with the following arguments on a connection with `logs:read`. Include `router` if the connection reaches multiple routers.
 

@@ -1,14 +1,34 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Providers, Routers}
+  alias DodoRouter.{Providers}
   alias DodoRouter.Traces.{Experiment, Timeline, VoiceReplay}
 
   @impl true
-  def mount(%{"session_id" => id} = params, _, socket) do
+  def mount(%{"session_id" => _} = params, _, socket) do
     scope = socket.assigns.current_scope
-    routers = Routers.list_routers(scope.user)
 
-    case Timeline.fetch(scope, id) do
+    case DodoRouter.Applications.resolve(scope, params) do
+      :error ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> redirect(to: ~p"/applications")}
+
+      {:ok, app, routers} ->
+        open(
+          assign(socket, client_app: app, app_params: DodoRouter.Applications.params(app)),
+          params,
+          routers
+        )
+    end
+  end
+
+  defp open(socket, params, routers) do
+    scope = socket.assigns.current_scope
+
+    id = params["session_id"]
+
+    case Timeline.fetch(scope, id, router_ids: Enum.map(routers, & &1.id)) do
       {:error, message} ->
         {:ok, socket |> put_flash(:error, message) |> redirect(to: ~p"/conversations")}
 
@@ -45,7 +65,11 @@ defmodule DodoRouterWeb.ConversationLive do
               for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
-            directory: directory(params),
+            directory:
+              if(socket.assigns.client_app,
+                do: ~p"/applications/#{socket.assigns.client_app.id}/conversations",
+                else: directory(params)
+              ),
             heading: heading(scope, trace, params),
             router_ids: Enum.map(routers, & &1.id),
             router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
@@ -87,7 +111,7 @@ defmodule DodoRouterWeb.ConversationLive do
 
   defp heading(scope, trace, params) do
     preview =
-      if is_nil(trace.name) and params["previews"] != "off" do
+      if !params["application_id"] and is_nil(trace.name) and params["previews"] != "off" do
         DodoRouter.Logs.SessionInsights.conversation_previews(scope, [trace.session_id])[
           trace.session_id
         ]
@@ -307,7 +331,9 @@ defmodule DodoRouterWeb.ConversationLive do
   def handle_event("configure_fork", _, socket), do: {:noreply, socket}
 
   def handle_event("refresh", _, socket) do
-    case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id) do
+    case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id,
+           router_ids: socket.assigns.router_ids
+         ) do
       {:ok, t} -> {:noreply, present(socket, t)}
       _ -> {:noreply, redirect(socket, to: ~p"/conversations")}
     end
@@ -394,7 +420,8 @@ defmodule DodoRouterWeb.ConversationLive do
           id="conversation-back"
           class="inline-flex items-center gap-2 text-sm text-base-content/60 hover:text-primary"
         >
-          <.icon name="hero-arrow-left" class="size-4" /> Conversations
+          <.icon name="hero-arrow-left" class="size-4" /> {if @client_app,
+            do: @client_app.name <> " / "}Conversations
         </.link>
         <header class="flex flex-wrap items-center justify-between gap-4">
           <div class="min-w-0">
@@ -414,7 +441,7 @@ defmodule DodoRouterWeb.ConversationLive do
               New activity · Refresh
             </button>
             <.link
-              href={~p"/sessions/#{@session_id}/trace"}
+              href={~p"/sessions/#{@session_id}/trace?#{@app_params}"}
               id="export-trace"
               class="btn btn-sm btn-outline"
               download="conversation.json"
@@ -423,7 +450,9 @@ defmodule DodoRouterWeb.ConversationLive do
             </.link>
             <.link
               id="compare-session"
-              navigate={~p"/experiments/pipelines/from-traffic?#{[session_id: @session_id]}"}
+              navigate={
+                ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "session_id", @session_id)}"
+              }
               class="btn btn-sm btn-primary"
             >
               <.icon name="hero-beaker" class="size-4" /> Compare experiences

@@ -97,6 +97,18 @@ defmodule DodoRouterWeb.PipelineLiveTest do
         })
       end
 
+    scope = DodoRouter.Accounts.Scope.for_user(user)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Story app", [router.id])
+    {:ok, overview, _} = live(conn, ~p"/applications/#{app.id}")
+    render_async(overview, 5000)
+    assert render(overview) =~ "Would studio-new work better than studio-control?"
+    assert has_element?(overview, "#compare-application[href*='path=']")
+
+    {:ok, plan, _} =
+      overview |> element("#compare-application") |> render_click() |> follow_redirect(conn)
+
+    render_async(plan, 5000)
+    assert has_element?(plan, "#experience-path", "studio-control")
     {narration, _} = RoutersFixtures.router_fixture(user)
     tts = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "elevenlabs"})
 
