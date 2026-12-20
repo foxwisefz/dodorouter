@@ -20,7 +20,7 @@ Use Node.js 20+ and download [the SDK](/sdk/dodo.mjs) to `sdk/dodo.mjs` and [the
 node sdk/examples/story-experiment.mjs bedtime
 ```
 
-In **Compare timelines → Open files**, select `bedtime/comparison.json` and all four WAVs together. Start playback and switch between A and B. The example uses different tones for the fox and owl. Both sides are synthetic. The shorter wait on side B comes from changing the simulated playback buffer. The simulated listener asks where the new animal slept, and the second writer call includes that changed question.
+In the [comparison viewer](https://api.dodorouter.com/experiments?view=compare) under **Open files**, select `bedtime/comparison.json` and all four WAVs together. Start playback and switch between A and B. The example uses different tones for the fox and owl. Both sides are synthetic. The shorter wait on side B comes from changing the simulated playback buffer. The simulated listener asks where the new animal slept, and the second writer call includes that changed question.
 
 ## Try a real writer and narrator
 

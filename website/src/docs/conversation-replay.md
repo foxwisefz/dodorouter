@@ -35,9 +35,9 @@ The [MCP](/docs/agent-access/) tool `fork_session` accepts `session_id`, `log_id
 
 ## Revisit a run or test several conversations
 
-Open **Conversations → Experiments**. The most recent 25 text experiments include measurements and links to logs. Select **Preview replies** inside a saved text experiment to read up to 500 characters from each retained answer side by side. Large or unavailable log bodies have no preview. Each experiment has its own account-only URL. Names default to the model. Reopening a result never sends another request.
+Open **Experiments → History**. Saved text experiments include measurements and links to logs. Select **Preview replies** inside a saved text experiment to read up to 500 characters from each retained answer side by side. Large or unavailable log bodies have no preview. Each experiment has its own account-only URL. Names default to the model. Reopening a result never sends another request.
 
-Choose **Batch replay** and search by router, session ID or session name. Use the checkboxes to select up to ten requests total. Each search returns the latest 100 matches and keeps your previous selections. Review the selected request and conversation counts before running. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
+Choose **Experiments → New experiment → Change review method → Replay selected requests** and search by router, session ID or session name. Use the checkboxes to select up to ten requests total. Each search returns the latest 100 matches and keeps your previous selections. Review the selected request and conversation counts before running. The same model, prompt and history mode apply to each conversation. Each group validates, runs and saves separately. One rejected group does not prevent charges for others. Keep the tab open. The summary counts faster and slower requests among successful pairs with known latencies.
 
 ## Replay one Gemini Live turn
 

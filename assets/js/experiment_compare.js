@@ -12,6 +12,13 @@ const metrics = [
 
 function validTime(n) { return Number.isSafeInteger(n) && n >= 0 && n <= 86400000 }
 
+// Only the dashboard may supply recordings from different sessions and
+// authenticated clip URLs. File imports always go through pair() below.
+export function recordedPair(original,candidate) {
+  const sides = [traceData(original),traceData(candidate)]
+  return {sides, duration: Math.max(...sides.map(s => s.duration)), fork: 0}
+}
+
 export function pair(original, candidate) {
   const sides = [original,candidate].map(trace => {
     if (!trace || !Array.isArray(trace.events) || trace.events.length > 10000 ||
@@ -67,7 +74,8 @@ export class CompareAudio extends TimelineAudio {
     })
     super({
       get currentTime() { return ctx.currentTime },
-      createBufferSource: () => ctx.createBufferSource()
+      createBufferSource: () => ctx.createBufferSource(),
+      decodeAudioData: data => ctx.decodeAudioData(data)
     },clips,()=>{},failed)
     this.ctx = ctx
     this.buses = buses
@@ -76,7 +84,10 @@ export class CompareAudio extends TimelineAudio {
   select(selected) {
     this.buses.forEach((bus,i) => bus.gain.value = Number(i === selected))
   }
-  async load(event) { return this.ctx.decodeAudioData(await event.file.arrayBuffer()) }
+  async load(event) {
+    if (event.file) return this.ctx.decodeAudioData(await event.file.arrayBuffer())
+    return super.load(event)
+  }
   schedule(clip) {
     if (clip) this.context.destination = this.buses[clip.event.side]
     super.schedule(clip)
@@ -170,8 +181,7 @@ export async function walkbotBatch(files) {
   })))
 }
 
-// The experiments tabs keep the player mounted while hiding its container.
-// Retain the comparison and cursor across tabs, but never play hidden audio.
+// Retain the comparison and cursor, but never play hidden audio.
 export function observePlayer(root, stop, render, Resize = ResizeObserver) {
   const doc = root.ownerDocument
   const hide = () => { if (doc.hidden) stop() }
@@ -202,6 +212,7 @@ export async function demoPair(params) {
 
 export default {
   mounted() {
+    const recordings = this.el.dataset.recordings
     const find = selector => this.el.querySelector(selector)
     const play = find("[data-play]"), slider = find("#compare-position")
     const files = find("#compare-files"), mode = find("#compare-mode")
@@ -336,7 +347,7 @@ export default {
       try {
         const {original,candidate,wav} = await input
         if (current !== revision) return
-        const pairData = pair(original,candidate)
+        const pairData = recordings ? recordedPair(original,candidate) : pair(original,candidate)
         tracks(pairData.sides,wav,false)
         error("")
         const summary = playbackSummary(pairData.sides,pairData.fork)
@@ -344,7 +355,9 @@ export default {
         state = {...pairData,wav,summary,points}
         mode.value = "source"
         updateAudio()
-        find("[data-label]").textContent = (demo ? "Simulated example · " : "") + original.session_id
+        find("[data-label]").textContent = recordings
+          ? "A · " + original.session_id + "  /  B · " + candidate.session_id
+          : (demo ? "Simulated example · " : "") + original.session_id
         find("[data-title]").textContent = summary.title
         const simulated = state.sides[1].events.some(e=>e.name==="playback.started" && e.evidence==="simulated")
         const [a,b] = summary.starts
@@ -435,6 +448,20 @@ export default {
     slider.disabled = true
     slider.oninput = () => { stop(); seek(Number(slider.value)) }
     mode.onchange = () => { if (state) updateAudio() }
+    const release = observePlayer(this.el,stop,render)
+    this.cleanup = () => {
+      this.el.oncomparison = null
+      this.el.ondrop = this.el.ondragover = this.el.ondragleave = null
+      revision++
+      release()
+      stop()
+      context?.close()
+    }
+    if (recordings) {
+      const [original,candidate] = JSON.parse(recordings)
+      open({original,candidate,wav:[]})
+      return
+    }
     files.onchange = () => {
       if (files.files.length) open(readPair([...files.files]))
       files.value = ""
@@ -454,15 +481,6 @@ export default {
     }
     const example = () => open(demoPair(new URLSearchParams(location.search)),true)
     find("[data-example]").onclick = example
-    const release = observePlayer(this.el,stop,render)
-    this.cleanup = () => {
-      this.el.oncomparison = null
-      this.el.ondrop = this.el.ondragover = this.el.ondragleave = null
-      revision++
-      release()
-      stop()
-      context?.close()
-    }
     this.el.oncomparison = open
     example()
   },

@@ -469,6 +469,15 @@ defmodule DodoRouterWeb.ConversationLive do
               New activity · Refresh
             </button>
             <.link
+              id="compare-conversations"
+              navigate={
+                ~p"/experiments?#{Map.merge(@app_params, %{"view" => "compare", "session_id" => @session_id})}"
+              }
+              class="btn btn-sm btn-ghost"
+            >
+              <.icon name="hero-arrows-right-left" class="size-4" /> Compare conversations
+            </.link>
+            <.link
               href={~p"/sessions/#{@session_id}/trace?#{@app_params}"}
               id="export-trace"
               class="btn btn-sm btn-outline"
@@ -697,7 +706,7 @@ defmodule DodoRouterWeb.ConversationLive do
           <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
             <h2 class="font-semibold">Comparison saved</h2>
             <.link
-              navigate={~p"/experiments/#{@result.experiment_id}"}
+              navigate={~p"/experiments/#{@result.experiment_id}?#{@app_params}"}
               class="link link-primary text-sm"
             >
               Open experiment →

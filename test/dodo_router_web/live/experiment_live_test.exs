@@ -71,6 +71,10 @@ defmodule DodoRouterWeb.ExperimentLiveTest do
     {:ok, d, _} = live(ctx.conn, ~p"/experiments/#{run.id}")
     assert has_element?(d, "#experiment-highlight", "1 of 2")
     assert has_element?(d, "#saved-results", "No comparison")
+    assert has_element?(d, "#experiment-decision-header a[href='#saved-results']")
+    {:ok, scoped, _} = live(ctx.conn, ~p"/experiments/#{run.id}?application_id=#{app.id}")
+    assert has_element?(scoped, "#experiment-back[href='/applications/#{app.id}/experiments']")
+    assert has_element?(scoped, "#original-timeline[href*='application_id=#{app.id}']")
   end
 
   test "older results remain reachable in the application with a stable order", ctx do
@@ -111,7 +115,9 @@ defmodule DodoRouterWeb.ExperimentLiveTest do
   test "selection survives search and shows the paid scope", ctx do
     log = LogsFixtures.log_with_session(ctx.router, "bedtime", %{request_body: "{}"})
     {:ok, v, _} = live(ctx.conn, ~p"/experiments?view=batch")
-    v |> element("#open-batch") |> render_click()
+    assert has_element?(v, "h1", "Choose requests")
+    refute has_element?(v, ".ex-tabs")
+    refute has_element?(v, "#compare-panel")
     assert has_element?(v, "#batch-form input[type=checkbox][value='#{log.id}']")
     v |> form("#batch-form", batch: %{logs: [log.id]}) |> render_change()
     v |> form("#batch-search", %{"q" => "elsewhere"}) |> render_submit()
@@ -119,6 +125,61 @@ defmodule DodoRouterWeb.ExperimentLiveTest do
     assert has_element?(v, "#batch-scope", "1 request")
     v |> element("#batch-clear") |> render_click()
     refute has_element?(v, "#batch-form input[checked]")
+  end
+
+  test "compare from a timeline stays inside the application and aligns different IDs", ctx do
+    scope = DodoRouter.AccountsFixtures.user_scope_fixture(ctx.user)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Story", [ctx.router.id])
+    {other, _} = RoutersFixtures.router_fixture(ctx.user)
+    LogsFixtures.log_with_session(ctx.router, "original", %{session_name: "Bedtime"})
+    LogsFixtures.log_with_session(ctx.router, "later", %{session_name: "Morning"})
+    LogsFixtures.log_with_session(other, "outside", %{session_name: "Outside"})
+    LogsFixtures.log_with_session(other, "later", %{session_name: "Outside"})
+
+    {:ok, v, _} = live(ctx.conn, ~p"/sessions/original/timeline?application_id=#{app.id}")
+
+    {:ok, picker, html} =
+      v |> element("#compare-conversations") |> render_click() |> follow_redirect(ctx.conn)
+
+    assert has_element?(picker, "#comparison-original", "Bedtime")
+    refute html =~ "Outside"
+    refute has_element?(picker, "#experiment-compare")
+    picker |> form("#conversation-search", %{"q" => "Morn"}) |> render_change()
+
+    {:ok, pair, _} =
+      picker
+      |> element("#conversation-options a", "Morning")
+      |> render_click()
+      |> follow_redirect(ctx.conn)
+
+    assert has_element?(pair, "#experiment-compare[data-recordings]")
+
+    assert has_element?(
+             pair,
+             "#comparison-candidate[href*='application_id=#{app.id}']",
+             "Morning"
+           )
+
+    player = pair |> element("#experiment-compare") |> render()
+    assert player =~ ctx.router.slug
+    refute player =~ other.slug
+
+    {:ok, invalid, html} =
+      live(
+        ctx.conn,
+        ~p"/experiments?view=compare&application_id=#{app.id}&session_id=original&compare_to=outside"
+      )
+
+    refute has_element?(invalid, "#experiment-compare")
+    assert has_element?(invalid, "#comparison-error")
+    refute html =~ "Outside"
+  end
+
+  test "legacy comparison still opens local files and policy simulation", ctx do
+    {:ok, v, _} = live(ctx.conn, ~p"/experiments?view=compare")
+    assert has_element?(v, "#compare-files")
+    assert has_element?(v, "[data-policies]")
+    refute has_element?(v, "#batch-form")
   end
 
   test "compare answer previews on demand, including an unavailable log", ctx do

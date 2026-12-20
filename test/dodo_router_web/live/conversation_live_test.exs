@@ -119,7 +119,7 @@ defmodule DodoRouterWeb.ConversationLiveTest do
       LogsFixtures.log_with_session(ctx.writer, "next", %{request_body: ctx.log.request_body})
 
     {:ok, v, _} = live(ctx.conn, ~p"/experiments?view=batch")
-    assert has_element?(v, "#experiment-compare")
+    refute has_element?(v, "#experiment-compare")
 
     v
     |> form("#batch-form",
