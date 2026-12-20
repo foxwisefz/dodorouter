@@ -117,6 +117,8 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
+| `list_application_incidents` | Latest eight production incidents across reachable application routers in the last 24 hours | `logs:read` |
+| `get_application_incident` | Incident counts, reasons and affected request and session IDs | `logs:read` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
 | `get_spend` | Spend grouped by served model or application user over a window | `logs:read` |
@@ -133,6 +135,10 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `retry_eval` | Re-run only the runs that failed | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Send feedback about the agent surface to the DodoRouter team | — |
+
+To investigate a delivery problem, call `list_application_incidents` with an `application_id` from `list_routers`. Dodo groups failures and recoveries per router until a gap exceeds ten minutes. A shared router includes all its production calls. Pass the same application ID and the returned `router_id`, `first` and `last` unchanged to `get_application_incident`. Both timestamps are inclusive. The window stays fixed even if another error arrives.
+
+Compare `failed` and `recovered` against `total` requests in that window. A fallback recovered the request. The first attempted provider and model explain where to investigate the issue, while `served_provider` and `served_model` identify the final attempt. The `sessions` count excludes untagged requests. Start with `page` 1 and increment while `more` is true. Each page contains up to 20 affected rows, newest first. Pass the returned `router` slug and a row’s `id` to `get_log` for deeper inspection. Neither incident tool includes bodies or previews.
 
 Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
 

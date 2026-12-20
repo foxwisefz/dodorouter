@@ -13,6 +13,7 @@ defmodule DodoRouter.MCP.Tools do
 
   alias DodoRouter.Agents
   alias DodoRouter.Agents.Principal
+  alias DodoRouter.Applications.Investigation
   alias DodoRouter.{Evaluations, Logs, Providers, Recordings, Replays}
   alias DodoRouter.Proxy.Adapter.Registry
 
@@ -55,6 +56,36 @@ defmodule DodoRouter.MCP.Tools do
         "Every reachable router with its applications (id and name). Routers can be shared. Group by application ID and pass the selected router slug to router tools. Application proxy clients use /a/{application_id} with X-Dodo-Route set to that slug and an application key authorized for that route or its existing router key.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      name: "list_application_incidents",
+      title: "List application incidents",
+      description:
+        "Latest eight clusters of failed or recovered production requests in the past 24 hours on authorized routers in an application. Use application_id from list_routers. Pass router_id, first and last unchanged to get_application_incident.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{"application_id" => %{"type" => "string"}},
+        "required" => ["application_id"]
+      }
+    },
+    %{
+      name: "get_application_incident",
+      title: "Inspect affected requests",
+      description:
+        "Inspect an inclusive incident window from list_application_incidents. Returns production totals, failed and recovered counts, distinct affected session count, reasons and 20 affected request IDs with session IDs, first attempt, final model and latency, newest first. Pass router and a row id to get_log. No bodies or previews. Increment page while more is true.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string"},
+          "router_id" => %{"type" => "string"},
+          "first" => %{"type" => "string", "format" => "date-time"},
+          "last" => %{"type" => "string", "format" => "date-time"},
+          "page" => %{"type" => "integer", "minimum" => 1, "default" => 1}
+        },
+        "required" => ~w(application_id router_id first last)
+      }
     },
     %{
       name: "list_logs",
@@ -822,6 +853,47 @@ defmodule DodoRouter.MCP.Tools do
        reaches_all_routers: principal.all_routers,
        scopes: principal.scopes
      }}
+  end
+
+  defp run("list_application_incidents", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+
+    with %{routers: routers, id: id} <- DodoRouter.Applications.get(scope, args["application_id"]),
+         [_ | _] = allowed <- Enum.filter(routers, &Principal.allows_router?(principal, &1)) do
+      snapshot = DodoRouter.Monitoring.snapshot(scope, allowed, 24)
+
+      incidents =
+        for incident <- snapshot.incidents do
+          Map.merge(Investigation.params(incident), %{
+            route: incident.name,
+            total: incident.impact.requests,
+            failed: incident.affected - incident.recovered,
+            recovered: incident.recovered
+          })
+        end
+
+      {:ok,
+       %{application_id: id, since: snapshot.since, until: snapshot.until, incidents: incidents}}
+    else
+      _ -> {:error, "Choose a reachable application_id from list_routers."}
+    end
+  end
+
+  defp run("get_application_incident", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+
+    case Investigation.fetch(
+           scope,
+           args["application_id"],
+           args,
+           &Principal.allows_router?(principal, &1)
+         ) do
+      {:ok, detail} ->
+        {:ok, %{detail | rows: Enum.map(detail.rows, &Map.delete(&1, :title))}}
+
+      :error ->
+        {:error, "Choose a reachable incident from list_application_incidents and a valid page."}
+    end
   end
 
   defp run("list_logs", principal, args) do
