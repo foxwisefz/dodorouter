@@ -156,6 +156,7 @@ defmodule DodoRouter.Traces.Conversations do
     end)
   end
 
+  defp filter_view(q, {:sessions, ids}), do: where(q, [c], c.session_id in ^ids)
   defp filter_view(q, "all"), do: q
   defp filter_view(q, "multiple_routers"), do: having(q, [c], count(c.router_id, :distinct) > 1)
   defp filter_view(q, "errors"), do: having(q, [c], sum(c.errors) > 0)
