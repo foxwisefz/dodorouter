@@ -7,12 +7,12 @@ order: 13
 
 # Review routing changes
 
-Open **Routers**, select a router and find **Routing Chain**. Your app sends a **router key** to DodoRouter. Each step uses its own **provider key** to reach a model. [Send your first request](/docs/quickstart/).
+Open **Routing**, select a router and find **Primary model and fallbacks**. Your app sends a **router key** to DodoRouter. Each step uses its own **provider key** to reach a model. [Send your first request](/docs/quickstart/).
 
 ## Choose a model and key
 
-1. Choose **Add Step**. Pick the provider, plan and model, then choose **Add to draft**.
-2. Check the assigned provider key. If you have several accounts, use the selector on the step to choose which one receives the traffic.
+1. Select **Choose primary** or **Add fallback**. Select the provider, plan, connection and model, then choose **Add to draft**.
+2. Choose the connection explicitly, even if only one matches. Editing preserves an existing compatible assignment. Check the health warning before applying a change. If no connection exists, you can stage an unassigned step. Older Z.ai and Moonshot routers can still use their router-specific legacy credentials in this state. No other provider account is automatically substituted.
 3. Drag a step number or use its arrows to reorder the chain. The first model is **Primary**. Later models are fallbacks for eligible failures. **Skip fallback on context overflow** stops the chain when a recognized context limit is exceeded.
 4. Compare **Live** and **Draft**, including the key, model overrides and overflow policy. Choose **Apply changes** to publish the entire draft together, or **Discard draft** to reload the live configuration.
 

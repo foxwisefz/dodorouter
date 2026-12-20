@@ -60,7 +60,7 @@ On the router page, choose **Add a provider key**. Select the provider and enter
 
 ## 4. Add a routing step
 
-Choose **Add a routing step**, select the provider and model, then choose **Add to draft**. Under **Routing Chain**, check the assigned provider key and choose **Apply changes**. [Review routing changes](/docs/routing-changes/). One step is enough to start. Add more to try other providers on failure.
+Choose **Add a routing step**, select the provider and model, then choose **Add to draft**. Under **Primary model and fallbacks**, check the assigned provider key and choose **Apply changes**. [Review routing changes](/docs/routing-changes/). One step is enough to start. Add more to try other providers on failure.
 
 ## 5. Send your first request
 

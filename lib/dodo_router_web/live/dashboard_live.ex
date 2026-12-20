@@ -834,7 +834,7 @@ defmodule DodoRouterWeb.DashboardLive do
               <div class="mt-4 grid min-w-0 gap-3 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
                 <div class="rounded-lg border border-base-300/50 bg-base-100 p-4">
                   <div class="flex items-center justify-between mb-2">
-                    <p class="text-sm font-semibold text-base-content">Routing Chain</p>
+                    <p class="text-sm font-semibold text-base-content">Primary model and fallbacks</p>
                     <p class="text-xs text-base-content/40">
                       {pluralize(length(@selected_router_steps), "step")}
                     </p>

@@ -251,7 +251,11 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       assert html =~ "glm-6-fresh-from-sync"
     end
 
-    test "adding a step auto-assigns the matching key", %{conn: conn, router: router, user: user} do
+    test "a single matching connection must still be chosen explicitly", %{
+      conn: conn,
+      router: router,
+      user: user
+    } do
       key =
         DodoRouter.ProvidersFixtures.provider_key_fixture(user, %{
           "provider_slug" => "zai_standard"
@@ -259,8 +263,28 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       {:ok, live, _html} = live(conn, ~p"/routers/#{router.id}/routing")
 
+      assert has_element?(live, "#step-connection[required]")
+      refute has_element?(live, "#step-connection option[value='#{key.id}'][selected]")
+
+      assert render_submit(live, "add_step", %{"step" => %{"model" => "glm-5"}}) =~
+               "Choose a connection"
+
+      refute has_element?(live, "#apply-routing")
+
+      other =
+        DodoRouter.ProvidersFixtures.provider_key_fixture(
+          DodoRouter.AccountsFixtures.user_fixture(),
+          %{provider_slug: "zai_standard"}
+        )
+
+      assert render_submit(live, "add_step", %{
+               "step" => %{"model" => "glm-5", "provider_key_id" => other.id}
+             }) =~ "Choose a connection"
+
+      refute has_element?(live, "#apply-routing")
+
       live
-      |> form("#routing-modal form", %{"step" => %{"model" => "glm-5"}})
+      |> form("#routing-modal form", step: %{model: "glm-5", provider_key_id: key.id})
       |> render_submit()
 
       live |> element("#apply-routing") |> render_click()
@@ -294,8 +318,12 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       {:ok, edit, _} = live(conn, ~p"/routers/#{router}/routing/#{step}/edit")
 
+      edit |> form("#routing-modal form", step: %{key_slug: "zai_coding"}) |> render_change()
+
       edit
-      |> form("#routing-modal form", step: %{key_slug: "zai_coding", model: "glm-5"})
+      |> form("#routing-modal form",
+        step: %{key_slug: "zai_coding", model: "glm-5", provider_key_id: key.id}
+      )
       |> render_submit()
 
       edit |> element("#apply-routing") |> render_click()
@@ -327,7 +355,13 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
         })
 
       {:ok, edit, _} = live(conn, ~p"/routers/#{router}/routing/#{step}/edit")
-      assert has_element?(edit, "#step-key-hint", "Production")
+
+      assert has_element?(
+               edit,
+               "#step-connection option[value='#{prod.id}'][selected]",
+               "Production"
+             )
+
       edit |> form("#routing-modal form") |> render_submit()
       assert DodoRouter.Routers.get_routing_step!(router, step.id).provider_key_id == prod.id
     end
@@ -354,6 +388,10 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
       # The key picker now labels health the same way everywhere it offers
       # a provider key, rather than with wording unique to this page.
       assert html =~ "not authenticating"
+
+      {:ok, edit, _} = live(conn, ~p"/routers/#{router}/routing/#{step}/edit")
+      assert has_element?(edit, "#step-connection option[selected]", "not authenticating")
+      assert has_element?(edit, "#step-key-warning", "failing authentication")
     end
 
     test "chain key selects offer subscription keys of the same adapter", %{
@@ -479,7 +517,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
     test "shows empty state when no routing steps", %{conn: conn, router: router} do
       {:ok, _live, html} = live(conn, ~p"/routers/#{router.id}/routing")
 
-      assert html =~ "Add Step" or html =~ "No routing"
+      assert html =~ "Choose primary"
     end
 
     test "model select lists known models", %{conn: conn, router: router} do
@@ -552,7 +590,7 @@ defmodule DodoRouterWeb.RouterShowLiveTest do
 
       {:ok, live, html} = live(conn, ~p"/routers/#{router.id}/routing/#{step.id}/edit")
 
-      assert html =~ "Edit Routing Step"
+      assert html =~ "Edit routing step"
       assert html =~ "Save to draft"
 
       live

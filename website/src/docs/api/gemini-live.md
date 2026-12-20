@@ -7,11 +7,11 @@ order: 8.3
 
 # Gemini Live audio
 
-Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Routing Chain**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
+Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Primary model and fallbacks**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
 
 ## Switch to OpenAI Realtime
 
-Keep the same Gemini WebSocket URL, router key and client messages. In **Routing Chain**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
+Keep the same Gemini WebSocket URL, router key and client messages. In **Primary model and fallbacks**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
 
 **Check the order before sending audio.** On a fresh connection the first eligible voice step determines which provider receives instructions, speech and tool data. Setup retries stay within that provider. A connected call stays on one step. The [native OpenAI endpoint](/docs/api/realtime/) continues to select only OpenAI steps.
 
