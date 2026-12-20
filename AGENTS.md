@@ -164,6 +164,12 @@ custom classes must fully style the input
 
 ### UI/UX & design guidelines
 
+### Permanent acceptance criterion for every major feature
+
+> Can a developer discover this capability, understand why it matters, use it successfully and make a better decision without reading our documentation?
+
+Before calling a major feature complete, walk through it from a normal product entry point with the docs closed. Verify the entry point, the explanation of the stakes, the action and its outcome, and the evidence for the next decision. Cover empty or insufficient data, recovery from failure and any cost or production consequences before confirmation. Test that journey in the product. If any step depends on outside instructions, improve the design.
+
 - **Produce world-class UI designs** with a focus on usability, aesthetics, and modern design principles
 - Implement **subtle micro-interactions** (e.g., button hover effects, and smooth transitions)
 - Ensure **clean typography, spacing, and layout balance** for a refined, premium look
