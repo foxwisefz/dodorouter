@@ -90,4 +90,89 @@ defmodule DodoRouterWeb.Layouts do
     </div>
     """
   end
+
+  # This lives in the static root layout. Navigation after a LiveView patch
+  # reuses the same destination metadata in app.js.
+  defp workspace_navigation(assigns) do
+    conn = assigns.conn
+
+    candidate =
+      case conn.path_info do
+        ["applications", id | _] -> id
+        _ -> conn.query_params["application_id"]
+      end
+
+    app =
+      case Ecto.UUID.cast(candidate) do
+        {:ok, id} when is_binary(id) -> id
+        _ -> nil
+      end
+
+    destinations = [
+      {"Overview", "hero-home", ~p"/dashboard", ""},
+      {"Conversations", "hero-chat-bubble-left-right", ~p"/conversations", "/conversations"},
+      {"Experiments", "hero-beaker", ~p"/experiments", "/experiments"},
+      {"Routing", "hero-adjustments-horizontal", ~p"/routers", "/routing"},
+      {"Costs", "hero-currency-dollar", ~p"/dashboard#kpi-spend", "/costs"},
+      {"Connections", "hero-server", ~p"/providers", nil},
+      {"Settings", "hero-cog-6-tooth", ~p"/users/settings", nil}
+    ]
+
+    assigns = assign(assigns, app_id: app, destinations: destinations)
+
+    ~H"""
+    <nav aria-label="Primary" class="flex-1 overflow-y-auto px-3 py-5 space-y-1">
+      <p
+        data-workspace-heading
+        class="sidebar-label px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-base-content/50"
+      >
+        {if @app_id, do: "Application", else: "Workspace"}
+      </p>
+      <%= for {label, icon, global, suffix} <- @destinations do %>
+        <% target = if @app_id && suffix, do: "/applications/" <> @app_id <> suffix, else: global %>
+        <div :if={label == "Connections"} class="my-4 border-t border-base-300/60"></div>
+        <a
+          href={target}
+          title={label}
+          data-workspace-url={global}
+          data-application-suffix={suffix}
+          aria-current={if @conn.request_path == target, do: "page"}
+          class="sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-base-content/70 hover:bg-secondary transition-colors aria-[current=page]:font-semibold aria-[current=page]:text-accent aria-[current=page]:bg-accent/10"
+        >
+          <.icon name={icon} class="size-4 shrink-0" />
+          <span class="sidebar-label">{label}</span>
+        </a>
+      <% end %>
+      <details class="sidebar-section border-t border-base-300/60 pt-3 mt-4">
+        <summary class="px-3 py-2 text-xs text-base-content/60 cursor-pointer hover:text-base-content">
+          Workspace tools
+        </summary>
+        <div class="pl-4 py-1 text-sm text-base-content/70">
+          <a
+            :for={
+              {label, path} <- [
+                {"Dashboard", ~p"/dashboard"},
+                {"Incidents", ~p"/dashboard?router_id=all#incidents"},
+                {"Logs", ~p"/logs"},
+                {"Sessions by router", ~p"/sessions"},
+                {"Recordings", ~p"/recordings"},
+                {"Evaluations", ~p"/evals"},
+                {"Pipeline Studio", ~p"/experiments/pipelines"},
+                {"Playground", ~p"/playground"},
+                {"All routers", ~p"/routers"}
+              ]
+            }
+            href={path}
+            class="block rounded-lg px-3 py-2 hover:bg-secondary"
+          >
+            {label}
+          </a>
+        </div>
+      </details>
+    </nav>
+    <small class="sidebar-label text-base-content/50 px-6 py-4">
+      v{Application.spec(:dodo_router, :vsn) |> to_string()}
+    </small>
+    """
+  end
 end

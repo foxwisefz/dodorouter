@@ -104,7 +104,31 @@ window.addEventListener("phx:page-loading-start", _info => {
   pendingRequests++
   topbar.show(300)
 })
+// Root layout survives live navigation. Derive scope from the URL, never
+// from another tab or the previous page's application.
+function syncWorkspaceNavigation() {
+  const {pathname, search, hash} = window.location
+  const candidate = pathname.match(/^\/applications\/([^/]+)/)?.[1] || new URLSearchParams(search).get("application_id")
+  const scoped = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(candidate)
+  document.querySelectorAll("[data-workspace-heading]").forEach(el => {
+    el.textContent = scoped ? "Application" : "Workspace"
+  })
+  document.querySelectorAll("[data-workspace-url]").forEach(link => {
+    const {applicationSuffix, workspaceUrl} = link.dataset
+    const target = scoped && applicationSuffix !== undefined
+      ? `/applications/${candidate}${applicationSuffix}` : workspaceUrl
+    link.setAttribute("href", target)
+    const page = pathname === "/dashboard" && hash === "#kpi-spend" ? pathname + hash : pathname
+    const active = page === target ||
+      (applicationSuffix === "/experiments" && pathname.startsWith("/experiments/")) ||
+      (applicationSuffix === "/conversations" && pathname.startsWith("/sessions/"))
+    if (active) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  })
+}
+window.addEventListener("hashchange", syncWorkspaceNavigation)
 window.addEventListener("phx:page-loading-stop", _info => {
+  syncWorkspaceNavigation()
   pendingRequests = Math.max(0, pendingRequests - 1)
   if (pendingRequests === 0) {
     topbar.hide()
@@ -150,7 +174,10 @@ document.addEventListener("DOMContentLoaded", () => {
     savePreference({sidebar_collapsed: newState})
   })
 
+  syncWorkspaceNavigation()
   const staticItems = [
+    {label: "Applications", path: "/applications", icon: "home", keywords: ["switch", "product"]},
+    {label: "Pipeline Studio", path: "/experiments/pipelines", icon: "beaker", keywords: ["custom"]},
     {label: "Conversations", path: "/conversations", icon: "clock", keywords: ["sessions", "timeline", "playback"]},
     {label: "Sessions by router", path: "/sessions", icon: "clock", keywords: ["turns", "jobs"]},
     {label: "Experiments", path: "/experiments", icon: "beaker", keywords: ["fork", "replay", "compare"]},
@@ -195,7 +222,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = modal?.getAttribute("data-routers")
       if (data) routerItems = JSON.parse(data)
     } catch {}
-    return [...contextCommands(document), ...staticItems, ...routerItems]
+    const appItems = Array.from(document.querySelectorAll('#desktop-sidebar [data-workspace-url][href^="/applications/"]'), link => ({
+      label: link.title, path: link.getAttribute("href"), icon: "home", keywords: ["application"]
+    }))
+    const workspaceItems = staticItems.map(item => appItems.some(app => app.label === item.label)
+      ? {...item, label: "Workspace · " + item.label} : item)
+    return [...contextCommands(document), ...appItems, ...workspaceItems, ...routerItems]
   }
 
   const modal = document.getElementById("go-to-modal")

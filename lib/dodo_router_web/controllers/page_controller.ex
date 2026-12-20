@@ -3,11 +3,19 @@ defmodule DodoRouterWeb.PageController do
 
   def home(conn, _params) do
     if scope = conn.assigns[:current_scope] do
-      # A user with no routers yet goes straight into creating one
-      if DodoRouter.Routers.list_routers(scope.user) == [] do
-        redirect(conn, to: ~p"/routers/new")
-      else
-        redirect(conn, to: ~p"/routers")
+      case DodoRouter.Applications.list(scope) do
+        [%{id: id}] ->
+          redirect(conn, to: ~p"/applications/#{id}")
+
+        [_ | _] ->
+          redirect(conn, to: ~p"/applications")
+
+        [] ->
+          if DodoRouter.Routers.list_routers(scope.user) == [] do
+            redirect(conn, to: ~p"/routers/new")
+          else
+            redirect(conn, to: ~p"/routers")
+          end
       end
     else
       # Send visitors straight to login without the "you must log in"

@@ -7,6 +7,14 @@
       </.header>
     </div>
 
+    <section class="rounded-xl border border-base-300/50 bg-base-100 p-6">
+      <h2 class="text-sm font-semibold mb-3">Activity &amp; access</h2>
+      <div class="flex flex-wrap gap-3">
+        <.link href={~p"/api-keys"} class="btn btn-sm">Router keys</.link>
+        <.link href={~p"/agent-activity"} class="btn btn-sm">Agent activity</.link>
+      </div>
+    </section>
+
     <div class="rounded-xl border border-base-300/50 bg-base-100 p-6">
       <h2 class="text-sm font-semibold text-base-content mb-4">Email address</h2>
       <.form :let={f} for={@email_changeset} action={~p"/users/settings"} id="update_email">
