@@ -2,7 +2,7 @@
 
 Phase 1 · Editorial and product brief · 20 December 2026
 
-**The question we want developers to bring to DodoRouter is “Would this change make my product better?”** The homepage lets them answer it once. The app lets them answer it again with their own traffic.
+**Your dashboard says it worked. Did it?** DodoRouter helps developers see how customers experience their AI app in production. The visitor hears the delay, discovers what caused it and tries a change.
 
 This is the brief for the [homepage copy](homepage-copy.md) and the [promise-to-product contract](promise-to-product.md). It builds on the [inference boundary](main.md). The customer owns the application. DodoRouter connects the calls, preserves evidence and gives the team a way to try a change.
 
@@ -10,7 +10,7 @@ This is the brief for the [homepage copy](homepage-copy.md) and the [promise-to-
 
 Write for the engineer who owns an AI feature in production. They can make a model call in minutes. They can spend days discovering whether a different model would make the feature better. They're accountable for the result when a customer complains, the bill doubles or a much-hyped model disappoints.
 
-**The moment to win** is a teammate asking, “There's a new Kimi model. Should we switch?” Today someone has to find examples, reconstruct context, write a comparison script, keep the rest of the application steady and explain what the result means. That's the work to remove.
+**The moment to win** is a customer saying “Are you there?” while the dashboard reports every call succeeded. Start with the conversation. Show what the app did between requests. Then help the team decide whether to change a model or their own code.
 
 **The person listening** may be a founder, designer or subject expert. They should be able to judge two experiences without learning what a routing step is. The person authorized to change production makes the final decision. Those can be the same person.
 
@@ -18,7 +18,7 @@ Developers investigating their own coding tools are a second audience. Give them
 
 ## Positioning
 
-**DodoRouter helps teams decide which AI changes to ship.** Route your app's model calls through DodoRouter. Try a change on real requests, compare what people would experience, and review the exact production change before applying it.
+**DodoRouter shows teams where their AI app keeps customers waiting.** Route your app's model calls through DodoRouter. Try a change on real requests, compare what people would experience, and review the exact production change before applying it.
 
 The category is an AI gateway for teams improving production AI features. “Gateway” explains where DodoRouter sits. The decision explains why someone would pay for it.
 

@@ -32,7 +32,7 @@ Companion to the [product narrative](product-narrative.md) and [homepage copy](h
 
 Use one story and two prepared replies. A visitor should be able to complete this in a single page without credentials, a provider key or a bill.
 
-1. **Discover the delay.** Play the request, the initial wait and a neutral cue. Keep the initial trace separate from both fresh runs so timing cannot identify the control. Stop before identifiable narration. Reveal the event timing. Ask which stage they would change.
+1. **Discover the delay.** Play the original interaction with three listener turns and narration at nine seconds. Seek by transcript and replay the interruption. Check that the breakdown distinguishes discarded work, restart, writing and speech. The initial recording uses a different opening from both fresh runs. Ask which stage they would change.
 2. **Inspect the proposal.** The visitor can identify the one changed setting and what stays fixed. The page says the samples are prepared. No fabricated loading or fake provider work.
 3. **Listen.** The visitor can start either clip, skip silence, read a transcript, stop or switch. Download and decoding are outside the simulated clock. Replaying never changes the A/B assignment.
 4. **Decide.** Exercise both choices, no preference and no vote, each with both label assignments. The reveal names the correct writer every time. A tie, a skipped vote and a win have different meanings.
@@ -49,7 +49,7 @@ Use one story and two prepared replies. A visitor should be able to complete thi
 
 ## Phase 9 release evidence
 
-The public [homepage](../website/src/_includes/marketing-home.njk) uses the [Storytime player](../website/src/_includes/marketing-storytime.njk). The demo identifies a fictional application before the first play. [Sample scripts](../website/prototype/samples.js) and [audio provenance](../website/prototype/README.md) describe the prepared examples. The demonstration never posts a vote, contacts a provider or modifies a route. Its switch and rollback are simulations. Production verification is a comparison of observed windows. The homepage makes no claim that routing caused a change or that DodoRouter monitors traffic in the background.
+The customer-experience [homepage](../website/src/_includes/marketing-home.njk) uses the [Storytime player](../website/src/_includes/marketing-storytime.njk). The demo identifies a fictional application before the first play. [Sample scripts](../website/prototype/samples.js) and [audio provenance](../website/prototype/README.md) describe the prepared examples. The demonstration never posts a vote, contacts a provider or modifies a route. Its switch and rollback are simulations. Production verification is a comparison of observed windows. The homepage makes no claim that routing caused a change or that DodoRouter monitors traffic in the background.
 
 Run `npm run build` in `website`, then `node test/launch-smoke.mjs` with `PLAYWRIGHT_CORE` and `CHROME_PATH` pointing to local installations. This exercises both label assignments, playback, the illustrative decision and JavaScript-disabled fallback. The signed-in tests in `trial_review_test.exs`, `routing_change_live_test.exs` and `opportunities_test.exs` cover the corresponding product paths.
 

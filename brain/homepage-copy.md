@@ -1,6 +1,6 @@
 # Homepage copy deck
 
-Phase 1 · Draft for the interactive prototype
+Historical Phase 1 prototype. The [current homepage](../website/src/_includes/marketing-home.njk) leads with “Your dashboard says it worked. Did it?” Its primary action plays a fictional conversation. The blind comparison follows the interruption diagnosis. The original copy below records the earlier model-switch concept.
 
 Quoted text is proposed visitor-facing copy. Bracketed directions are production notes. The demonstration is fictional. The site must label it before the first play. All sample figures below are illustrative and must stay out of customer claims, search snippets and social previews.
 
