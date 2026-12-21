@@ -171,11 +171,16 @@ test("each demo control has a unique label target on the page", () => {
   }
 });
 
-test("the launch leads with a qualified blind comparison and an explicit production decision", () => {
+test("the launch leads with a customer conversation and a qualified production decision", () => {
   for (const path of ["/", "/v2/"]) {
     const page = renderedPage(path);
     const text = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    assert.match(text,/Would you ship the new model\?/);
+    assert.match(text,/Your dashboard says it worked\. Did it\?/);
+    assert.match(text,/Play a conversation/);
+    assert.match(text,/Where did those 9 seconds go/);
+    assert.deepEqual([...page.matchAll(/data-at="(\d+)"/g)].map(m=>Number(m[1])),[0,3,7,9]);
+    const audio = page.match(/src="data:audio\/mpeg;base64,([^"]+)"/)?.[1];
+    assert.ok(audio && Buffer.from(audio,"base64").equals(readFileSync(new URL("../prototype/conversation.mp3",import.meta.url))));
     assert.match(text,/Fictional example · Prepared audio · Simulated timing and prices/);
     assert.match(text,/Where to focus/);
     assert.match(text,/Change history/);

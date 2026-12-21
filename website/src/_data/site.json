@@ -1,7 +1,7 @@
 {
   "name": "DodoRouter",
-  "title": "DodoRouter — Would you ship the new model?",
-  "description": "Route your app’s AI calls through DodoRouter. Trace a conversation, compare models blind on captured requests and review the impact of a switch.",
+  "title": "DodoRouter — Your dashboard says it worked. Did it?",
+  "description": "See how customers experience your AI app in production. Follow a conversation across models, find what kept someone waiting and try a change on real requests.",
   "url": "https://www.dodorouter.com",
   "socialImage": "/assets/images/summit-share.jpg",
   "socialImageAlt": "A dodo overlooks a winding river in the blue mountains."

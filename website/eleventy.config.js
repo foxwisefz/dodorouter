@@ -4,6 +4,10 @@ import path from "node:path";
 
 export default function (eleventyConfig) {
   let decodeText;
+  // Keep this short clip seekable even on static hosts without byte ranges.
+  eleventyConfig.addWatchTarget("prototype/conversation.mp3");
+  eleventyConfig.addGlobalData("conversationAudio", () =>
+    fs.readFileSync("prototype/conversation.mp3").toString("base64"));
   // The demo and the research prototype use the same audio, timing and player.
   for (const name of ["media","samples","player","studio"]) {
     eleventyConfig.addPassthroughCopy({[`prototype/${name}.js`]: `assets/storytime/${name}.js`});

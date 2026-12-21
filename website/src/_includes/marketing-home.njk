@@ -6,40 +6,46 @@
          sizes="(max-width: 740px) 170vw, 100vw" width="1983" height="793"
          fetchpriority="high" alt="A dodo looking out over a winding river in the blue mountains.">
     <div class="bound">
-      <h1 id="summit-title">Would you ship<br><em>the new model?</em></h1>
-      <p>Route your app’s AI calls through DodoRouter. Try a new model on real conversations. Compare the answers, the wait and the cost before you switch.</p>
+      <h1 id="summit-title">Your dashboard<br>says it worked.<br><em>Did it?</em></h1>
+      <p>See how customers experience your AI app in production. Follow a conversation, find what kept someone waiting and try a better response.</p>
       <div class="actions">
-        <a class="primary" id="try" href="#features">Try a blind comparison <span aria-hidden="true">↓</span></a>
+        <a class="primary" id="try" href="#features"><span aria-hidden="true">▶</span> Play a conversation</a>
         <a class="tour" href="{{ register }}">Connect your app <span aria-hidden="true">→</span></a>
       </div>
-      <small>Interactive example · No signup or API key needed</small>
+      <small>Fictional audio demo · 15 seconds · No signup</small>
     </div>
   </section>
 
   {% include "marketing-storytime.njk" %}
 
   <section id="how-it-works" class="bound launch-steps">
-    <h2>Your traffic is <em>your benchmark.</em></h2>
+    <h2>See the conversation <em>from both sides.</em></h2>
     <div>
       <article>
-        <p class="eyeline">01 / Investigate</p>
-        <h3>Find the pause.</h3>
-        <p>Every call can succeed while someone waits. Give related calls the same session ID to see them together. Link the steps to follow a handoff from writing to speech.</p>
-        <p>Audio ready at the server tells you when playback could begin. Send playback events to record what the device played.</p>
-        <a class="more" href="/docs/api/events/">Trace a conversation</a>
+        <p class="eyeline">01 / Experience</p>
+        <h3>“Are you there?”</h3>
+        <p>Read the exchange or play captured audio. See when someone spoke again, what the model said and where the conversation went quiet.</p>
+        <p>With playback events from your app, you can distinguish audio that played from audio that never reached the listener.</p>
+        <a class="more" href="/docs/api/events/">Follow a conversation</a>
       </article>
       <article>
-        <p class="eyeline">02 / Experiment</p>
-        <h3>Change just the writer.</h3>
-        <p>Choose recent captured prompts. Reuse directly linked narration settings, select a test voice or compare text alone.</p>
-        <p>Review the estimate and set a spending limit. Run both writers. Vote before revealing the model names, then compare wait and list cost on matched examples.</p>
-        <a class="more" href="/docs/pipeline-experiments/">Plan a comparison</a>
+        <p class="eyeline">02 / Understand</p>
+        <h3>Find the missing reply.</h3>
+        <p>Follow a request from the first tool call to the first word of narration. See where the handoff stalled or an interruption sent the app back to the beginning.</p>
+        <p>Link calls across models with a shared session ID. Add events for decisions your own code makes.</p>
+        <a class="more" href="/docs/dashboard/">Explore the timeline</a>
       </article>
       <article>
-        <p class="eyeline">03 / Ship</p>
-        <h3>See what changed.</h3>
-        <p>When the trial matches one unchanged writer step, review the proposed settings and affected applications. You decide whether to apply the change.</p>
-        <p>Open Change history to compare failures, fallback use, first-byte timing and list cost in equal windows. Review a rollback while that version is still live.</p>
+        <p class="eyeline">03 / Improve</p>
+        <h3>Your traffic is your benchmark.</h3>
+        <p>Try a different writer on the same captured prompts. Keep the voice, check the estimate and compare the replies blind. Would you still pick the faster one?</p>
+        <a class="more" href="/docs/pipeline-experiments/">Try a comparison</a>
+      </article>
+      <article>
+        <p class="eyeline">04 / Ship</p>
+        <h3>Check the next 100 calls.</h3>
+        <p>Review the exact change to an eligible route. Keep the original or apply the switch. Open Change history to compare failure rates, first-byte timing and cost over equal periods.</p>
+        <p>If the switch is still live, you can review a rollback.</p>
         <a class="more" href="/docs/routing-changes/">Review a switch</a>
       </article>
     </div>
