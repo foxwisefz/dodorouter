@@ -1,24 +1,26 @@
 ---
-title: Compare pipelines in a blind review
-navTitle: Pipeline experiments
+title: Compare experiences in a blind review
+navTitle: Blind review
 description: Run the same input through different writing and speech stages, compare timing and cost, and rate the resulting audio.
 section: Dashboard
 order: 11.7
 ---
 
-# Compare pipelines in a blind review
+# Compare experiences in a blind review
 
-Open [Pipeline experiments](https://api.dodorouter.com/experiments/pipelines) to answer a question such as “Does a cast of voices make a better bedtime story, and how much longer does it take to hear the first word?”
+Open [Experiments](https://api.dodorouter.com/experiments/pipelines) to answer a question such as “Does a cast of voices make a better bedtime story, and how much longer does it take to hear the first word?”
 
-Choose a router for the experiment. Each stage uses the provider connection and model in its definition. Running a candidate leaves the router’s production steps and speech connection unchanged. Provider calls can incur charges.
+Choose **New experiment** to start with real traffic. For a custom chain of model calls or a new prompt, create the experiment through [MCP](/docs/agent-access/) and open its review URL. Existing drafts, results and audio stay available. Running a candidate leaves the router’s production steps and speech connection unchanged. Provider calls can incur charges.
 
 ## Try a new model on real stories
 
 > There’s a new Kimi model. Is it better for Walkbot?
 
-Open **Experiments → [Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** or start from a session timeline. Choose the recorded writer and narration you recognize. DodoRouter groups recent writing requests by configuration and follows direct links to speech, including across routers. Matching session IDs alone do not establish which story produced a clip.
+Open **Experiments → [New experiment](https://api.dodorouter.com/experiments/pipelines/from-traffic)** or start from a session timeline. Choose the recorded writer and narration you recognize. DodoRouter groups recent writing requests by configuration and follows direct links to speech, including across routers. Matching session IDs alone do not establish which story produced a clip.
 
-Pick a goal or enter the new model. Review the suggested examples, provider connections, clip length and estimated spend before running. You can also choose requests manually, including speech for every example or leaving all of them blank for a writing comparison.
+**Worth testing** on the application’s Experiments page suggests alternatives from the same provider connection. **Speed** lowers reasoning by one supported level. **Cost** looks for the lowest qualifying output rate without increasing the input rate. **Model** and **Quality** prefer a compatible writer from the same family with a similar output token rate. Quality asks you to judge the answers blind. Automatic writer suggestions preserve an explicit reasoning setting. You can still enter a model manually. Check unverified reasoning levels with the provider.
+
+Pick a goal or enter the new model. Review the suggested examples, provider connections, clip length and estimated spend before running. Expand **Customize examples and candidates** to edit the selected requests, choose different connections, add candidates or override a prompt. The editor carries over your current selection. Select speech for every example or keep all examples text only. Check the new estimate before running. **Reset to suggestions** discards edits.
 
 Each case supplies a real writing prompt and its conversation context. DodoRouter runs the recorded writer again as a control and sends the same input to each challenger. With speech selected, it synthesizes fresh audio using the chosen call’s speech settings. Only include prompts you can send to every selected provider. This measures writing and optional synthesis. Walkbot’s own buffering, tool calls, interruption policy and device playback are outside the test.
 
@@ -76,17 +78,25 @@ Estimate makes no provider calls. Check the warnings and proposed spend. The exa
 
 ### Decide whether to switch
 
+Before committing spend, check **What changes** and **Held fixed**. Open the source requests to verify the examples. Changing both model and reasoning tests the combination. It cannot establish which change caused a difference.
+
+While a trial runs, its progress view shows anonymous samples and recorded stage counts. The counts update as stages are saved. Concurrent writing and synthesis can overlap. Closing the page leaves the trial running. Reopen it from **Experiments**.
+
+During blind review, focus the review panel and press a sample’s letter (A–F) to play or stop its audio. **Esc** stops playback and **←** or **→** switches scenarios. You can skip a pair, return to it, or change a saved preference before revealing. Incomplete scenarios cannot receive votes. Cancelled trials are read-only.
+
+After reveal, read each challenger against the recorded writer. Each wait or cost average includes only scenarios measured on both sides. Wait measures first playable audio for narrated trials and elapsed time for text. A partial comparison, missing votes, a tie or missing measurements can leave the choice unresolved. A preference lead with increased cost or wait is a trade-off. Check promising results on new examples before changing routing.
+
 Play each anonymous take before revealing the model. The player simulates the measured wait for first playable audio, then plays the generated WAV. You can skip the wait. The pause represents the trial’s writing and synthesis latency. It cannot reproduce Walkbot’s own playback queue, interruptions or the listener’s device.
 
 Vote for a take or mark a tie. A paired preference takes priority over individual human scores for the same comparison. When there is no preference vote, the summary compares human scores only if both takes were scored. Ties count as rated pairs. Automated ratings stay separate.
 
 Open the private review URL as the account owner. Listen and score within each scenario before revealing identities. Use `get_pipeline_results` to check for failures and `compare_pipeline_runs` with `reveal: true` to see the summary. Variant 0 is the control. Compare completed counts, mean cost and time to first playable audio. Report wins alongside the number of rated pairs. A single preference is weak evidence. Automated ratings are separate from human judgments.
 
-A routing draft requires a completed trial, an unchanged route and one matching live writer step across all cases. Apply system prompt changes in the application and retest without a prompt override. Only the writer step changes. For a promising challenger, call `preview_routing_change` with its `experiment_id` and `run_id`. Inspect the current and proposed settings, warnings and review URL. In the dashboard, **Review routing change** opens a draft. Compare **Live** and **Draft**, then choose **Apply changes** or **Discard draft**. An experiment, a rating or a preview leaves live routing untouched.
+A routing draft requires a completed trial, an unchanged route and one matching live writer step across all cases. Apply system prompt changes in the application and retest without a prompt override. Only the writer step changes. For a promising challenger, call `preview_routing_change` with its `experiment_id` and `run_id`. Inspect the current and proposed settings, warnings and review URL. From an application, **Review routing change** opens the production diff and paired results. Choose **Apply to production** to publish, then [check impact or review rollback](/docs/routing-changes/). Direct router links open the editable **Live** and **Draft** comparison. Editing the proposed settings makes it a manual change. An experiment, a rating or a preview leaves live routing untouched.
 
 ## Three writers, two casts, six samples
 
-Choose **Storytelling**. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and two character voice IDs from your ElevenLabs account. Custom definitions accept one to eight character voices in the storytelling template. Use the same settings across writers.
+Use the MCP storytelling template. Give all writers one story prompt. For each writer, select a connection and enter the model ID. Choose an ElevenLabs connection, a narrator and two character voice IDs from your ElevenLabs account. Custom definitions accept one to eight character voices in the storytelling template. Use the same settings across writers.
 
 Storytelling reserves up to 4,096 output tokens per writer by default to allow for reasoning. Custom text stages default to 800. Set `max_tokens` on a writer to override it. The concurrency limit applies to writing. Each experiment has one speech queue. When the final writer uses Wafer, Google, Moonshot or OpenAI, DodoRouter queues the first complete sentence for synthesis while the writer continues. It queues the remaining text when writing finishes. Other adapters finish writing before synthesis.
 
@@ -157,7 +167,7 @@ To model an interruption, set `interrupt_after_ms` on the speech stage (0–60,0
 
 **Cost** is estimated at list rates. Candidates share identical initial stages. Each candidate’s cost and timing include the shared work. The experiment’s total `cost_usd` counts each execution once, so use that figure for spend. Check the budget against the estimate, including speech characters. Provider invoices can differ, especially on plans or when synthesis stops partway through a request. The budget is an admission check. Calling `cancel_pipeline_experiment` with `experiment_id` stops remaining work. Already dispatched calls can still be billed.
 
-## Edit a custom pipeline
+## Define a custom pipeline through MCP
 
 Replace `template`, `writers` and `speech` with `stages` and `variations`. The first stage takes `input`. Each following stage takes the preceding output. This example compares two system prompts on the same model.
 

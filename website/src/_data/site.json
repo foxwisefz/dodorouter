@@ -1,7 +1,7 @@
 {
   "name": "DodoRouter",
-  "title": "DodoRouter — Your traffic is your benchmark.",
-  "description": "Replay requests from your app on other AI models. Compare answers, quality scores and costs, switch routes, and check that quality holds in production.",
+  "title": "DodoRouter — See how customers experience your AI app.",
+  "description": "See how customers experience your AI app in production. Follow a conversation across models, find what kept someone waiting and try a change on real requests.",
   "url": "https://www.dodorouter.com",
   "socialImage": "/assets/images/summit-share.jpg",
   "socialImageAlt": "A dodo overlooks a winding river in the blue mountains."

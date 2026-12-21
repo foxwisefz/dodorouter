@@ -1,74 +1,144 @@
 defmodule DodoRouterWeb.ExperimentLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Providers, Routers, Traces.Experiment}
+  alias DodoRouter.Providers
+  alias DodoRouter.Traces.{Conversations, Experiment, Timeline}
 
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
-    ids = Enum.map(Routers.list_routers(scope.user), & &1.id)
-    socket = assign(socket, page_title: "Experiments", ids: ids, run: nil, replies: nil)
 
-    if params["id"] do
-      case Experiment.get(scope, ids, params["id"]) do
-        {:ok, run} ->
-          {:ok, assign(socket, run: run, highlight: highlight(run))}
-
-        {:error, message} ->
-          {:ok, socket |> put_flash(:error, message) |> redirect(to: ~p"/experiments")}
-      end
-    else
-      keys =
-        Enum.map(
-          Providers.list_model_keys(scope.user),
-          &{"#{&1.label} · #{&1.provider_slug}", &1.id}
-        )
-
-      recent = DodoRouter.Pipelines.list(scope, ids) |> Enum.take(5)
-
+    if is_nil(params["id"]) and params["view"] not in ["batch", "compare"] do
       {:ok,
-       socket
-       |> stream(:comparisons, recent)
-       |> assign(
-         has_comparisons: recent != [],
-         keys: keys,
-         batch: nil,
-         selected: [],
-         rows: [],
-         sessions: 0,
-         running: false,
-         form: to_form(%{"logs" => []}, as: :batch)
-       )
-       |> search("")
-       |> refresh()}
+       redirect(socket,
+         to: DodoRouterWeb.ApplicationPath.for_section(scope, params, :experiments)
+       )}
+    else
+      case DodoRouter.Applications.resolve(scope, params) do
+        :error -> {:ok, redirect(socket, to: ~p"/applications")}
+        {:ok, app, routers} -> open(socket, params, scope, app, Enum.map(routers, & &1.id))
+      end
     end
   end
 
-  defp refresh(socket) do
-    list =
-      Experiment.recent_results(socket.assigns.current_scope, socket.assigns.ids)
-      |> Enum.map(&Map.put(&1, :highlight, highlight(&1)))
+  defp open(socket, params, scope, app, ids) do
+    socket =
+      assign(socket,
+        client_app: app,
+        app_params: DodoRouter.Applications.params(app),
+        ids: ids,
+        run: nil,
+        replies: nil
+      )
 
-    socket |> assign(empty: list == []) |> stream(:saved, list, reset: true)
+    cond do
+      params["id"] ->
+        case Experiment.get(scope, ids, params["id"]) do
+          {:ok, run} ->
+            {:ok, assign(socket, page_title: run.name, run: run, highlight: highlight(run))}
+
+          {:error, message} ->
+            {:ok,
+             socket
+             |> put_flash(:error, message)
+             |> redirect(to: ~p"/experiments?#{socket.assigns.app_params}")}
+        end
+
+      params["view"] == "compare" ->
+        {:ok, comparison(socket, params)}
+
+      true ->
+        keys =
+          Enum.map(
+            Providers.list_model_keys(scope.user),
+            &{"#{&1.label} · #{&1.provider_slug}", &1.id}
+          )
+
+        {:ok,
+         socket
+         |> assign(
+           view: :batch,
+           page_title: "Choose requests",
+           keys: keys,
+           batch: nil,
+           selected: [],
+           rows: [],
+           sessions: 0,
+           running: false,
+           form: to_form(%{"logs" => []}, as: :batch)
+         )
+         |> search("")}
+    end
+  end
+
+  defp comparison(socket, params) do
+    {original, candidate, error} =
+      with {:ok, first} <- recording(socket, params["session_id"]) do
+        case {first, params["compare_to"]} do
+          {nil, _} ->
+            {nil, nil, nil}
+
+          {%{session_id: id}, id} ->
+            {first, nil, "Choose a different conversation."}
+
+          {_, id} ->
+            case recording(socket, id) do
+              {:ok, second} -> {first, second, nil}
+              {:error, error} -> {first, nil, error}
+            end
+        end
+      else
+        {:error, error} -> {nil, nil, error}
+      end
+
+    socket =
+      socket
+      |> assign(
+        view: :compare,
+        page_title: "Compare conversations",
+        original: original,
+        candidate: candidate,
+        comparison_error: error,
+        query: to_form(%{"q" => ""})
+      )
+      |> stream_configure(:conversations,
+        dom_id: fn row -> "compare-" <> Base.url_encode64(row.session_id, padding: false) end
+      )
+      |> stream(:conversations, [])
+
+    if candidate, do: socket, else: search_conversations(socket, "")
+  end
+
+  defp recording(_, nil), do: {:ok, nil}
+
+  defp recording(%{assigns: a}, id) when is_binary(id) do
+    case Timeline.fetch(a.current_scope, id, router_ids: a.ids) do
+      {:ok, %{truncated: true}} ->
+        {:error, "This timeline is incomplete. Choose a conversation with a complete trace."}
+
+      result ->
+        result
+    end
+  end
+
+  defp recording(_, _), do: {:error, "Choose a saved conversation."}
+
+  defp search_conversations(%{assigns: a} = socket, term) do
+    original = a.original && a.original.session_id
+
+    rows =
+      Conversations.list(a.current_scope, a.ids, term, 21, 0)
+      |> Enum.reject(&(&1.session_id == original))
+      |> Enum.take(20)
+
+    socket |> assign(query: to_form(%{"q" => term})) |> stream(:conversations, rows, reset: true)
   end
 
   defp search(socket, term) do
-    rows = Experiment.recent(socket.assigns.current_scope, term)
+    rows = Experiment.recent(socket.assigns.current_scope, term, socket.assigns.ids)
 
     kept = Enum.filter(socket.assigns.rows, &(&1.id in socket.assigns.selected))
     choices = Enum.uniq_by(kept ++ rows, & &1.id)
     assign(socket, rows: choices, matches: length(rows), query: to_form(%{"q" => term}))
-  end
-
-  @impl true
-  def handle_params(params, _, socket) do
-    view =
-      case params["view"] do
-        "batch" -> :batch
-        "compare" -> :compare
-        _ -> :saved
-      end
-
-    {:noreply, assign(socket, view: view)}
   end
 
   defp selection(socket, params) do
@@ -84,6 +154,10 @@ defmodule DodoRouterWeb.ExperimentLive do
   end
 
   @impl true
+  def handle_event("find-conversation", %{"q" => term}, %{assigns: %{view: :compare}} = socket)
+      when is_binary(term),
+      do: {:noreply, search_conversations(socket, String.slice(term, 0, 160))}
+
   def handle_event(
         "replies",
         _,
@@ -129,7 +203,7 @@ defmodule DodoRouterWeb.ExperimentLive do
 
   @impl true
   def handle_async(:batch, {:ok, {:ok, batch}}, socket),
-    do: {:noreply, socket |> assign(running: false, batch: batch) |> refresh()}
+    do: {:noreply, socket |> assign(running: false, batch: batch)}
 
   def handle_async(:batch, {:ok, {:error, reason}}, socket),
     do: {:noreply, socket |> assign(running: false) |> put_flash(:error, reason)}
@@ -139,7 +213,6 @@ defmodule DodoRouterWeb.ExperimentLive do
       {:noreply,
        socket
        |> assign(running: false)
-       |> refresh()
        |> put_flash(:error, "Batch stopped. Check logs before retrying.")}
 
   defp cost(nil), do: "—"
@@ -156,7 +229,7 @@ defmodule DodoRouterWeb.ExperimentLive do
   defp change(n) when n > 0, do: "#{format_ms(n)} slower"
   defp change(n), do: "#{format_ms(-n)} faster"
 
-  defp highlight(%{result: %{"comparisons" => rows}}) do
+  def highlight(%{result: %{"comparisons" => rows}}) do
     timed = Enum.filter(rows, &paired?/1)
     n = length(timed)
     average = fn field -> if n > 0, do: round(Enum.sum_by(timed, & &1[field]) / n) end
@@ -175,7 +248,7 @@ defmodule DodoRouterWeb.ExperimentLive do
     }
   end
 
-  defp highlight(%{result: result}) do
+  def highlight(%{result: result}) do
     first = get_in(result, ["comparison", "first_playback_ms"]) || %{}
     lost = result["lost_playback"]
 
@@ -227,11 +300,11 @@ defmodule DodoRouterWeb.ExperimentLive do
 
     ~H"""
     <section id="experiment-highlight" class="ex-surface ex-highlight">
-      <div>
-        <p class="ex-kicker">{@highlight.label}</p>
-        <h2 class="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{@highlight.summary}</h2>
-        <p class="ex-note mt-1">{@highlight.note}</p>
-      </div>
+      <DodoRouterWeb.ExperimentDecision.verdict
+        label={@highlight.label}
+        headline={@highlight.summary}
+        note={@highlight.note}
+      />
       <div class="space-y-3">
         <div
           :for={
@@ -331,294 +404,221 @@ defmodule DodoRouterWeb.ExperimentLive do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="ex-workspace space-y-5">
-        <.link
-          :if={@run}
-          navigate={~p"/experiments"}
-          class="inline-flex items-center gap-1.5 text-sm text-base-content/65 hover:text-primary"
-        >
-          <.icon name="hero-arrow-left" class="size-4" />{if @run,
-            do: "Experiments",
-            else: "Conversations"}
-        </.link>
-        <header class="flex flex-wrap items-center justify-between gap-4">
-          <div class="min-w-0">
-            <h1 class="text-3xl font-semibold tracking-tight break-words">
-              {if @run, do: @run.name, else: "Experiments"}
-            </h1>
-            <p :if={@run} class="ex-note mt-2">
-              {mode(@run.mode)} · {@run.model} ·
-              <.local_time id="experiment-date" datetime={@run.inserted_at} format="datetime" />
-            </p>
-          </div>
-          <.link
-            :if={!@run}
-            id="open-pipelines"
-            class="btn btn-sm btn-ghost"
-            navigate={~p"/experiments/pipelines"}
-          >
-            <.icon name="hero-adjustments-horizontal" class="size-4" /> Custom pipelines
-          </.link>
-          <.link
-            :if={@run}
-            class="btn btn-sm btn-outline"
-            navigate={~p"/sessions/#{@run.session_id}/timeline"}
-          >
-            <.icon name="hero-clock" class="size-4" />Original timeline
-          </.link>
-        </header>
-        <%= if @run do %>
-          <.results replies={@replies} run={@run} highlight={@highlight} />
-        <% else %>
-          <div class="grid gap-4 md:grid-cols-2">
-            <.link
-              id="compare-experiences"
-              navigate={~p"/experiments/pipelines/from-traffic"}
-              class="xp-entry pipe-hero"
-            >
-              <.icon name="hero-speaker-wave" class="size-6 text-primary" />
-              <h2>Compare experiences <.icon name="hero-arrow-right" class="size-4" /></h2>
-              <p>
-                Try a change on recent conversations. Hear the wait for the first word, listen blind and review the winning route.
-              </p>
-            </.link>
-            <.link id="compare-models" navigate={~p"/evals"} class="xp-entry ex-surface">
-              <.icon name="hero-beaker" class="size-6 text-primary" />
-              <h2>Compare models <.icon name="hero-arrow-right" class="size-4" /></h2>
-              <p>
-                Score individual answers against a rubric. Compare quality, cost and latency across models.
-              </p>
-            </.link>
-          </div>
-          <section :if={@has_comparisons} class="ex-surface p-5">
-            <div class="pipe-title mb-3">
-              <h2 class="font-semibold">Recent comparisons</h2>
-              <.link class="text-primary text-sm" navigate={~p"/experiments/pipelines"}>
-                All pipelines
-              </.link>
-            </div>
-            <div id="recent-comparisons" phx-update="stream" class="divide-y divide-base-300">
-              <.link
-                :for={{dom_id, c} <- @streams.comparisons}
-                id={dom_id}
-                navigate={~p"/experiments/pipelines/#{c.id}"}
-                class="pipe-title py-3 text-sm hover:text-primary"
-              >
-                <span>{c.name}</span><span class="ex-note"><span class="capitalize">{c.status}</span> · <.local_time
-                  id={"#{dom_id}-time"}
-                  datetime={c.inserted_at}
-                  format="datetime"
-                /></span>
-              </.link>
-            </div>
-          </section>
-          <h2 class="font-semibold text-lg">Conversation replays</h2>
-          <nav class="ex-tabs" aria-label="Experiment views">
-            <.link
-              :for={
-                {key, title} <- [saved: "Saved", batch: "Batch replay", compare: "Compare timelines"]
+        <%= cond do %>
+          <% @run -> %>
+            <DodoRouterWeb.ExperimentDecision.header
+              title={@run.name}
+              method="Conversation replay"
+              app_id={@client_app && @client_app.id}
+              decision_id="experiment-highlight"
+              evidence_id={
+                if @run.result["comparison"], do: "application-results", else: "saved-results"
               }
-              patch={~p"/experiments?view=#{key}"}
-              aria-current={if key == @view, do: "page"}
-              id={"open-#{key}"}
             >
-              {title}<span :if={key == :batch && @running} class="loading loading-spinner loading-xs"></span>
-            </.link>
-          </nav>
-          <section hidden={@view != :saved} class="ex-surface">
-            <div :if={@empty} class="py-10 px-5 text-center">
-              <.icon name="hero-beaker" class="size-8 text-primary" />
-              <h2 class="mt-3 font-semibold">Try a different model on the same conversation</h2>
-              <p class="ex-note mx-auto mt-1 max-w-md">
-                Fork a conversation or run a batch to save your first result. Preview a simulated timeline before making any paid calls.
-              </p>
-              <div class="mt-5 flex flex-wrap gap-3 justify-center">
-                <.link navigate={~p"/conversations"} class="btn btn-primary btn-sm">
-                  Choose conversation
-                </.link>
-                <.link patch={~p"/experiments?view=compare"} class="btn btn-sm btn-outline">
-                  Preview example
-                </.link>
-              </div>
-            </div>
-            <div :if={!@empty} class="ex-row ex-kicker">
-              <span>Recent experiments</span><span>Change</span><span>Saved</span>
-            </div>
-            <div id="saved" phx-update="stream">
+              {mode(@run.mode)} · {@run.model} ·
+              <.local_time id="experiment-date" datetime={@run.inserted_at} format="datetime" /> ·
               <.link
-                :for={{id, row} <- @streams.saved}
-                id={id}
-                navigate={~p"/experiments/#{row.id}"}
-                class="ex-row"
+                id="original-timeline"
+                class="text-primary hover:underline"
+                navigate={~p"/sessions/#{@run.session_id}/timeline?#{@app_params}"}
               >
-                <div class="min-w-0">
-                  <p class="truncate font-semibold">{row.name}</p>
-                  <p class="ex-note truncate">
-                    {row.session_id} · {mode(row.mode)}{if row.model != row.name,
-                      do: " · " <> row.model}
-                  </p>
-                </div>
-                <div>
-                  <p class={["font-semibold", tint(row.highlight.delta)]}>{row.highlight.summary}</p>
-                  <p class="ex-note">{row.highlight.label}</p>
-                </div>
-                <.local_time
-                  id={"at-"<>id}
-                  datetime={row.inserted_at}
-                  format="datetime"
-                  class="ex-note"
-                />
-                <.icon name="hero-chevron-right" class="size-4 text-base-content/45" />
+                Original timeline
               </.link>
-            </div>
-          </section>
-          <div id="compare-panel" hidden={@view != :compare}>
-            <DodoRouterWeb.ExperimentCompare.viewer policies />
-          </div>
-          <section id="batch-panel" hidden={@view != :batch} class="ex-surface p-5">
-            <div
-              :if={@batch}
-              id="batch-summary"
-              role="status"
-              class="mb-5 space-y-2 rounded-xl bg-base-200 p-4 text-sm"
+            </DodoRouterWeb.ExperimentDecision.header>
+            <.results replies={@replies} run={@run} highlight={@highlight} />
+          <% @view == :compare -> %>
+            <.link
+              id="comparison-back"
+              navigate={
+                if @original,
+                  do: ~p"/sessions/#{@original.session_id}/timeline?#{@app_params}",
+                  else: ~p"/conversations?#{@app_params}"
+              }
+              class="inline-flex items-center gap-1.5 text-sm text-base-content/65 hover:text-primary"
             >
-              <h3 class="font-semibold">
-                {@batch.faster} faster · {@batch.slower} slower across {@batch.measured} successful timed pairs
-              </h3>
-              <div :for={{session, result} <- @batch.runs}>
-                <%= case result do %>
-                  <% {:ok,r} -> %>
-                    <.link
-                      navigate={~p"/experiments/#{r.experiment_id}"}
-                      class="text-primary hover:underline"
-                    >
-                      {session} · See results →
-                    </.link>
-                  <% {:error,reason} -> %>
-                    {session} · {reason}
-                <% end %>
-              </div>
-            </div>
-            <h2 class="font-semibold">Choose up to 10 text requests</h2>
-            <p class="ex-note mt-1">
-              Each conversation runs separately and saves its own result. Selections carry over when you search.
-            </p>
-            <.form id="batch-search" for={@query} phx-change="search" phx-submit="search" class="mt-3">
-              <.input
-                field={@query[:q]}
-                type="search"
-                aria-label="Search requests"
-                phx-debounce="250"
-                placeholder="Find a conversation, ID or router"
-                disabled={@running}
-              />
-            </.form>
-            <.form id="batch-form" for={@form} phx-submit="batch" phx-change="pick">
-              <div class="flex justify-between items-center mb-2">
-                <span class="ex-note">
-                  {if @matches == 100,
-                    do: "Latest 100 matches",
-                    else: ngettext("%{count} match", "%{count} matches", @matches)}
-                </span>
-                <button
-                  :if={@selected != []}
-                  type="button"
-                  class="text-xs text-primary hover:underline cursor-pointer"
-                  disabled={@running}
-                  id="batch-clear"
-                  phx-click="clear"
-                >
-                  Clear selection
-                </button>
-              </div>
-              <fieldset disabled={@running} class="ex-choices">
-                <label :for={row <- @rows}>
-                  <input
-                    type="checkbox"
-                    class="checkbox checkbox-primary checkbox-sm"
-                    name="batch[logs][]"
-                    id={"choose-#{row.id}"}
-                    value={row.id}
-                    checked={row.id in @selected}
-                    disabled={length(@selected) >= 10 && row.id not in @selected}
-                  />
-                  <span class="min-w-0">
-                    <span class="block truncate font-medium">{row.name || row.session}</span>
-                    <span class="ex-note block truncate">
-                      {row.router} · {row.model} · {String.slice(row.id, 0, 8)}
-                    </span>
-                  </span>
-                  <.local_time id={"at-"<>row.id} datetime={row.at} format="datetime" class="ex-note" />
-                </label>
-                <p :if={@rows == []} class="p-6 text-center ex-note">
-                  No matching text requests. Try another name or router.
-                </p>
-              </fieldset>
-              <fieldset class="mt-5 grid gap-x-5 sm:grid-cols-2" disabled={@running}>
-                <.input
-                  field={@form[:key]}
-                  label="Provider"
-                  type="select"
-                  prompt="Choose provider"
-                  options={@keys}
-                  required
-                />
-                <.input field={@form[:model]} label="Model ID" required />
-                <.input
-                  field={@form[:name]}
-                  label="Experiment name"
-                  maxlength="120"
-                  placeholder="Use model name"
-                />
-                <.input
-                  field={@form[:mode]}
-                  type="select"
-                  label="History"
-                  options={[
-                    {"Independent · 20-second window", "independent"},
-                    {"Stateful · consecutive turns", "stateful"}
-                  ]}
-                />
-                <p class="ex-note sm:col-span-2">
-                  {if @form[:mode].value == "stateful",
-                    do:
-                      "Each new answer feeds the next turn. Select consecutive turns from a plain text conversation.",
-                    else:
-                      "Each request keeps its recorded history. Start times within a conversation must be at most 20 seconds apart."}
-                </p>
-                <details class="mt-3 text-sm sm:col-span-2">
-                  <summary class="cursor-pointer text-primary">Replace system prompt</summary>
-                  <.input
-                    field={@form[:prompt]}
-                    type="textarea"
-                    label="Optional prompt for all selected requests"
-                  />
-                </details>
-              </fieldset>
-              <div class="mt-5 border-t border-base-300 pt-4 flex flex-wrap gap-3 items-center justify-between">
-                <div id="batch-scope" role="status">
-                  <strong class="text-sm">
-                    {pluralize(length(@selected), "request")} · {pluralize(@sessions, "conversation")}
-                  </strong>
-                  <p class="ex-note">
-                    Each call may incur charges. Stay here until the batch finishes.
-                  </p>
+              <.icon name="hero-arrow-left" class="size-4" /> {if @original,
+                do: "Original conversation",
+                else: "Conversations"}
+            </.link>
+            <DodoRouterWeb.ExperimentCompare.picker
+              original={@original}
+              candidate={@candidate}
+              error={@comparison_error}
+              options={@streams.conversations}
+              query={@query}
+              app_params={@app_params}
+            />
+          <% true -> %>
+            <.link
+              navigate={~p"/experiments/pipelines/from-traffic?#{@app_params}"}
+              id="batch-back"
+              class="inline-flex items-center gap-1.5 text-sm text-base-content/65 hover:text-primary"
+            >
+              <.icon name="hero-arrow-left" class="size-4" /> New experiment
+            </.link>
+            <header>
+              <p class="ex-kicker">Conversation replay</p>
+              <h1 class="text-3xl tracking-tight font-semibold mt-1">Choose requests</h1>
+            </header>
+            <section id="batch-panel" class="ex-surface p-5">
+              <div
+                :if={@batch}
+                id="batch-summary"
+                role="status"
+                class="mb-5 space-y-2 rounded-xl bg-base-200 p-4 text-sm"
+              >
+                <h3 class="font-semibold">
+                  {@batch.faster} faster · {@batch.slower} slower across {@batch.measured} successful timed pairs
+                </h3>
+                <div :for={{session, result} <- @batch.runs}>
+                  <%= case result do %>
+                    <% {:ok,r} -> %>
+                      <.link
+                        navigate={~p"/experiments/#{r.experiment_id}?#{@app_params}"}
+                        class="text-primary hover:underline"
+                      >
+                        {session} · See results →
+                      </.link>
+                    <% {:error,reason} -> %>
+                      {session} · {reason}
+                  <% end %>
                 </div>
-                <button
-                  class="btn btn-primary btn-sm"
-                  disabled={@running || @selected == [] || length(@selected) > 10 || @keys == []}
-                  data-confirm={"Send #{pluralize(length(@selected),"request")} across #{pluralize(@sessions,"conversation")} to #{@form[:model].value || "the selected provider"}? Each call may incur charges."}
-                >
-                  {if @running, do: "Running…", else: "Run paid batch"}
-                </button>
               </div>
-              <p :if={@keys == []} class="ex-note">
-                <.link navigate={~p"/providers"} class="text-primary hover:underline">
-                  Connect a model provider
-                </.link>
-                to run paid experiments.
+              <h2 class="font-semibold">Choose up to 10 text requests</h2>
+              <p class="ex-note mt-1">
+                Each conversation runs separately and saves its own result. Selections carry over when you search.
               </p>
-            </.form>
-          </section>
+              <.form
+                id="batch-search"
+                for={@query}
+                phx-change="search"
+                phx-submit="search"
+                class="mt-3"
+              >
+                <.input
+                  field={@query[:q]}
+                  type="search"
+                  aria-label="Search requests"
+                  phx-debounce="250"
+                  placeholder="Find a conversation, ID or router"
+                  disabled={@running}
+                />
+              </.form>
+              <.form id="batch-form" for={@form} phx-submit="batch" phx-change="pick">
+                <div class="flex justify-between items-center mb-2">
+                  <span class="ex-note">
+                    {if @matches == 100,
+                      do: "Latest 100 matches",
+                      else: ngettext("%{count} match", "%{count} matches", @matches)}
+                  </span>
+                  <button
+                    :if={@selected != []}
+                    type="button"
+                    class="text-xs text-primary hover:underline cursor-pointer"
+                    disabled={@running}
+                    id="batch-clear"
+                    phx-click="clear"
+                  >
+                    Clear selection
+                  </button>
+                </div>
+                <fieldset disabled={@running} class="ex-choices">
+                  <label :for={row <- @rows}>
+                    <input
+                      type="checkbox"
+                      class="checkbox checkbox-primary checkbox-sm"
+                      name="batch[logs][]"
+                      id={"choose-#{row.id}"}
+                      value={row.id}
+                      checked={row.id in @selected}
+                      disabled={length(@selected) >= 10 && row.id not in @selected}
+                    />
+                    <span class="min-w-0">
+                      <span class="block truncate font-medium">{row.name || row.session}</span>
+                      <span class="ex-note block truncate">
+                        {row.router} · {row.model} · {String.slice(row.id, 0, 8)}
+                      </span>
+                    </span>
+                    <.local_time
+                      id={"at-"<>row.id}
+                      datetime={row.at}
+                      format="datetime"
+                      class="ex-note"
+                    />
+                  </label>
+                  <p :if={@rows == []} class="p-6 text-center ex-note">
+                    No matching text requests. Try another name or router.
+                  </p>
+                </fieldset>
+                <fieldset class="mt-5 grid gap-x-5 sm:grid-cols-2" disabled={@running}>
+                  <.input
+                    field={@form[:key]}
+                    label="Provider"
+                    type="select"
+                    prompt="Choose provider"
+                    options={@keys}
+                    required
+                  />
+                  <.input field={@form[:model]} label="Model ID" required />
+                  <.input
+                    field={@form[:name]}
+                    label="Experiment name"
+                    maxlength="120"
+                    placeholder="Use model name"
+                  />
+                  <.input
+                    field={@form[:mode]}
+                    type="select"
+                    label="History"
+                    options={[
+                      {"Independent · 20-second window", "independent"},
+                      {"Stateful · consecutive turns", "stateful"}
+                    ]}
+                  />
+                  <p class="ex-note sm:col-span-2">
+                    {if @form[:mode].value == "stateful",
+                      do:
+                        "Each new answer feeds the next turn. Select consecutive turns from a plain text conversation.",
+                      else:
+                        "Each request keeps its recorded history. Start times within a conversation must be at most 20 seconds apart."}
+                  </p>
+                  <details class="mt-3 text-sm sm:col-span-2">
+                    <summary class="cursor-pointer text-primary">Replace system prompt</summary>
+                    <.input
+                      field={@form[:prompt]}
+                      type="textarea"
+                      label="Optional prompt for all selected requests"
+                    />
+                  </details>
+                </fieldset>
+                <div class="mt-5 border-t border-base-300 pt-4 flex flex-wrap gap-3 items-center justify-between">
+                  <div id="batch-scope" role="status">
+                    <strong class="text-sm">
+                      {pluralize(length(@selected), "request")} · {pluralize(
+                        @sessions,
+                        "conversation"
+                      )}
+                    </strong>
+                    <p class="ex-note">
+                      Each call may incur charges. Stay here until the batch finishes.
+                    </p>
+                  </div>
+                  <button
+                    class="btn btn-primary btn-sm"
+                    disabled={@running || @selected == [] || length(@selected) > 10 || @keys == []}
+                    data-confirm={"Send #{pluralize(length(@selected),"request")} across #{pluralize(@sessions,"conversation")} to #{@form[:model].value || "the selected provider"}? Each call may incur charges."}
+                  >
+                    {if @running, do: "Running…", else: "Run paid batch"}
+                  </button>
+                </div>
+                <p :if={@keys == []} class="ex-note">
+                  <.link navigate={~p"/providers"} class="text-primary hover:underline">
+                    Connect a model provider
+                  </.link>
+                  to run paid experiments.
+                </p>
+              </.form>
+            </section>
         <% end %>
       </div>
     </Layouts.app>

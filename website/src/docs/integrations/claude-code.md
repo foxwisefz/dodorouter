@@ -14,6 +14,6 @@ export ANTHROPIC_AUTH_TOKEN="$DODO_ROUTER_API_KEY"
 claude -p "Reply with the word pong."
 ```
 
-Open **Logs**, select your router, and open the request containing that prompt. The response and provider attempts confirm which model answered. If the client reports a missing route, check that `ANTHROPIC_BASE_URL` ends at your router slug. [Anthropic Messages reference](/docs/api/messages/).
+Open **Conversations → Search requests**, select your router, and open the request containing that prompt. The response and provider attempts confirm which model answered. If the client reports a missing route, check that `ANTHROPIC_BASE_URL` ends at your router slug. [Anthropic Messages reference](/docs/api/messages/).
 
 Run `claude` in the same shell to start an interactive session. If you also use a direct Anthropic login, `/status` in Claude Code shows the active base URL and credential source. [Claude Code gateway configuration](https://code.claude.com/docs/en/llm-gateway-connect).

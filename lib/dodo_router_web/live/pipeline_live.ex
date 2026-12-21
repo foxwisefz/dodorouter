@@ -1,19 +1,37 @@
 defmodule DodoRouterWeb.PipelineLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Pipelines, Providers, Routers}
+  alias DodoRouter.Pipelines
 
   alias DodoRouterWeb.{TrafficStudy, ExperiencePlan, ExperienceReview}
 
-  @models ~w(kimi-k3 kimi-k3.1-pro gemini-4-carbon)
   @impl true
   def mount(params, _, socket) do
     scope = socket.assigns.current_scope
-    routers = Routers.list_routers(scope.user)
+
+    case DodoRouter.Applications.resolve(scope, params) do
+      :error ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> redirect(to: ~p"/applications")}
+
+      {:ok, app, routers} ->
+        open(
+          assign(socket, client_app: app, app_params: DodoRouter.Applications.params(app)),
+          params,
+          routers
+        )
+    end
+  end
+
+  defp open(socket, params, routers) do
+    scope = socket.assigns.current_scope
     ids = Enum.map(routers, & &1.id)
 
     socket =
       assign(socket,
-        page_title: "Pipeline studio",
+        page_title: "New experiment",
+        source_routes: routers,
         ids: ids,
         reveal: false,
         error: nil,
@@ -33,84 +51,20 @@ defmodule DodoRouterWeb.PipelineLive do
         {:ok, socket |> assign(:id, id) |> refresh()}
 
       true ->
-        {speech, writers} =
-          Providers.list_provider_keys(scope.user)
-          |> Enum.split_with(&(&1.provider_slug == "elevenlabs"))
+        destination =
+          cond do
+            is_binary(params["copy"]) ->
+              ~p"/experiments/pipelines/#{params["copy"]}?#{socket.assigns.app_params}"
 
-        keys = fn list -> Enum.map(list, &{"#{&1.label} · #{&1.provider_slug}", &1.id}) end
-        recent = Pipelines.list(scope, ids)
+            params["new"] == "1" ->
+              ~p"/experiments/pipelines/from-traffic?#{socket.assigns.app_params}"
 
-        form = %{
-          "name" => "Bedtime stories",
-          "seconds" => "30",
-          "max_cost_usd" => "5",
-          "concurrency" => "2",
-          "speech_model" => "eleven_flash_v2_5",
-          "definition" => example(writers),
-          "router_id" => List.first(ids)
-        }
-
-        form =
-          Enum.reduce(Enum.with_index(@models, 1), form, fn {model, i}, acc ->
-            Map.put(acc, "model_#{i}", model)
-          end)
-
-        {mode, form, error} =
-          if is_binary(params["copy"]) do
-            case Pipelines.get(scope, ids, params["copy"], true) do
-              {:ok, exp} ->
-                fields = %{
-                  "router_id" => exp["router_id"],
-                  "definition" => Jason.encode!(exp["definition"], pretty: true)
-                }
-
-                {:custom, Map.merge(form, fields), nil}
-
-              {:error, _} ->
-                {:story, form, "Experiment unavailable."}
-            end
-          else
-            {:story, form, nil}
+            true ->
+              DodoRouterWeb.ApplicationPath.for_section(scope, params, :experiments)
           end
 
-        {:ok,
-         socket
-         |> assign(
-           routers: Enum.map(routers, &{&1.slug, &1.id}),
-           writers: keys.(writers),
-           speech: keys.(speech),
-           models: @models,
-           empty: recent == [],
-           mode: mode,
-           error: error,
-           estimate: nil,
-           form: to_form(form, as: :experiment)
-         )
-         |> stream(:recent, recent)}
+        {:ok, redirect(socket, to: destination)}
     end
-  end
-
-  defp example(writers) do
-    id =
-      case writers do
-        [key | _] -> key.id
-        [] -> "your-provider-key-id"
-      end
-
-    Jason.encode!(
-      %{
-        name: "First draft",
-        input: "Write a short story about a lighthouse.",
-        max_cost_usd: 2,
-        concurrency: 2,
-        stages: [%{id: "write", type: "text", model: "kimi-k3", provider_key_id: id}],
-        variations: [
-          %{name: "Original", overrides: %{}},
-          %{name: "Dialogue", overrides: %{write: %{system_prompt: "Use only dialogue."}}}
-        ]
-      },
-      pretty: true
-    )
   end
 
   defp refresh(socket) do
@@ -123,7 +77,12 @@ defmodule DodoRouterWeb.PipelineLive do
           if exp["status"] == "running" and connected?(socket),
             do: Process.send_after(self(), :poll, 1500)
 
-        assign(socket, experiment: exp, timer: timer, page_title: exp["name"])
+        title =
+          if exp["study"] && !a.reveal && exp["status"] != "draft",
+            do: "Experience comparison",
+            else: exp["name"]
+
+        assign(socket, experiment: exp, timer: timer, page_title: title)
 
       {:error, _} ->
         socket
@@ -144,7 +103,23 @@ defmodule DodoRouterWeb.PipelineLive do
     filters =
       params |> Map.take(~w(router_id session_id)) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
 
-    {:noreply, push_navigate(socket, to: ~p"/experiments/pipelines/from-traffic?#{filters}")}
+    filters = Map.put(filters, "goal", socket.assigns.planner.goal)
+
+    {:noreply,
+     push_navigate(socket,
+       to:
+         ~p"/experiments/pipelines/from-traffic?#{Map.merge(filters, socket.assigns.app_params)}"
+     )}
+  end
+
+  def handle_event("plan-customize", _, %{assigns: %{planner: plan} = a} = socket)
+      when is_map(plan) do
+    seed = ExperiencePlan.selection(plan)
+
+    {:noreply,
+     socket
+     |> assign(planner: nil, error: nil)
+     |> TrafficStudy.customize(a.source_routes, seed, plan.filters)}
   end
 
   def handle_event("plan-" <> action, payload, socket) do
@@ -174,66 +149,6 @@ defmodule DodoRouterWeb.PipelineLive do
   def handle_event("study-" <> action, payload, socket),
     do: {:noreply, TrafficStudy.change(socket, action, payload)}
 
-  def handle_event("mode", %{"mode" => mode}, socket) do
-    {:noreply,
-     assign(socket,
-       mode: if(mode == "custom", do: :custom, else: :story),
-       estimate: nil,
-       error: nil
-     )}
-  end
-
-  def handle_event("update", %{"experiment" => params}, socket) do
-    {:noreply,
-     assign(socket,
-       form: to_form(Map.merge(socket.assigns.form.params, params), as: :experiment),
-       estimate: nil,
-       error: nil
-     )}
-  end
-
-  def handle_event("submit", %{"experiment" => params} = payload, socket) do
-    a = socket.assigns
-    router = params["router_id"]
-
-    socket =
-      assign(socket,
-        form: to_form(Map.merge(a.form.params, params), as: :experiment),
-        error: nil,
-        estimate: nil
-      )
-
-    with true <- router in a.ids,
-         {:ok, definition} <- definition(a.mode, params) do
-      case payload["action"] do
-        "custom" ->
-          fields =
-            Map.put(
-              socket.assigns.form.params,
-              "definition",
-              Jason.encode!(definition, pretty: true)
-            )
-
-          {:noreply, assign(socket, mode: :custom, form: to_form(fields, as: :experiment))}
-
-        "save" ->
-          navigate(socket, Pipelines.create(a.current_scope, router, definition))
-
-        "run" ->
-          navigate(socket, Pipelines.run(a.current_scope, router, definition))
-
-        _ ->
-          case Pipelines.estimate(a.current_scope, router, definition) do
-            {:ok, estimate} -> {:noreply, assign(socket, :estimate, estimate)}
-            {:error, msg} -> failure(socket, msg)
-          end
-      end
-    else
-      false -> failure(socket, "Select a router you own.")
-      {:error, msg} -> failure(socket, msg)
-    end
-  end
-
   def handle_event("reveal", _, socket),
     do: {:noreply, socket |> assign(:reveal, true) |> refresh()}
 
@@ -261,7 +176,9 @@ defmodule DodoRouterWeb.PipelineLive do
   end
 
   defp navigate(socket, {:ok, %{id: id}}),
-    do: {:noreply, push_navigate(socket, to: ~p"/experiments/pipelines/#{id}")}
+    do:
+      {:noreply,
+       push_navigate(socket, to: ~p"/experiments/pipelines/#{id}?#{socket.assigns.app_params}")}
 
   defp navigate(socket, {:error, msg}), do: failure(socket, msg)
   defp updated(socket, {:ok, _}), do: {:noreply, socket |> assign(:error, nil) |> refresh()}
@@ -283,47 +200,6 @@ defmodule DodoRouterWeb.PipelineLive do
 
   defp number(_), do: nil
 
-  defp definition(:custom, params) do
-    case Jason.decode(params["definition"] || "") do
-      {:ok, map} when is_map(map) -> {:ok, map}
-      _ -> {:error, "Enter a valid JSON object."}
-    end
-  end
-
-  defp definition(:story, p) do
-    speech = %{
-      "provider_key_id" => p["speech"],
-      "model" => p["speech_model"],
-      "voice" => p["voice"],
-      "voices" => %{"character1" => p["voice_1"], "character2" => p["voice_2"]}
-    }
-
-    speech =
-      if p["rate"] in [nil, ""],
-        do: speech,
-        else: Map.put(speech, "usd_per_1000_characters", number(p["rate"]))
-
-    speech =
-      if p["interrupt_after_ms"] in [nil, ""],
-        do: speech,
-        else: Map.put(speech, "interrupt_after_ms", number(p["interrupt_after_ms"]))
-
-    writers =
-      for i <- 1..3, do: %{"model" => p["model_#{i}"], "provider_key_id" => p["writer_#{i}"]}
-
-    {:ok,
-     %{
-       "template" => "storytelling",
-       "name" => p["name"],
-       "input" => p["input"],
-       "speech" => speech,
-       "writers" => writers,
-       "seconds" => number(p["seconds"]),
-       "max_cost_usd" => number(p["max_cost_usd"]),
-       "concurrency" => number(p["concurrency"])
-     }}
-  end
-
   defp money(value) when is_number(value),
     do: "$" <> :erlang.float_to_binary(value / 1, decimals: 4)
 
@@ -339,36 +215,53 @@ defmodule DodoRouterWeb.PipelineLive do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <main class="pipeline space-y-5">
-        <.link
-          class="inline-flex items-center gap-1 text-sm text-base-content/65 hover:text-primary"
-          navigate={
-            if @experiment && !@experiment["study"],
-              do: ~p"/experiments/pipelines",
-              else: ~p"/experiments"
-          }
-        >
-          <.icon name="hero-arrow-left" class="size-4" /> {if @experiment && !@experiment["study"],
-            do: "Pipeline studio",
-            else: "Experiments"}
-        </.link>
-        <header class="pipe-title">
-          <h1 class="text-3xl font-semibold tracking-tight">
-            {@page_title}
-          </h1>
-          <span :if={!@experiment} class="ex-note flex items-center gap-1">
-            <.icon name="hero-lock-closed" class="size-4" /> Production routing stays unchanged
-          </span>
-        </header>
-        <%= cond do %>
-          <% @live_action == :traffic && @planner -> %>
+        <%= if @experiment do %>
+          <DodoRouterWeb.ExperimentDecision.header
+            title={@page_title}
+            method="Blind review"
+            app_id={@app_params["application_id"]}
+            decision_id={
+              if @reveal && @experiment["status"] != "draft",
+                do: if(@experiment["study"], do: "experience-decision", else: "pipeline-timing")
+            }
+            evidence_id={if @reveal && @experiment["runs"] != [], do: "experiment-evidence"}
+          />
+          <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">{@error}</p>
+          <.review app_params={@app_params} exp={@experiment} reveal={@reveal} />
+        <% else %>
+          <.link
+            navigate={
+              if @client_app,
+                do: ~p"/applications/#{@client_app.id}/experiments",
+                else: ~p"/experiments"
+            }
+            class="inline-flex items-center gap-1 text-primary text-sm"
+          >
+            <.icon name="hero-arrow-left" class="size-4" /> {if @client_app,
+              do: @client_app.name <> " / "}Experiments
+          </.link>
+          <header class="pipe-title">
+            <h1 class="text-3xl font-semibold tracking-tight">New experiment</h1>
+            <span class="ex-note flex items-center gap-1">
+              <.icon name="hero-lock-closed" class="size-4" /> Production routing stays unchanged
+            </span>
+          </header>
+          <DodoRouterWeb.ExperimentGoals.methods app_params={@app_params} />
+          <%= if @planner do %>
             <ExperiencePlan.editor plan={@planner} error={@error} />
-          <% @live_action == :traffic -> %>
-            <.link
-              navigate={~p"/experiments/pipelines/from-traffic"}
-              class="link link-primary text-sm"
-            >
-              Use suggested scenarios
-            </.link>
+          <% else %>
+            <div class="flex justify-between gap-3 flex-wrap items-center">
+              <h2 class="font-semibold">Customize examples and candidates</h2>
+              <.link
+                navigate={
+                  ~p"/experiments/pipelines/from-traffic?#{Map.merge(@app_params, Map.take(@filters.params, ~w(session_id router_id)))}"
+                }
+                class="text-sm text-primary"
+                data-confirm="Discard edits and use suggested examples?"
+              >
+                Reset to suggestions
+              </.link>
+            </div>
             <TrafficStudy.editor
               streams={@streams}
               labels={@labels}
@@ -386,256 +279,7 @@ defmodule DodoRouterWeb.PipelineLive do
               error={@error}
               estimate={@estimate}
             />
-          <% @experiment -> %>
-            <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">{@error}</p>
-            <.review exp={@experiment} reveal={@reveal} />
-          <% true -> %>
-            <.link
-              navigate={~p"/experiments/pipelines/from-traffic"}
-              id="from-traffic"
-              class="pipe-title pipe-hero transition-colors hover:border-primary"
-            >
-              <div>
-                <h2 class="font-semibold">Compare experiences</h2>
-                <p class="text-sm mt-1">
-                  Discover linked requests, compare the wait and listen blind.
-                </p>
-              </div>
-              <span class="btn btn-primary btn-sm">
-                Choose requests <.icon name="hero-arrow-right" class="size-4" />
-              </span>
-            </.link>
-            <div class="pipe-layout">
-              <div class="space-y-4 min-w-0">
-                <div class="tabs tabs-box w-fit">
-                  <button
-                    :for={{key, title} <- [story: "Storytelling", custom: "Custom JSON"]}
-                    id={"pipeline-#{key}"}
-                    class={["tab", @mode == key && "tab-active"]}
-                    phx-click="mode"
-                    phx-value-mode={key}
-                    aria-pressed={to_string(key == @mode)}
-                  >
-                    {title}
-                  </button>
-                </div>
-                <p :if={@routers == []} class="alert">Create a router before saving a pipeline.</p>
-                <.form
-                  for={@form}
-                  id={if @mode == :story, do: "pipeline-story-form", else: "pipeline-json"}
-                  phx-submit="submit"
-                  phx-change="update"
-                  class="ex-surface pipe-form"
-                >
-                  <section class="space-y-3">
-                    <div :if={@mode == :story} class="pipe-hero">
-                      <p class="flex items-center gap-2 font-medium text-primary">
-                        <.icon name="hero-speaker-wave" class="size-5" />6 variations
-                      </p>
-                      <p class="text-sm mt-1">
-                        Give three writers the same prompt. Hear each story with one narrator and with a cast, then rate the takes blind.
-                      </p>
-                    </div>
-                    <div class="pipe-row">
-                      <.input
-                        field={@form[:router_id]}
-                        type="select"
-                        options={@routers}
-                        label="Router"
-                        required
-                      />
-                      <.input
-                        :if={@mode == :story}
-                        field={@form[:name]}
-                        label="Experiment name"
-                        required
-                      />
-                    </div>
-                    <%= if @mode == :story do %>
-                      <.input
-                        field={@form[:input]}
-                        type="textarea"
-                        rows="4"
-                        phx-debounce="blur"
-                        label="Story prompt"
-                        required
-                        placeholder="Tell a bedtime story about a fox and a falling star…"
-                      />
-                    <% else %>
-                      <.input
-                        field={@form[:definition]}
-                        class="textarea w-full font-mono"
-                        label="Pipeline definition"
-                        type="textarea"
-                        rows="20"
-                        required
-                        spellcheck="false"
-                        phx-debounce="blur"
-                      />
-                      <details>
-                        <summary class="cursor-pointer text-sm">Your connection IDs</summary>
-                        <p :for={{label, id} <- @writers ++ @speech} class="ex-note mt-2">
-                          {label} · <code>{id}</code>
-                        </p>
-                      </details>
-                    <% end %>
-                  </section>
-                  <section :if={@mode == :story} class="space-y-3">
-                    <h2 class="pipe-step"><span class="pipe-letter">1</span>Write</h2>
-                    <div :for={{_, i} <- Enum.with_index(@models, 1)} class="pipe-split">
-                      <.input
-                        field={@form["writer_#{i}"]}
-                        type="select"
-                        options={@writers}
-                        prompt="Choose connection"
-                        label={"Writer #{i}"}
-                        required
-                      />
-                      <.input field={@form["model_#{i}"]} label="Model ID" required />
-                    </div>
-                  </section>
-                  <section :if={@mode == :story} class="space-y-3">
-                    <h2 class="pipe-step"><span class="pipe-letter">2</span>Narrate</h2>
-                    <div class="pipe-split">
-                      <.input
-                        field={@form[:speech]}
-                        label="ElevenLabs connection"
-                        type="select"
-                        options={@speech}
-                        prompt="Choose connection"
-                        required
-                      />
-                      <.input field={@form[:speech_model]} label="Speech model" required />
-                    </div>
-                    <div class="pipe-row">
-                      <.input field={@form[:voice]} label="Narrator voice ID" required />
-                      <.input field={@form[:voice_1]} label="Character 1 voice ID" required />
-                      <.input field={@form[:voice_2]} label="Character 2 voice ID" required />
-                    </div>
-                    <div class="pipe-split">
-                      <.input
-                        field={@form[:seconds]}
-                        type="number"
-                        label="Preview length (seconds)"
-                        min="1"
-                        max="60"
-                        required
-                      />
-                      <.input
-                        field={@form[:rate]}
-                        type="number"
-                        label="Fallback USD per 1,000 characters"
-                        step="any"
-                        min="0"
-                        placeholder="Only for unpriced models"
-                      />
-                    </div>
-                    <.input
-                      field={@form[:interrupt_after_ms]}
-                      type="number"
-                      min="0"
-                      max="60000"
-                      label="Simulate interruption after first audio (ms)"
-                      placeholder="Optional, e.g. 3000"
-                    />
-                    <p class="ex-note">
-                      Estimate how much audio would be buffered and unheard. The full preview still runs.
-                    </p>
-                  </section>
-                  <section class="space-y-3">
-                    <div :if={@mode == :story} class="pipe-split">
-                      <.input
-                        field={@form[:max_cost_usd]}
-                        label="Budget (USD)"
-                        type="number"
-                        step="any"
-                        min="0.01"
-                        max="1000"
-                        required
-                      />
-                      <.input
-                        field={@form[:concurrency]}
-                        label="Concurrent runs"
-                        type="number"
-                        min="1"
-                        max="4"
-                        required
-                      />
-                    </div>
-                    <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">
-                      {@error}
-                    </p>
-                    <p :if={@estimate} class="pipe-hero text-sm">
-                      Estimated maximum <strong>{money(@estimate.estimated_max_usd)}</strong>
-                      across {@estimate.candidates} variations · {money(@estimate.max_cost_usd)} budget
-                      <span
-                        :if={@estimate.estimated_max_usd > @estimate.max_cost_usd}
-                        class="block font-medium mt-1 text-error"
-                      >
-                        Over budget. Reduce the scope or raise the budget to run.
-                      </span>
-                    </p>
-                    <div class="pipe-title">
-                      <button
-                        class="btn btn-ghost btn-sm"
-                        type="submit"
-                        name="action"
-                        value="estimate"
-                      >
-                        Estimate cost
-                      </button>
-                      <button
-                        :if={@mode == :story}
-                        id="pipeline-to-json"
-                        class="btn btn-ghost btn-sm"
-                        type="submit"
-                        name="action"
-                        value="custom"
-                        data-confirm="Replace the Custom JSON editor contents with this setup?"
-                      >
-                        Edit as JSON
-                      </button>
-                      <div class="flex gap-2 flex-wrap">
-                        <button class="btn btn-sm" type="submit" name="action" value="save">
-                          Save draft
-                        </button>
-                        <button
-                          class="btn btn-primary btn-sm"
-                          type="submit"
-                          name="action"
-                          value="run"
-                          data-confirm="Run this experiment now? Provider charges may apply."
-                          phx-disable-with="Starting…"
-                        >
-                          <.icon name="hero-play-solid" class="size-4" />Run experiment
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-                </.form>
-              </div>
-              <aside class="pipe-rail ex-surface">
-                <h2 class="font-semibold mb-2">Recent experiments</h2>
-                <p :if={@empty} class="ex-note">
-                  Your drafts and listening comparisons will appear here.
-                </p>
-                <div id="recent-pipelines" phx-update="stream">
-                  <.link
-                    :for={{dom_id, exp} <- @streams.recent}
-                    id={dom_id}
-                    navigate={~p"/experiments/pipelines/#{exp.id}"}
-                    class="pipe-save"
-                  >
-                    <div class="font-medium text-sm">{exp.name}</div>
-                    <p :if={exp.study} class="text-xs text-primary">Traffic comparison</p>
-                    <div class="pipe-title ex-note mt-1">
-                      <span class="capitalize">{exp.status}</span>
-                      <.local_time id={"#{dom_id}-at"} datetime={exp.inserted_at} format="datetime" />
-                    </div>
-                  </.link>
-                </div>
-              </aside>
-            </div>
+          <% end %>
         <% end %>
       </main>
     </Layouts.app>
@@ -693,7 +337,9 @@ defmodule DodoRouterWeb.PipelineLive do
             :if={@study && !@working}
             id="study-reuse"
             class="btn btn-sm"
-            navigate={~p"/experiments/pipelines/from-traffic?#{[experiment_id: @exp["id"]]}"}
+            navigate={
+              ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "experiment_id", @exp["id"])}"
+            }
           >
             {if @draft, do: "Review and run draft", else: "Reuse setup"}
           </.link>
@@ -708,7 +354,7 @@ defmodule DodoRouterWeb.PipelineLive do
             {if @draft, do: "Run draft", else: "Run again"}
           </button>
           <button
-            :if={!@reveal and !(@study and (@draft or @working))}
+            :if={!@blind and !@reveal and !(@study and (@draft or @working))}
             id="pipeline-reveal"
             class="btn btn-sm btn-primary"
             phx-click="reveal"
@@ -719,20 +365,54 @@ defmodule DodoRouterWeb.PipelineLive do
           </button>
         </div>
       </header>
-      <p :if={@study && @exp["objective"] not in [nil, ""]} class="text-sm font-medium">
+      <p :if={@study && !@blind && @exp["objective"] not in [nil, ""]} class="text-sm font-medium">
         Review goal · {@exp["objective"]}
       </p>
-      <ExperienceReview.review :if={@blind} exp={@exp} />
-      <TrafficStudy.results :if={@study and @reveal and !@draft} exp={@exp} audio={@audio} />
-      <details :if={@exp["definition"] && !@study} class="ex-surface pipe-rail">
-        <summary class="text-sm cursor-pointer font-medium">Experiment definition</summary>
-        <.link
-          id="pipeline-copy"
-          class="btn btn-sm my-3"
-          navigate={~p"/experiments/pipelines?#{[copy: @exp["id"]]}"}
+      <section :if={@study && @working} id="study-progress" class="ex-surface space-y-4">
+        <h2 class="font-semibold text-lg">Preparing the blind review</h2>
+        <p class="ex-note">
+          {@completed} of {length(@runs)} samples complete. You can leave and return from Experiments. Provider calls continue in the background.
+        </p>
+        <progress
+          aria-label="Samples finished"
+          class="progress progress-primary"
+          max={max(length(@runs), 1)}
+          value={Enum.count(@runs, &(&1["status"] != "running"))}
         >
-          <.icon name="hero-document-duplicate" class="size-4" />Edit a copy
-        </.link>
+        </progress>
+        <div :for={{scenario, runs} <- @groups} class="border-t border-base-300 pt-3">
+          <h3 class="text-sm font-semibold mb-2">Scenario {scenario}</h3>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <div :for={run <- runs} class="flex gap-3 items-center rounded-xl bg-base-200 p-3 text-sm">
+              <strong>{run["label"]}</strong>
+              <.icon
+                :if={run["status"] == "running"}
+                name="hero-arrow-path"
+                class="size-4 motion-safe:animate-spin text-primary"
+              />
+              <span class="capitalize">{run["status"]}</span>
+              <span class="ml-auto text-xs">
+                {run["completed_stages"]} {if run["completed_stages"] == 1,
+                  do: "stage",
+                  else: "stages"} recorded
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <ExperienceReview.review :if={@blind} exp={@exp} />
+      <TrafficStudy.results
+        :if={@study and @reveal and !@draft}
+        app_params={@app_params}
+        exp={@exp}
+        audio={@audio}
+      />
+      <details
+        :if={@exp["definition"] && !@study}
+        id="experiment-definition"
+        class="ex-surface pipe-rail"
+      >
+        <summary class="text-sm cursor-pointer font-medium">Experiment definition</summary>
         <pre class="p-3 rounded-lg bg-base-200 overflow-auto max-h-72 text-xs">{Jason.encode!(@exp["definition"],pretty: true)}</pre>
       </details>
       <.summary
@@ -741,7 +421,11 @@ defmodule DodoRouterWeb.PipelineLive do
         audio={@audio}
         cost={@exp["cost_usd"]}
       />
-      <div :if={!@draft && !@blind} class="pipe-title">
+      <div
+        :if={!@draft && !@blind && !(@study && @working)}
+        id="experiment-evidence"
+        class="pipe-title"
+      >
         <p class="ex-note">
           {if @reveal,
             do: "Inspect each stage to see its output and timing.",
@@ -757,7 +441,11 @@ defmodule DodoRouterWeb.PipelineLive do
           />Keep position when switching
         </label>
       </div>
-      <section :for={{scenario, runs} <- @groups} :if={!@draft && !@blind} id={"scenario-#{scenario}"}>
+      <section
+        :for={{scenario, runs} <- @groups}
+        :if={!@draft && !@blind && !(@study && @working)}
+        id={"scenario-#{scenario}"}
+      >
         <div :if={@study} class="pipe-title mb-3">
           <h2 class="font-semibold">Scenario {scenario}</h2>
           <div :if={@reveal && @exp["sources"]} class="flex gap-3 text-sm text-primary">
@@ -791,6 +479,14 @@ defmodule DodoRouterWeb.PipelineLive do
   end
 
   defp summary(assigns) do
+    entries =
+      for run <- assigns.runs do
+        rating = human_rating(run)
+        {run["name"], if(run["status"] == "completed" && rating, do: rating["score"])}
+      end
+
+    {label, headline, note} = DodoRouterWeb.ExperimentDecision.score_summary(entries, 5)
+    assigns = assign(assigns, label: label, headline: headline, note: note)
     metric = if assigns.audio, do: "first_audio_ms", else: "elapsed_ms"
 
     longest =
@@ -809,7 +505,11 @@ defmodule DodoRouterWeb.PipelineLive do
     ~H"""
     <section id="pipeline-timing" class="ex-surface pipe-rail">
       <header class="pipe-title mb-3">
-        <h2 class="font-semibold">Side by side</h2>
+        <DodoRouterWeb.ExperimentDecision.verdict
+          label={"Your ratings · "<>@label}
+          headline={@headline}
+          note={@note}
+        />
         <span :if={is_number(@cost)} class="ex-note">
           {money(@cost)} total · Shared stages count once
         </span>

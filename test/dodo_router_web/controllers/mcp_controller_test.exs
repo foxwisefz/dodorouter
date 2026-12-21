@@ -485,6 +485,19 @@ defmodule DodoRouterWeb.MCPControllerTest do
       assert text =~ "quota"
     end
 
+    test "router discovery includes explicit application membership", %{
+      conn: conn,
+      token: token,
+      user: user,
+      router: router
+    } do
+      scope = DodoRouter.Accounts.Scope.for_user(user)
+      {:ok, app} = DodoRouter.Applications.save(scope, nil, "Walkbot", [router.id])
+      body = call_tool(conn, token, "list_routers") |> json_response(200) |> tool_json()
+      assert [%{"applications" => [%{"name" => "Walkbot", "id" => id}]}] = body["routers"]
+      assert id == app.id
+    end
+
     test "list_routers returns what the token reaches", %{
       conn: conn,
       token: token,

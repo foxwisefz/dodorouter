@@ -170,3 +170,34 @@ test("each demo control has a unique label target on the page", () => {
     assert.ok([...landing.matchAll(/<input\b[^>]*\sid="([^"]+)"/g)].some(([, id]) => id === target));
   }
 });
+
+test("the launch leads with a customer conversation and a qualified production decision", () => {
+  for (const path of ["/", "/v2/"]) {
+    const page = renderedPage(path);
+    const text = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const intro = page.split('id="summit-title">')[1].split('id="try"')[0]
+      .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(intro, /^See how customers experience your AI app\./);
+    assert.match(intro, /Storytime.*fictional.*bedtime.*nine seconds/i);
+    assert.match(text,/Play the 15-second demo/);
+    assert.match(text,/How the nine seconds break down/);
+    assert.deepEqual([...page.matchAll(/data-at="(\d+)"/g)].map(m=>Number(m[1])),[0,3,7,9]);
+    const audio = page.match(/src="data:audio\/mpeg;base64,([^"]+)"/)?.[1];
+    assert.ok(audio && Buffer.from(audio,"base64").equals(readFileSync(new URL("../prototype/conversation.mp3",import.meta.url))));
+    assert.match(text,/Fictional example · Prepared audio · Simulated timing and prices/);
+    assert.match(text,/Where to focus/);
+    assert.match(text,/Change history/);
+    assert.match(text,/list_opportunities/);
+    assert.match(page,/id="studio"/);
+    assert.match(page,/id="try"/);
+    assert.match(page,/id="diagnose"/);
+    assert.doesNotMatch(page, /autoplay|guaranteed savings|background alerts/i);
+    for (const asset of ["media","samples","player","studio"]) {
+      assert.ok(page.includes('defer src="/assets/storytime/'+asset+'.js"'));
+      assert.ok(statSync(new URL('assets/storytime/'+asset+'.js',output)).size>100);
+    }
+    for (const target of ["quickstart","routing-changes","agent-access","pipeline-experiments"]) {
+      assert.ok(page.includes('href="/docs/'+target+'/"'));
+    }
+  }
+});

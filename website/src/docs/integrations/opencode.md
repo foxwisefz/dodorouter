@@ -34,6 +34,6 @@ Run a single prompt from that project. The `-m` flag selects the provider and mo
 opencode run -m dodorouter/default "Reply with the word pong."
 ```
 
-In **Logs**, select the router and open the request containing your prompt to inspect the model and response. If OpenCode cannot find the model, run `opencode models dodorouter` from the same project and look for `dodorouter/default`.
+In **Conversations → Search requests**, select the router and open the request containing your prompt to inspect the model and response. If OpenCode cannot find the model, run `opencode models dodorouter` from the same project and look for `dodorouter/default`.
 
 This example uses the OpenCode 1 configuration format. OpenCode also documents how to migrate providers into its native version 2 format. [OpenCode configuration migration](https://opencode.ai/docs/migrate-v1/).

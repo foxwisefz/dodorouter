@@ -1,0 +1,57 @@
+<section id="features" class="bound listening" aria-label="Customer conversation demo">
+  <article id="studio" aria-label="Storytime demonstration" tabindex="-1">
+    <div class="studio-head">
+      <strong>Storytime <span> / Bedtime stories</span></strong>
+      <small>Fictional example · Prepared audio · Simulated timing and prices</small>
+    </div>
+    <div id="conversation">
+      <div class="moment">
+        <div>
+          <h2>Nine seconds to the first word</h2>
+          <p>One model writes the story. Another reads it aloud. Both succeed, but the listener speaks three times before hearing a reply.</p>
+        </div>
+        <div class="outcome">0 API errors</div>
+      </div>
+      <audio id="recording" controls preload="metadata" src="data:audio/mpeg;base64,{{ conversationAudio | safe }}"></audio>
+      <div id="transport" hidden>
+        <button type="button" class="play" id="toggle" aria-label="Play conversation"></button>
+        <time id="elapsed">0:00</time>
+        <input id="seek" type="range" min="0" max="15" value="0" step="0.01" aria-label="Conversation position in seconds">
+        <time id="duration">0:15</time>
+      </div>
+      <div id="dialogue" aria-label="Transcript">
+        {% for at,who,words in [[0,"Listener","Tell me a story!"],[3,"Listener","Just do it!"],[7,"Listener","Are you there?"],[9,"Storytime","Once upon a time, two brothers found a train in their lunchbox. It only moved when they disagreed."]] %}
+          <button class="cue" type="button" data-at="{{at}}" disabled>
+            <time>0:0{{at}}</time><b>{{who}}</b><span>{{words}}</span>
+          </button>
+        {% endfor %}
+      </div>
+      <details id="investigate">
+        <summary>How the nine seconds break down</summary>
+        <div class="breakdown">
+          <h3>The app threw away the first answer.</h3>
+          <p>Storytime treated “Just do it!” as an interruption. It discarded the first story before the listener heard a word and asked the writer to start again.</p>
+          <div class="segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <ol>
+            <li><time>0:00–0:03</time>First take discarded</li>
+            <li><time>0:03–0:04</time>App waits to restart</li>
+            <li><time>0:04–0:08</time>Writer finishes a sentence</li>
+            <li><time>0:08–0:09</time>Narrator prepares audio</li>
+          </ol>
+          <p>The app reports playback at 0:09. A faster writer might help, but it won’t change how the app handles interruptions.</p>
+          <button class="primary" type="button" id="test-writer" hidden>Try another writer →</button>
+          <noscript><a href="/docs/pipeline-experiments/">Plan a blind comparison →</a></noscript>
+        </div>
+      </details>
+    </div>
+    <div id="scene" hidden></div>
+    <p role="status" id="status"></p>
+    <nav aria-label="Example paths" class="studio-nav" hidden>
+      <a id="diagnose" href="#studio">← Original conversation</a>
+      <a id="again" href="#studio">Compare the writers</a>
+    </nav>
+  </article>
+</section>
+{% for file in ["media", "samples", "player", "studio"] %}
+<script defer src="/assets/storytime/{{file}}.js"></script>
+{% endfor %}

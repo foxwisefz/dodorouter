@@ -40,7 +40,12 @@ defmodule DodoRouterWeb.EvalLiveTest do
     provider_key = ProvidersFixtures.provider_key_fixture(user)
     log = LogsFixtures.log_fixture(router)
 
-    {:ok, live, _html} = live(conn, ~p"/logs/#{log.id}/evals/new")
+    {:ok, app} =
+      DodoRouter.Applications.save(DodoRouter.Accounts.Scope.for_user(user), nil, "Story", [
+        router.id
+      ])
+
+    {:ok, live, _html} = live(conn, ~p"/logs/#{log.id}/evals/new?application_id=#{app.id}")
     assert has_element?(live, "#eval-form")
 
     live
@@ -95,7 +100,11 @@ defmodule DodoRouterWeb.EvalLiveTest do
     assert length(evaluation.runs) == 3
     assert Enum.all?(evaluation.runs, &(&1.batch_id == evaluation.last_batch_id))
 
-    assert {:ok, show_live, _html} = live(conn, URI.parse(path).path)
+    assert URI.decode_query(URI.parse(path).query)["application_id"] == app.id
+    assert {:ok, show_live, _html} = live(conn, path)
+    assert has_element?(show_live, "#experiment-back[href='/applications/#{app.id}/experiments']")
+    assert has_element?(show_live, "#experiment-decision-header a[href='#automated-decision']")
+    assert has_element?(show_live, "#experiment-decision-header a[href='#eval-runs']")
     assert has_element?(show_live, "#eval-summary")
   end
 
@@ -1454,7 +1463,6 @@ defmodule DodoRouterWeb.EvalLiveTest do
 
     test "accounts for every planned run, including the ones that never started", %{
       conn: conn,
-      user: user,
       evaluation: evaluation
     } do
       # A benchmark that dies partway leaves three populations, and the
@@ -1712,9 +1720,17 @@ defmodule DodoRouterWeb.EvalLiveTest do
   end
 
   test "hands the agent surface to the user as a runnable command", %{conn: conn, user: user} do
-    {_router, _api_key} = RoutersFixtures.router_fixture(user)
+    {router, _api_key} = RoutersFixtures.router_fixture(user)
 
-    {:ok, live, _html} = live(conn, ~p"/evals")
+    {:ok, app} =
+      DodoRouter.Applications.save(
+        DodoRouter.AccountsFixtures.user_scope_fixture(user),
+        nil,
+        "Story",
+        [router.id]
+      )
+
+    {:ok, live, _html} = live(conn, ~p"/applications/#{app.id}/experiments")
 
     # The command is the only way an agent learns this surface exists. It names
     # no router because MCP is router-unscoped — the agent asks which routers it
@@ -1994,7 +2010,7 @@ defmodule DodoRouterWeb.EvalLiveTest do
     assert {:error, {:redirect, %{to: to, flash: flash}}} =
              live(conn, ~p"/routers/#{router.id}/recordings/#{recording.id}/evals/new")
 
-    assert to == "/routers/#{router.id}/recordings/#{recording.id}"
+    assert to == ~p"/logs?#{[router_id: router.id, recording_id: recording.id]}"
     assert flash["error"] =~ "can be replayed"
   end
 

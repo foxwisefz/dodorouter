@@ -7,7 +7,7 @@ defmodule DodoRouterWeb.MonitorComponents do
     ~H"""
     <section id="fleet-overview" class="mb-5 rounded-2xl border border-base-300 bg-base-100 p-5">
       <h2 class="font-semibold">
-        {if @total == 1, do: "1 router", else: "#{@total} routers"} · {if @affected == 1,
+        {if @total == 1, do: "1 route", else: "#{@total} routes"} · {if @affected == 1,
           do: "1 needs attention",
           else: "#{@affected} need attention"}
       </h2>
@@ -18,7 +18,7 @@ defmodule DodoRouterWeb.MonitorComponents do
         <thead class="text-xs text-base-content/60">
           <tr>
             <th
-              :for={title <- ["Router", "Health", "Delivered", "p95 latency", "Metered spend"]}
+              :for={title <- ["Route", "Health", "Delivered", "p95 latency", "Metered spend"]}
               class="pb-2 font-medium"
             >
               {title}
@@ -33,7 +33,9 @@ defmodule DodoRouterWeb.MonitorComponents do
           >
             <td class="py-3 pr-4 font-medium">
               <.link
-                patch={~p"/dashboard?#{[router_id: row.id, range: @range]}"}
+                patch={
+                  ~p"/applications/#{@app_id}/costs/details?#{[router_id: row.id, range: @range]}"
+                }
                 class="group-hover:text-primary hover:underline"
               >
                 {row.name} <.icon name="hero-chevron-right-mini" class="size-4" />
@@ -177,7 +179,7 @@ defmodule DodoRouterWeb.MonitorComponents do
             <span>
               {if item.recent,
                 do: "Issue observed in the past 10 minutes.",
-                else: "No further issues within 10 minutes."} Grouped by router and time. Provider and HTTP status refer to the first attempt when recorded.
+                else: "No further issues within 10 minutes."} Grouped by route and time. Provider and HTTP status refer to the first attempt when recorded.
             </span>
             <.link
               navigate={
@@ -276,14 +278,14 @@ defmodule DodoRouterWeb.MonitorComponents do
           :for={item <- @outliers.calls}
           row={item}
           path={
-            ~p"/logs/#{item.id}?#{[return_to: ~p"/dashboard?router_id=#{@router.id}&range=#{@range}"]}"
+            ~p"/logs/#{item.id}?#{[return_to: ~p"/applications/#{@app_id}/costs/details?router_id=#{@router.id}&range=#{@range}"]}"
           }
           label={"#{item.provider} / #{item.model} · #{String.slice(item.id,0,8)}"}
         />
         <.outlier
           :for={item <- @outliers.sessions}
           row={item}
-          path={~p"/routers/#{@router.id}/sessions/#{item.id}"}
+          path={~p"/sessions/#{item.id}/timeline?#{[application_id: @app_id]}"}
           label={"Session · #{item.id}"}
         />
       </section>

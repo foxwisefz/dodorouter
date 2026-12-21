@@ -12,7 +12,8 @@ defmodule DodoRouterWeb.LogLive.Show do
   alias DodoRouterWeb.Components.Charts
   alias DodoRouterWeb.LogLive.RequestEvidence
   alias DodoRouterWeb.MarkdownRenderer
-  alias DodoRouterWeb.SessionLive.GeminiTurn
+  alias DodoRouterWeb.LogLive.GeminiTurn
+  alias DodoRouterWeb.EvalLive.Context
 
   import DodoRouterWeb.PromptComponents
 
@@ -24,6 +25,36 @@ defmodule DodoRouterWeb.LogLive.Show do
         nil -> Logs.get_log_by_request_id!(socket.assigns.current_user, id)
         log -> log
       end
+
+    origin = Context.from_request_list(params["return_to"])
+    selection = Map.merge(Map.take(origin, ["application_id"]), params)
+    app = Context.params(socket.assigns.current_scope, log.router_id, selection)
+
+    path =
+      if log.session_id do
+        DodoRouterWeb.ApplicationPath.for_section(
+          socket.assigns.current_scope,
+          %{
+            "router_id" => log.router_id,
+            "session_id" => log.session_id,
+            "application_id" => selection["application_id"]
+          },
+          :timeline
+        )
+      end
+
+    reviewing = origin["review"] == "automated"
+    eligible = reviewing and is_nil(DodoRouter.Replays.replay_blocker(log))
+    review_params = if reviewing, do: Map.put(app, "return_to", params["return_to"]), else: app
+
+    socket =
+      assign(socket,
+        timeline_path: path,
+        app_params: app,
+        reviewing: reviewing,
+        eligible: eligible,
+        review_params: review_params
+      )
 
     highlight_index = parse_message_param(params["message"])
 
@@ -141,8 +172,41 @@ defmodule DodoRouterWeb.LogLive.Show do
   @impl true
   def handle_params(params, _uri, socket) do
     tab = if params["tab"] in ~w(trace changes), do: params["tab"], else: "conversation"
-    {:noreply, assign(socket, return_to: params["return_to"], active_tab: tab)}
+    origin = local_path(params["return_to"])
+    path = socket.assigns.timeline_path
+    conversation = conversation_link(path, origin, socket.assigns.log.id)
+
+    {:noreply,
+     assign(socket, return_to: origin, conversation_path: conversation, active_tab: tab)}
   end
+
+  defp local_path("/" <> _ = value) do
+    with {:ok, %URI{host: nil, path: "/" <> _ = path}} <- URI.new(value),
+         false <- String.starts_with?(URI.decode(path), "//"),
+         false <- String.contains?(URI.decode(path), "\\") do
+      value
+    else
+      _ -> nil
+    end
+  end
+
+  defp local_path(_), do: nil
+
+  defp conversation_link("/sessions/" <> _ = path, origin, log_id) do
+    target = URI.parse(path)
+    source = URI.parse(origin || "")
+    params = URI.decode_query(source.query || "")
+
+    if target.path == source.path and
+         params["application_id"] == URI.decode_query(target.query)["application_id"] and
+         params["request_id"] == log_id do
+      origin
+    else
+      path <> "&request_id=#{log_id}#conversation-player"
+    end
+  end
+
+  defp conversation_link(path, _, _), do: path
 
   @impl true
   def render(assigns) do
@@ -174,9 +238,20 @@ defmodule DodoRouterWeb.LogLive.Show do
             >
               <.icon name="hero-pencil-square" class="size-4" /> Edit in Playground
             </.link>
+            <.link
+              :if={@eligible}
+              navigate={~p"/logs/#{@log.id}/evals/new?#{@review_params}"}
+              id="use-review-request"
+              class="btn btn-primary btn-sm"
+            >
+              Use request
+            </.link>
+            <span :if={@reviewing and !@eligible} class="text-xs text-base-content/65">
+              Unavailable for automated review
+            </span>
             <details id="log-evaluations" class="group relative">
               <summary class="btn btn-ghost btn-sm list-none gap-2 cursor-pointer">
-                <.icon name="hero-beaker" class="size-4" /> Evaluations
+                <.icon name="hero-beaker" class="size-4" /> Experiments
                 <span
                   :if={@evaluations != []}
                   class="rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary"
@@ -190,16 +265,16 @@ defmodule DodoRouterWeb.LogLive.Show do
               </summary>
               <div class="absolute left-0 z-50 mt-2 w-64 max-w-[calc(100vw-3rem)] overflow-hidden sm:right-0 sm:left-auto rounded-xl border border-base-300/70 bg-base-100 shadow-xl">
                 <div class="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-base-content/40">
-                  Evaluations for this log
+                  Automated reviews
                 </div>
                 <div :if={@evaluations == []} class="px-3 py-3 text-sm text-base-content/45">
-                  No evaluations yet
+                  No automated reviews yet
                 </div>
                 <.link
                   :for={evaluation <- @evaluations}
-                  navigate={~p"/evals/#{evaluation.id}"}
+                  navigate={~p"/evals/#{evaluation.id}?#{@app_params}"}
                   class="flex items-center gap-3 px-3 py-2.5 text-sm transition hover:bg-base-200"
-                  title={"Open evaluation: #{evaluation.name}"}
+                  title={"Open automated review · #{evaluation.name}"}
                 >
                   <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                     <.icon name="hero-chart-bar-square" class="size-4" />
@@ -208,13 +283,13 @@ defmodule DodoRouterWeb.LogLive.Show do
                     <span class="block truncate font-medium">{evaluation.name}</span><span class="block text-xs capitalize text-base-content/40">{evaluation.benchmark_status}</span>
                   </span>
                 </.link>
-                <div class="border-t border-base-300/60 p-2">
+                <div :if={!@reviewing} class="border-t border-base-300/60 p-2">
                   <.link
                     id="create-eval-button"
-                    navigate={~p"/logs/#{@log.id}/evals/new"}
+                    navigate={~p"/logs/#{@log.id}/evals/new?#{@app_params}"}
                     class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-primary transition hover:bg-primary/5"
                   >
-                    <.icon name="hero-plus" class="size-4" /> Create new evaluation
+                    <.icon name="hero-plus" class="size-4" /> Start automated review
                   </.link>
                 </div>
               </div>
@@ -234,7 +309,7 @@ defmodule DodoRouterWeb.LogLive.Show do
               navigate={~p"/logs/#{@log.id}/replay"}
               class="btn btn-primary btn-soft btn-sm gap-2"
             >
-              <.icon name="hero-arrow-path" class="w-4 h-4" /> Replay
+              <.icon name="hero-arrow-path" class="w-4 h-4" /> Try a change
               <span :if={@replay_count > 0} class="badge badge-sm">{@replay_count}</span>
             </.link>
             <button
@@ -663,7 +738,8 @@ defmodule DodoRouterWeb.LogLive.Show do
                 Session
               </div>
               <.link
-                navigate={~p"/routers/#{@log.router_id}/sessions/#{@log.session_id}"}
+                id="log-session-link"
+                navigate={@conversation_path}
                 class="text-xs font-mono text-primary hover:underline break-all"
                 title="All requests in this session"
               >
@@ -884,7 +960,7 @@ defmodule DodoRouterWeb.LogLive.Show do
                     <.link
                       :if={GeminiTurn.matches?(@log) && @log.session_id}
                       id="voice-session-link"
-                      navigate={~p"/routers/#{@log.router_id}/sessions/#{@log.session_id}"}
+                      navigate={@conversation_path}
                       class="link link-primary inline-flex items-center gap-1 mb-3 text-sm"
                     >
                       View session conversation <.icon name="hero-arrow-right" class="size-4" />

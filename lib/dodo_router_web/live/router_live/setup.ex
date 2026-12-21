@@ -7,7 +7,14 @@ defmodule DodoRouterWeb.RouterLive.Setup do
   import DodoRouterWeb.ProviderComponents, only: [provider_key_option_label: 1]
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
+    case DodoRouter.Applications.creation_target(socket.assigns.current_scope, params) do
+      nil -> {:ok, redirect(socket, to: ~p"/applications")}
+      app -> start(assign(socket, :app, app))
+    end
+  end
+
+  defp start(socket) do
     providers =
       Registry.provider_info()
       |> Map.drop(["test_provider", "openai-codex"])
@@ -119,10 +126,16 @@ defmodule DodoRouterWeb.RouterLive.Setup do
   def handle_event("create", %{"router" => %{"name" => name}}, %{assigns: %{stage: 3}} = socket) do
     %{current_scope: scope, key: key, model: model} = socket.assigns
 
-    case Routers.create_configured_router(scope, name, key.id, model) do
+    case Routers.create_route(scope, socket.assigns.app.id, %{name: name}, {key.id, model}) do
       {:ok, router, secret} ->
         Logs.subscribe_to_logs(router.id)
         {:noreply, assign(socket, stage: 4, router: router, secret: secret, message: nil)}
+
+      {:error, :missing_application} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> push_navigate(to: ~p"/applications")}
 
       {:error, :missing_key} ->
         {:noreply,
@@ -134,7 +147,7 @@ defmodule DodoRouterWeb.RouterLive.Setup do
         {:noreply,
          assign(socket,
            message:
-             "Choose a unique router name with a URL name of 3–50 letters, numbers or dashes."
+             "Choose a unique route name with a URL name of 3–50 letters, numbers or dashes."
          )}
     end
   end
@@ -146,7 +159,7 @@ defmodule DodoRouterWeb.RouterLive.Setup do
     {:noreply,
      assign(socket,
        message:
-         "Request did not finish. Check your connection and the router’s logs before retrying."
+         "Request did not finish. Check your connection and the route’s requests before retrying."
      )}
   end
 
@@ -217,7 +230,7 @@ defmodule DodoRouterWeb.RouterLive.Setup do
         <h1 class="text-3xl tracking-tight font-semibold">Send your first request</h1>
         <ol class="grid grid-cols-4 gap-3">
           <li
-            :for={{label, index} <- Enum.with_index(["Provider", "Model", "Router", "Test"], 1)}
+            :for={{label, index} <- Enum.with_index(["Provider", "Model", "Route", "Test"], 1)}
             class={[
               "text-sm border-t-2 pt-2 font-medium",
               @stage > index && "border-success",
@@ -233,7 +246,7 @@ defmodule DodoRouterWeb.RouterLive.Setup do
           <div :if={@stage == 1} class="space-y-5">
             <h2 class="text-xl font-semibold">Connect a provider</h2>
             <p class="text-sm">
-              DodoRouter uses this connection to reach the provider. Your application gets its own router key.
+              DodoRouter uses this connection to reach the provider. Application keys control which routes your clients can use.
             </p>
             <%= if @device do %>
               <p>
@@ -337,35 +350,67 @@ defmodule DodoRouterWeb.RouterLive.Setup do
             id="setup-router"
             phx-submit="create"
           >
-            <h2 class="text-xl font-semibold mb-4">Name your router</h2>
+            <h2 class="text-xl font-semibold mb-4">Name a route in {@app.name}</h2>
             <.input
               field={f[:name]}
-              label="Application or workload"
+              label="Route name"
               placeholder="Customer support"
               required
             />
             <p class="mb-4 text-sm">
-              Creates your router and sets this model as its primary step. No request will be sent yet.
+              Sets this model as primary. Application keys with access to all routes will include this route. No request will be sent yet.
             </p>
-            <button class="btn btn-primary" phx-disable-with="Creating…">Create router</button>
+            <button class="btn btn-primary" phx-disable-with="Creating…">Create route</button>
             <button type="button" phx-click="back" class="btn btn-ghost">Back</button>
           </.form>
           <div :if={@stage in [4, 5]} class="space-y-4">
             <p class="text-sm text-base-content/70">{@router.name} · {@model}</p>
-            <h2 class="font-semibold">Save your router key before leaving</h2>
-            <p class="text-sm">
-              This is the only time the key appears. Store it in your app’s secret manager.
-            </p>
-            <div class="rounded-lg bg-base-200 flex items-center p-3 gap-3">
-              <code class="text-sm select-all break-all flex-1" id="setup-router-key">{@secret}</code>
-              <button id="copy-setup-key" phx-hook="CopyButton" class="btn btn-sm" data-copy={@secret}>
-                Copy key
-              </button>
+            <div :if={@secret} class="space-y-3">
+              <h2 class="font-semibold">Save your application key before leaving</h2>
+              <p class="text-sm">
+                This key only allows requests to {@router.name}. It appears once. Store it in your app’s secret manager.
+              </p>
+              <div class="rounded-lg bg-base-200 flex items-center p-3 gap-3">
+                <code class="text-sm select-all break-all flex-1" id="setup-router-key">
+                  {@secret}
+                </code>
+                <button
+                  id="copy-setup-key"
+                  phx-hook="CopyButton"
+                  class="btn btn-sm"
+                  data-copy={@secret}
+                >
+                  Copy key
+                </button>
+              </div>
             </div>
             <div :if={@stage == 4} class="space-y-3">
-              <h2 class="font-semibold">Test your router</h2>
+              <div :if={!@secret} class="space-y-2">
+                <p class="text-sm">
+                  Use a key with access to this route or
+                  <.link
+                    href={~p"/applications/#{@app.id}/keys"}
+                    target="_blank"
+                    rel="noopener"
+                    class="link"
+                  >
+                    create an application key
+                  </.link>
+                  in a new tab.
+                </p>
+                <.input
+                  type="password"
+                  label="Application key"
+                  id="setup-existing-key"
+                  name="application_key"
+                  value=""
+                  autocomplete="off"
+                  required
+                />
+              </div>
+              <h2 class="font-semibold">Test your route</h2>
               <p class="text-sm">
-                Send “Reply with the word pong.” to {provider_key_option_label(@key)} through this router. This uses real traffic and your provider may charge you.
+                Send “Reply with the word pong.” to {provider_key_option_label(@key)} through this route. This uses real traffic and your provider may charge you.
               </p>
               <button
                 id="setup-send"
@@ -436,8 +481,8 @@ defmodule DodoRouterWeb.RouterLive.Setup do
                 base={DodoRouterWeb.Endpoint.url() <> "/r/" <> @router.slug}
               />
             </div>
-            <.link class="link text-sm" navigate={~p"/routers/#{@router}"}>
-              Open router settings and code examples
+            <.link class="link text-sm" navigate={~p"/routers/#{@router}?application_id=#{@app.id}"}>
+              Open route settings and code examples
             </.link>
           </div>
         </div>

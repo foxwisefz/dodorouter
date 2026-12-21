@@ -9,16 +9,22 @@ defmodule DodoRouterWeb.EvalLive.New do
   alias DodoRouter.Replays
   alias DodoRouter.Routers
   alias DodoRouter.TextDiff
+  alias DodoRouterWeb.EvalLive.Context
 
   @impl true
-  def mount(%{"recording_id" => recording_id, "router_id" => router_id}, _session, socket) do
+  def mount(
+        %{"recording_id" => recording_id, "router_id" => router_id} = params,
+        _session,
+        socket
+      ) do
     user = socket.assigns.current_user
     router = Routers.get_router!(user, router_id)
     recording = Recordings.get_recording(user, recording_id)
+    app = Context.params(socket.assigns.current_scope, router.id, params)
 
     cond do
       is_nil(recording) or recording.router_id != router.id ->
-        {:ok, redirect(socket, to: ~p"/routers/#{router.id}/recordings")}
+        {:ok, redirect(socket, to: ~p"/recordings?#{[router_id: router.id]}")}
 
       true ->
         case Evaluations.source_logs_from_recording(recording) do
@@ -26,17 +32,18 @@ defmodule DodoRouterWeb.EvalLive.New do
             {:ok,
              socket
              |> put_flash(:error, no_replayable_message(sample))
-             |> redirect(to: ~p"/routers/#{router.id}/recordings/#{recording.id}")}
+             |> redirect(to: Context.capture(recording, app))}
 
           %{selected: logs} = sample ->
-            setup(socket, %{}, logs, recording, sample)
+            setup(socket, app, logs, recording, sample)
         end
     end
   end
 
   def mount(%{"id" => id} = params, _session, socket) do
     log = Logs.get_log!(socket.assigns.current_user, id)
-    setup(socket, params, [log], nil, nil)
+    app = Context.params(socket.assigns.current_scope, log.router_id, params)
+    setup(socket, Map.merge(app, Map.take(params, ~w(from return_to))), [log], nil, nil)
   end
 
   # Everything below the source selection is one builder: the recording
@@ -44,6 +51,13 @@ defmodule DodoRouterWeb.EvalLive.New do
   # logs came from and where "back" leads.
   defp setup(socket, params, source_logs, recording, sample) do
     [log | _] = source_logs
+    app = Map.take(params, ["application_id"])
+
+    back =
+      if recording,
+        do: Context.capture(recording, app),
+        else: Context.source(log, app, params["return_to"])
+
     targets = Replays.list_targets(socket.assigns.current_user)
 
     target_lookup =
@@ -97,7 +111,9 @@ defmodule DodoRouterWeb.EvalLive.New do
 
     {:ok,
      socket
-     |> assign(:page_title, "Create evaluation")
+     |> assign(:page_title, "New experiment · Automated review")
+     |> assign(:app_params, app)
+     |> assign(:back_path, back)
      |> assign(:log, log)
      |> assign(:source_logs, source_logs)
      |> assign(:recording, recording)
@@ -210,11 +226,6 @@ defmodule DodoRouterWeb.EvalLive.New do
   # silently to a blank builder.
   defp duplication_source(_user, nil), do: nil
   defp duplication_source(user, from_id), do: Evaluations.get_evaluation(user, from_id)
-
-  defp back_path(%Recordings.Recording{} = recording, _log),
-    do: ~p"/routers/#{recording.router_id}/recordings/#{recording.id}"
-
-  defp back_path(nil, log), do: ~p"/logs/#{log.id}"
 
   defp excluded_summary(excluded),
     do: Enum.map_join(excluded, ", ", fn {reason, count} -> "#{count} #{reason}" end)
@@ -476,7 +487,7 @@ defmodule DodoRouterWeb.EvalLive.New do
         {:noreply,
          socket
          |> put_flash(kind, message)
-         |> push_navigate(to: ~p"/evals/#{evaluation.id}")}
+         |> push_navigate(to: ~p"/evals/#{evaluation.id}?#{socket.assigns.app_params}")}
 
       {:error, changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}
@@ -825,7 +836,8 @@ defmodule DodoRouterWeb.EvalLive.New do
       <div class="mx-auto max-w-5xl space-y-6">
         <div class="flex items-center gap-4">
           <.link
-            navigate={back_path(@recording, @log)}
+            navigate={@back_path}
+            aria-label="Back to source"
             class="btn btn-ghost btn-square"
             id="eval-back-link"
           >
@@ -833,17 +845,26 @@ defmodule DodoRouterWeb.EvalLive.New do
           </.link>
           <div>
             <p class="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-              New evaluation
+              <.link
+                navigate={Context.history(@app_params)}
+                id="review-experiments"
+                class="hover:underline"
+              >
+                Experiments
+              </.link>
+              / Automated review
             </p>
             <h1 class="text-3xl font-semibold tracking-tight">
               {if @recording,
-                do: "Benchmark this recording's traffic",
-                else: "Turn this request into a quality test"}
+                do: "Score responses across this capture",
+                else: "Score responses to this request"}
             </h1>
             <p class="mt-1 text-sm text-base-content/55">
               {if @recording,
-                do: "Every candidate model answers every sampled request.",
-                else: "The request and response are preserved as judge evidence."}
+                do:
+                  "A judge model scores each candidate on the same sampled requests. Live routing stays unchanged.",
+                else:
+                  "Choose the models, define a good answer and select a judge. Live routing stays unchanged."}
             </p>
           </div>
         </div>
@@ -985,7 +1006,7 @@ defmodule DodoRouterWeb.EvalLive.New do
             value={target}
           />
           <div class="grid gap-6">
-            <.input field={@form[:name]} type="text" label="Evaluation name" />
+            <.input field={@form[:name]} type="text" label="Experiment name" />
 
             <section
               id="prompt-variants"
@@ -1352,9 +1373,12 @@ defmodule DodoRouterWeb.EvalLive.New do
               </p>
             </section>
           </div>
-          <div class="flex justify-end">
+          <div class="flex flex-wrap gap-3 justify-between items-center">
+            <p class="text-sm text-base-content/65">
+              Running sends the examples to your selected models and judge. Provider charges may apply.
+            </p>
             <button id="save-eval-button" type="submit" class="btn btn-primary gap-2">
-              <.icon name="hero-play" class="size-4" /> Create & run benchmark
+              <.icon name="hero-play" class="size-4" /> Run automated review
             </button>
           </div>
         </.form>

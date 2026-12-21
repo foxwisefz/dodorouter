@@ -13,6 +13,7 @@ defmodule DodoRouter.MCP.Tools do
 
   alias DodoRouter.Agents
   alias DodoRouter.Agents.Principal
+  alias DodoRouter.Applications.Investigation
   alias DodoRouter.{Evaluations, Logs, Providers, Recordings, Replays}
   alias DodoRouter.Proxy.Adapter.Registry
 
@@ -51,9 +52,82 @@ defmodule DodoRouter.MCP.Tools do
     %{
       name: "list_routers",
       title: "List routers",
-      description: "Every router this token can reach. Most other tools take a router slug.",
+      description:
+        "Every reachable router with its applications (id and name). Pass application_id to list_opportunities for evidence and next steps. Routers can be shared. Group by application ID and pass the selected router slug to router tools. Application proxy clients use /a/{application_id} with X-Dodo-Route set to that slug and an application key authorized for that route or its existing router key.",
       scopes: [],
       schema: %{"type" => "object", "properties" => %{}}
+    },
+    %{
+      name: "list_opportunities",
+      title: "Find improvements for an application",
+      description:
+        "Start here to decide what to investigate or test. Pass application_id from list_routers. Compares recent production failures, recoveries, first-byte wait and list cost with the previous day on reachable routes. With logs:read_bodies and evals:read, also suggests experiments on captured requests. Each opportunity explains the evidence, decision and next_call (tool and arguments) for inspecting logs or estimating a blind trial. An optional impact_call checks a recent routing change. No provider calls or routing changes. Use previous_call for the prior window and trial_id for a related test idea when available.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{"application_id" => %{"type" => "string", "format" => "uuid"}},
+        "required" => ["application_id"]
+      }
+    },
+    %{
+      name: "list_routing_changes",
+      title: "List routing changes",
+      description:
+        "Read the newest 20 routing changes per page on reachable routers in an application. Use application_id from list_routers. Includes before and after settings, positions that changed connections and a dashboard URL. Legacy after settings may be null. Increment page while more is true. Pass change_id to get_routing_change_impact. No credential IDs or bodies.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string", "format" => "uuid"},
+          "page" => %{"type" => "integer", "minimum" => 1, "maximum" => 100_000, "default" => 1}
+        },
+        "required" => ["application_id"]
+      }
+    },
+    %{
+      name: "get_routing_change_impact",
+      title: "Compare traffic before and after a routing change",
+      description:
+        "Use application_id and change_id from list_routing_changes. Returns the saved change, dashboard URL and observed production traffic before and after it. Compare failures and recoveries against requests and check timed and priced sample counts for median time to first byte and mean list cost. Shared routes include all production traffic. Read-only. No bodies or credentials.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string", "format" => "uuid"},
+          "change_id" => %{"type" => "string", "format" => "uuid"}
+        },
+        "required" => ~w(application_id change_id)
+      }
+    },
+    %{
+      name: "list_application_incidents",
+      title: "List application incidents",
+      description:
+        "Latest eight clusters of failed or recovered production requests in the past 24 hours on authorized routers in an application. Use application_id from list_routers. Pass router_id, first and last unchanged to get_application_incident.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{"application_id" => %{"type" => "string"}},
+        "required" => ["application_id"]
+      }
+    },
+    %{
+      name: "get_application_incident",
+      title: "Inspect affected requests",
+      description:
+        "Inspect an inclusive incident window from list_application_incidents. Returns production totals, failed and recovered counts, distinct affected session count, reasons and 20 affected request IDs with session IDs, first attempt, final model and latency, newest first. Pass router and a row id to get_log. No bodies or previews. Increment page while more is true.",
+      scopes: ["logs:read"],
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "application_id" => %{"type" => "string"},
+          "router_id" => %{"type" => "string"},
+          "first" => %{"type" => "string", "format" => "date-time"},
+          "last" => %{"type" => "string", "format" => "date-time"},
+          "page" => %{"type" => "integer", "minimum" => 1, "default" => 1}
+        },
+        "required" => ~w(application_id router_id first last)
+      }
     },
     %{
       name: "list_logs",
@@ -61,7 +135,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "Realtime rows report saved OpenAI Realtime or Gemini Live turns and setup failures. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open Sessions → Conversation for saved voice transcripts. " <>
+          "Realtime rows report saved OpenAI Realtime or Gemini Live turns and setup failures. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
           "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
@@ -808,13 +882,91 @@ defmodule DodoRouter.MCP.Tools do
 
   defp run("list_routers", principal, _args) do
     routers = Agents.routers_for(principal.user, principal)
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+    groups = DodoRouter.Applications.memberships(scope, Enum.map(routers, & &1.id))
 
     {:ok,
      %{
-       routers: Enum.map(routers, &%{id: &1.id, name: &1.name, slug: &1.slug}),
+       routers:
+         Enum.map(
+           routers,
+           &%{id: &1.id, name: &1.name, slug: &1.slug, applications: Map.get(groups, &1.id, [])}
+         ),
        reaches_all_routers: principal.all_routers,
        scopes: principal.scopes
      }}
+  end
+
+  defp run("list_opportunities", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+    include_trials = Principal.allows?(principal, ~w(logs:read_bodies evals:read))
+
+    ids = Enum.map(Agents.routers_for(principal.user, principal), & &1.id)
+
+    case DodoRouter.Applications.Opportunities.list(scope, args["application_id"], ids,
+           include_trials: include_trials
+         ) do
+      {:ok, result} ->
+        {:ok, result,
+         %{
+           target_type: "application",
+           target_id: result["application_id"],
+           returned_bodies: false
+         }}
+
+      :error ->
+        {:error, "Choose a reachable application_id from list_routers."}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp run("list_routing_changes", principal, args),
+    do: DodoRouter.MCP.RoutingChanges.list(principal, args)
+
+  defp run("get_routing_change_impact", principal, args),
+    do: DodoRouter.MCP.RoutingChanges.impact(principal, args)
+
+  defp run("list_application_incidents", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+
+    with %{routers: routers, id: id} <- DodoRouter.Applications.get(scope, args["application_id"]),
+         [_ | _] = allowed <- Enum.filter(routers, &Principal.allows_router?(principal, &1)) do
+      snapshot = DodoRouter.Monitoring.snapshot(scope, allowed, 24)
+
+      incidents =
+        for incident <- snapshot.incidents do
+          Map.merge(Investigation.params(incident), %{
+            route: incident.name,
+            total: incident.impact.requests,
+            failed: incident.affected - incident.recovered,
+            recovered: incident.recovered
+          })
+        end
+
+      {:ok,
+       %{application_id: id, since: snapshot.since, until: snapshot.until, incidents: incidents}}
+    else
+      _ -> {:error, "Choose a reachable application_id from list_routers."}
+    end
+  end
+
+  defp run("get_application_incident", principal, args) do
+    scope = DodoRouter.Accounts.Scope.for_user(principal.user)
+
+    case Investigation.fetch(
+           scope,
+           args["application_id"],
+           args,
+           &Principal.allows_router?(principal, &1)
+         ) do
+      {:ok, detail} ->
+        {:ok, %{detail | rows: Enum.map(detail.rows, &Map.delete(&1, :title))}}
+
+      :error ->
+        {:error, "Choose a reachable incident from list_application_incidents and a valid page."}
+    end
   end
 
   defp run("list_logs", principal, args) do

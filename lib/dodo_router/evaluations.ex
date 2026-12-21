@@ -3,15 +3,14 @@ defmodule DodoRouter.Evaluations do
 
   import Ecto.Query
 
-  alias DodoRouter.Accounts.User
+  alias DodoRouter.Accounts.{Scope, User}
   alias DodoRouter.Logs.{EvalMonitor, Evaluation, EvaluationRun}
   alias DodoRouter.Logs.RequestLog
   alias DodoRouter.Providers.ProviderKey
   alias DodoRouter.Proxy.Adapter.Registry, as: AdapterRegistry
   alias DodoRouter.Recordings
   alias DodoRouter.Recordings.Recording
-  alias DodoRouter.Routers
-  alias DodoRouter.Routers.{RoutingChangeEvent, RoutingStep}
+  alias DodoRouter.Routers.{RoutingChangeEvent, RoutingStep, RoutingVersion}
   alias DodoRouter.{Logs, Providers, Proxy, Redact, Replays, Repo}
 
   # v2: dropped the pass/fail verdict — scores and their distributions
@@ -1687,84 +1686,111 @@ defmodule DodoRouter.Evaluations do
   """
   def apply_verdict(%User{} = user, %Evaluation{} = evaluation, params) do
     evaluation = get_evaluation!(user, evaluation.id)
-    router = evaluation.request_log.router
+    scope = Scope.for_user(user)
 
-    with :ok <- refuse_variant(params["variant"]),
-         {:ok, key} <- fetch_owned_key(user, params["provider_key_id"]),
-         {:ok, step} <- incumbent_step(evaluation, router),
-         :ok <- refuse_noop(step, key, params["model"]) do
-      before_snapshot = step_snapshot(step)
+    result =
+      RoutingVersion.change(scope, evaluation.request_log.router_id, fn router, steps ->
+        with :ok <- refuse_variant(params["variant"]),
+             {:ok, key} <- fetch_owned_key(user, params["provider_key_id"]),
+             {:ok, step} <- incumbent_step(evaluation, steps),
+             :ok <- refuse_noop(step, key, params["model"]) do
+          attrs = %{
+            "provider" => AdapterRegistry.adapter_provider(key.provider_slug),
+            "provider_key_id" => key.id,
+            "model" => params["model"],
+            "plan_type" => plan_type_for_key(key)
+          }
 
-      after_attrs = %{
-        "provider" => AdapterRegistry.adapter_provider(key.provider_slug),
-        "provider_key_id" => key.id,
-        "model" => params["model"],
-        "plan_type" => plan_type_for_key(key)
-      }
+          before = step_snapshot(step)
+          updated = update_verdict_step(scope, step, attrs, "automated")
 
-      Ecto.Multi.new()
-      |> Ecto.Multi.update(:step, RoutingStep.changeset(step, after_attrs))
-      |> Ecto.Multi.insert(:event, fn %{step: updated} ->
-        %RoutingChangeEvent{
-          router_id: router.id,
-          routing_step_id: step.id,
-          evaluation_id: evaluation.id,
-          batch_id: evaluation.last_batch_id,
-          changed_by_id: user.id,
-          before_step: before_snapshot,
-          after_step: step_snapshot(updated)
-        }
+          event =
+            Repo.insert!(%RoutingChangeEvent{
+              router_id: router.id,
+              routing_step_id: step.id,
+              evaluation_id: evaluation.id,
+              batch_id: evaluation.last_batch_id,
+              changed_by_id: user.id,
+              before_step: before,
+              after_step: step_snapshot(updated)
+            })
+
+          {{updated, event},
+           [source: "automated", source_id: evaluation.id, source_run_id: event.id]}
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
       end)
-      |> Repo.transaction()
-      |> case do
-        {:ok, %{step: step, event: event}} -> {:ok, step, event}
-        {:error, _op, changeset, _changes} -> {:error, changeset}
-      end
-    end
+
+    with {:ok, {{step, event}, _version}} <- result, do: {:ok, step, event}
   end
 
   @doc """
-  Reverts an applied verdict: the step goes back to the event's
-  `before_step` and the event is stamped `reverted_at`. The step is
-  restored to what the event recorded even if it was edited since — the
-  event is the authority on what "before" means.
+  Revert a verdict once, only while the route still matches the recorded
+  result. Older events have just the changed step's identity fields.
   """
   def revert_verdict(%User{} = user, event_id) do
-    event =
-      from(e in RoutingChangeEvent,
-        join: r in assoc(e, :router),
-        where: e.id == ^event_id and r.user_id == ^user.id
-      )
-      |> Repo.one()
+    scope = Scope.for_user(user)
 
-    cond do
-      is_nil(event) ->
-        {:error, :not_found}
+    with {:ok, uuid} <- Ecto.UUID.cast(event_id),
+         %RoutingChangeEvent{} = event <-
+           Repo.one(
+             from e in RoutingChangeEvent,
+               join: r in assoc(e, :router),
+               where: e.id == ^uuid and r.user_id == ^user.id
+           ) do
+      result =
+        RoutingVersion.change(scope, event.router_id, fn router, steps ->
+          event =
+            Repo.one(
+              from e in RoutingChangeEvent,
+                where: e.id == ^uuid and e.router_id == ^router.id,
+                lock: "FOR UPDATE"
+            ) || Repo.rollback(:not_found)
 
-      event.reverted_at ->
-        {:error, :already_reverted}
+          if event.reverted_at, do: Repo.rollback(:already_reverted)
 
-      true ->
-        case Repo.get(RoutingStep, event.routing_step_id) do
-          nil ->
-            {:error, :step_deleted}
+          step =
+            Enum.find(steps, &(&1.id == event.routing_step_id)) || Repo.rollback(:step_deleted)
 
-          step ->
-            attrs =
-              Map.take(event.before_step, ["provider", "provider_key_id", "model", "plan_type"])
+          keys = ~w(provider provider_key_id model plan_type)
 
-            Ecto.Multi.new()
-            |> Ecto.Multi.update(:step, RoutingStep.changeset(step, attrs))
-            |> Ecto.Multi.update(
-              :event,
-              Ecto.Changeset.change(event, reverted_at: DateTime.utc_now())
+          if Map.take(step_snapshot(step), keys) != Map.take(event.after_step, keys),
+            do: Repo.rollback(:stale)
+
+          version =
+            Repo.one(
+              from v in RoutingVersion,
+                where:
+                  v.router_id == ^router.id and v.source == "automated" and
+                    v.source_run_id == ^uuid
             )
-            |> Repo.transaction()
-            |> case do
-              {:ok, %{step: step}} -> {:ok, step}
-              {:error, _op, changeset, _changes} -> {:error, changeset}
-            end
-        end
+
+          if version &&
+               RoutingVersion.snapshot(router, steps) != RoutingVersion.after_snapshot(version),
+             do: Repo.rollback(:stale)
+
+          updated =
+            update_verdict_step(scope, step, Map.take(event.before_step, keys), "rollback")
+
+          Repo.update!(Ecto.Changeset.change(event, reverted_at: DateTime.utc_now()))
+          {updated, [source: "rollback", source_id: version && version.id]}
+        end)
+
+      with {:ok, {step, _}} <- result, do: {:ok, step}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp update_verdict_step(scope, step, attrs, source) do
+    changeset = RoutingStep.changeset(step, attrs)
+    if !changeset.valid?, do: Repo.rollback(changeset)
+    RoutingVersion.validate_keys!(scope, [Ecto.Changeset.apply_changes(changeset)], source)
+
+    case Repo.update(changeset) do
+      {:ok, updated} -> updated
+      {:error, error} -> Repo.rollback(error)
     end
   end
 
@@ -1791,14 +1817,13 @@ defmodule DodoRouter.Evaluations do
     end
   end
 
-  defp incumbent_step(evaluation, router) do
+  defp incumbent_step(evaluation, steps) do
     case Replays.incumbent_target(evaluation.request_log) do
       nil ->
         {:error, :no_incumbent}
 
       %{provider_key_id: key_id, model: model} ->
-        router
-        |> Routers.list_routing_steps()
+        steps
         |> Enum.filter(&(&1.model == model and &1.provider_key_id == key_id))
         |> case do
           [step] -> {:ok, step}

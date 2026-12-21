@@ -8,9 +8,11 @@ order: 1
 
 # DodoRouter documentation
 
-DodoRouter gives your application one endpoint for a chain of models. Choose the providers and models on a router, then point your client at its URL. You can change that chain without changing the application.
+DodoRouter lets you compare AI models on conversations from your application. Route each part of the work through a named route, follow the requests in one conversation, then try a different model before committing to a switch.
 
-**Start with one request.** Create a router, connect one provider, check your credentials without using model tokens, then send a message and inspect the response. [Follow the quickstart](/docs/quickstart/).
+**Start with one request.** Create an application and a route, choose a provider connection and inspect the first response. [Follow the quickstart](/docs/quickstart/).
+
+**Already sending traffic?** Open your application’s **Overview → Where to focus**. Investigate a change in production or preview a comparison. The preview makes no provider calls. [See what qualifies](/docs/dashboard/#where-to-focus).
 
 ## Jump in
 
@@ -20,6 +22,8 @@ DodoRouter gives your application one endpoint for a chain of models. Choose the
 | Route traffic from Claude Code, Codex CLI, OpenCode, or Forge | [Connect a coding agent](/docs/integrations/) |
 | Understand a failed request or a fallback | [Find the request and inspect its trace](/docs/troubleshooting/#how-do-i-find-the-request-behind-a-failure-on-the-dashboard) |
 | See which customer or session used the tokens | [Tag usage by application user](/docs/api/#track-usage-by-application-user) · [Group requests into sessions](/docs/concepts/#sessions) |
+| Compare two writers blind with the same narrator | [Plan a comparison on captured requests](/docs/pipeline-experiments/) |
+| Review a proposed switch and check production afterward | [Compare routing changes and roll back](/docs/routing-changes/) |
 | Find out whether a cheaper model handles my workload | [Compare models on real requests](/docs/evaluations/) |
 | Let an agent inspect traffic and run evaluations | [Connect to MCP with OAuth](/docs/agent-access/#connect-an-agent) |
 | Run my own instance | [Self-host DodoRouter](/docs/self-hosting/) |

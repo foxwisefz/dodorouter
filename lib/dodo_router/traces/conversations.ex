@@ -107,8 +107,10 @@ defmodule DodoRouter.Traces.Conversations do
 
   # Reduce the visible page to at most 24 bins per conversation in Postgres.
   # Per-row scales preserve gaps in both short voice calls and long jobs.
-  def activity(%Scope{user: user}, sessions) do
+  def activity(%Scope{user: user}, sessions, ids \\ :all) do
     routers = from r in Router, where: r.user_id == ^user.id, select: r.id
+
+    routers = if ids == :all, do: routers, else: from(r in routers, where: r.id in ^ids)
 
     calls =
       from l in RequestLog,
@@ -156,6 +158,7 @@ defmodule DodoRouter.Traces.Conversations do
     end)
   end
 
+  defp filter_view(q, {:sessions, ids}), do: where(q, [c], c.session_id in ^ids)
   defp filter_view(q, "all"), do: q
   defp filter_view(q, "multiple_routers"), do: having(q, [c], count(c.router_id, :distinct) > 1)
   defp filter_view(q, "errors"), do: having(q, [c], sum(c.errors) > 0)

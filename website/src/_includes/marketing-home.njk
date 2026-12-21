@@ -6,16 +6,71 @@
          sizes="(max-width: 740px) 170vw, 100vw" width="1983" height="793"
          fetchpriority="high" alt="A dodo looking out over a winding river in the blue mountains.">
     <div class="bound">
-      <h1 id="summit-title">Your traffic is<br><em>your benchmark.</em></h1>
-      <p>Route your app’s AI calls through DodoRouter. Replay them on other models to see where you can cut costs without losing quality.</p>
+      <h1 id="summit-title">See how customers<br>experience<br><em>your AI app.</em></h1>
+      <p>DodoRouter connects each production conversation to the model calls and app events behind it. Find delays and test fixes on real requests.</p>
+      <p class="example"><strong>Storytime</strong> is a fictional bedtime story app. A listener asks for a story and waits nine seconds for the first word.</p>
       <div class="actions">
-        <a class="primary" href="#features">Try a replay <span aria-hidden="true">↓</span></a>
-        <a class="tour" href="{{ register }}">Create a router <span aria-hidden="true">→</span></a>
+        <a class="primary" id="try" href="#features"><span aria-hidden="true">▶</span> Play the 15-second demo</a>
+        <a class="tour" href="{{ register }}">Connect your app <span aria-hidden="true">→</span></a>
       </div>
     </div>
   </section>
 
-  <div id="how-it-works">
+  {% include "marketing-storytime.njk" %}
+
+  <section id="how-it-works" class="bound launch-steps">
+    <h2>See the conversation <em>from both sides.</em></h2>
+    <div>
+      <article>
+        <p class="eyeline">01 / Experience</p>
+        <h3>Replay the conversation.</h3>
+        <p>Read the exchange or play captured audio. See when someone spoke again, what the model said and where the conversation went quiet.</p>
+        <p>With playback events from your app, you can distinguish audio that played from audio that never reached the listener.</p>
+        <a class="more" href="/docs/api/events/">Follow a conversation</a>
+      </article>
+      <article>
+        <p class="eyeline">02 / Understand</p>
+        <h3>Find the missing reply.</h3>
+        <p>Follow a request from the first tool call to the first word of narration. See where the handoff stalled or an interruption sent the app back to the beginning.</p>
+        <p>Link calls across models with a shared session ID. Add events for decisions your own code makes.</p>
+        <a class="more" href="/docs/dashboard/">Explore the timeline</a>
+      </article>
+      <article>
+        <p class="eyeline">03 / Improve</p>
+        <h3>Your traffic is your benchmark.</h3>
+        <p>Try a different writer on the same captured prompts. Keep the voice, check the estimate and compare the replies blind. Would you still pick the faster one?</p>
+        <a class="more" href="/docs/pipeline-experiments/">Try a comparison</a>
+      </article>
+      <article>
+        <p class="eyeline">04 / Ship</p>
+        <h3>Check the next 100 calls.</h3>
+        <p>Review the exact change to an eligible route. Keep the original or apply the switch. Open Change history to compare failure rates, first-byte timing and cost over equal periods.</p>
+        <p>If the switch is still live, you can review a rollback.</p>
+        <a class="more" href="/docs/routing-changes/">Review a switch</a>
+      </article>
+    </div>
+  </section>
+
+  <section id="focus" class="bound chapter">
+    <div class="story">
+      <p class="eyeline">Overview · Where to focus</p>
+      <h2>What’s worth <em>trying next?</em></h2>
+      <p>Open Overview to compare each route’s last 24 hours with the day before. Inspect the requests behind a jump in failures, fallback use, wait or cost.</p>
+      <p>When there’s enough captured traffic, DodoRouter can suggest a comparison on your existing connection. Check whether the examples fit before running it.</p>
+      <a class="more" href="/docs/dashboard/#where-to-focus">Explore opportunities</a>
+    </div>
+    <aside class="sheet focus-example">
+      <p class="eyeline">Example · Storytime / Writing</p>
+      <h3>Why did the cost per request rise?</h3>
+      <p>Mean list cost · 100 of 100 requests priced each day</p>
+      <div><span>Previous 24h</span><i style="width:60%"></i><strong>$0.015</strong></div>
+      <div><span>Last 24h</span><i style="width:100%"></i><strong>$0.025</strong></div>
+      <p>Check whether stories got longer. Then try a lower-priced writer on the same prompts and compare the replies blind.</p>
+    </aside>
+  </section>
+
+  <details class="coding-example" id="coding">
+    <summary class="bound">Building a coding agent? <span>Try the checkout bug example</span></summary>
     {% include "marketing-replay.njk" %}
 
     <section id="analytics" class="night">
@@ -60,36 +115,36 @@
       {% include "marketing-trace.njk" %}
     </section>
 
-  </div>
+  </details>
 
   <section id="providers" class="connect">
     <div class="bound">
-      <p class="eyeline">Setup</p>
-      <h2>Where do your <em>AI calls start?</em></h2>
+      <p class="eyeline">Connect your app</p>
+      <h2>One application. <em>Named routes.</em></h2>
       <div class="paths">
         <article>
-          <h3>In the product you build</h3>
-          <p>Keep your SDK or custom agent. Point it at your router URL and use your router key. Your app sends requests as usual. You can now trace, replay, and reroute them.</p>
-          <a class="more" href="/docs/api/sdks/">Connect your app</a>
-          <p><a href="/docs/quickstart/">First request</a> · <a href="/docs/providers/">Supported providers</a> · <a href="/docs/api/gemini-live/">Voice</a></p>
+          <h3>Send your first request.</h3>
+          <p>Create an application, name a route and choose its model and provider connection. Point your SDK at the application URL. Use your application key and set <code>X-Dodo-Route</code> to the route slug.</p>
+          <a class="more" href="/docs/quickstart/">Send a request</a>
+          <p><a href="/docs/api/application-routes/">Application routes</a> · <a href="/docs/api/sdks/">SDK setup</a> · <a href="/docs/providers/">Providers</a></p>
         </article>
         <article>
-          <h3>In a coding tool you use</h3>
-          <p>Want to understand your own coding sessions? Set the router URL and key in your tool instead. See how much it spent fixing a bug, even if you never touch your app’s code.</p>
-          <a class="more" href="/docs/integrations/claude-code/">Connect Claude Code</a>
-          <p><a href="/docs/integrations/codex-cli/">Codex CLI</a> · <a href="/docs/integrations/opencode/">OpenCode</a> · <a href="/docs/integrations/forge/">Forge</a></p>
+          <h3>Ask your agent to investigate.</h3>
+          <p>Connect your coding agent over MCP. With your permission, it can call <code>list_opportunities</code> to inspect shifts in traffic and prepare a comparison estimate. Approve spending separately.</p>
+          <a class="more" href="/docs/agent-access/">Connect your coding agent</a>
         </article>
       </div>
       <aside class="agent">
         <div>
-          <p class="eyeline">Optional · Agent access over MCP</p>
-          <blockquote>“Take our most expensive request from yesterday. Could a cheaper model handle it?”</blockquote>
+          <p class="eyeline">Try asking your agent</p>
+          <blockquote>“Storytime costs more today. Did our stories get longer, or did something change in routing?”</blockquote>
         </div>
         <div>
-          <p>Give your coding agent permission to inspect your app’s traffic and run comparisons. It can bring the answers, scores, and prices back to your editor. Its own model calls can stay exactly where they are.</p>
-          <a class="more" href="/docs/agent-access/">Give an agent access</a>
+          <p>“Check recent requests and routing changes. Find five comparable stories. Keep the narrator, try a cheaper writer and show me the estimate before running anything.”</p>
+          <a class="more" href="/docs/agent-access/">Set up agent access</a>
         </div>
       </aside>
+      <p class="tool-links">Want to inspect your coding tool’s own requests? Route <a href="/docs/integrations/claude-code/">Claude Code</a>, <a href="/docs/integrations/codex-cli/">Codex CLI</a>, <a href="/docs/integrations/opencode/">OpenCode</a> or <a href="/docs/integrations/forge/">Forge</a> through DodoRouter.</p>
     </div>
   </section>
 
@@ -110,6 +165,6 @@
         <a class="more" href="/docs/self-hosting/">Read the setup guide</a>
       </article>
     </div>
-    <p class="billing">In both cases, your providers bill you separately for model usage.</p>
+    <p class="billing">In both cases, your providers bill you separately for usage, including paid experiments.</p>
   </section>
 </div>

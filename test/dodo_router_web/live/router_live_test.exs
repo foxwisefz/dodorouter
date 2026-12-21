@@ -8,57 +8,39 @@ defmodule DodoRouterWeb.RouterLiveTest do
   setup :register_and_log_in_user
 
   describe "Index" do
-    test "lists user's routers", %{conn: conn, user: user} do
-      {router, _api_key} = RoutersFixtures.router_fixture(user, %{name: "My Router"})
-
-      {:ok, _live, html} = live(conn, ~p"/routers")
-
-      assert html =~ "Routers"
-      assert html =~ router.name
-      assert html =~ router.slug
+    test "legacy index opens application routing", %{conn: conn, user: user} do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      assert {:error, {:redirect, %{to: to}}} = live(conn, "/routers")
+      scope = DodoRouter.Accounts.Scope.for_user(user)
+      [app] = DodoRouter.Applications.list(scope)
+      assert to == "/applications/#{app.id}/routing"
+      assert hd(DodoRouter.Applications.get(scope, app.id).routers).id == router.id
     end
 
-    test "cards show 24h request count, error rate and a sparkline", %{conn: conn, user: user} do
-      {router, _api_key} = RoutersFixtures.router_fixture(user, %{name: "Busy Router"})
-
-      for _ <- 1..3 do
-        DodoRouter.LogsFixtures.log_fixture(router, %{status: "success"})
-      end
-
-      DodoRouter.LogsFixtures.log_fixture(router, %{status: "error"})
-
-      {:ok, _live, html} = live(conn, ~p"/routers")
-
-      assert html =~ ~s(data-router-requests="4")
-      assert html =~ ~s(data-router-errors="1")
-      assert html =~ "last 24h"
+    test "only adds a route to the selected application", %{conn: conn, user: user} do
+      scope = DodoRouter.Accounts.Scope.for_user(user)
+      {:ok, first} = DodoRouter.Applications.save(scope, nil, "First", [])
+      {:ok, target} = DodoRouter.Applications.save(scope, nil, "Second", [])
+      {:ok, view, _} = live(conn, "/routers/new?application_id=#{target.id}")
+      view |> form("#router-form", router: %{name: "Writing"}) |> render_submit()
+      assert has_element?(view, "#new-application-key")
+      assert [%{name: "Writing"}] = DodoRouter.Applications.get(scope, target.id).routers
+      assert [] == DodoRouter.Applications.get(scope, first.id).routers
     end
 
-    test "the error pill links to the router's failures view", %{conn: conn, user: user} do
-      {router, _api_key} = RoutersFixtures.router_fixture(user, %{name: "Flaky Router"})
+    test "foreign application cannot receive routes", %{conn: conn, user: user} do
+      other = DodoRouter.Accounts.Scope.for_user(DodoRouter.AccountsFixtures.user_fixture())
+      {:ok, app} = DodoRouter.Applications.save(other, nil, "Other", [])
 
-      DodoRouter.LogsFixtures.log_fixture(router, %{status: "success"})
-      DodoRouter.LogsFixtures.log_fixture(router, %{status: "error"})
+      assert {:error, {:redirect, %{to: "/applications"}}} =
+               live(conn, "/routers/new?application_id=#{app.id}")
 
-      {:ok, live, _html} = live(conn, ~p"/routers")
-
-      assert has_element?(
-               live,
-               ~s(a[href="/logs?router_id=#{router.id}&failures=true"])
-             )
-    end
-
-    test "shows empty state when no routers", %{conn: conn} do
-      {:ok, _live, html} = live(conn, ~p"/routers")
-
-      assert html =~ "No routers yet"
-      assert html =~ "Create Router"
-    end
-
-    test "opens new router modal", %{conn: conn} do
-      {:ok, live, _html} = live(conn, ~p"/routers")
-
-      assert live |> element("a", "New Router") |> render_click() =~ "New Router"
+      assert {:error, :missing_application} =
+               DodoRouter.Routers.create_route(
+                 DodoRouter.Accounts.Scope.for_user(user),
+                 app.id,
+                 %{"name" => "Forged"}
+               )
     end
 
     test "creates a new router", %{conn: conn} do
@@ -68,11 +50,8 @@ defmodule DodoRouterWeb.RouterLiveTest do
       |> form("#router-form", router: %{name: "Test Router"})
       |> render_submit()
 
-      # Creation drops the user straight into the new router's page,
-      # where the one-time key banner (with copy button) is shown.
-      {path, flash} = assert_redirect(live)
-      assert path =~ ~r"^/routers/[0-9a-f-]+$"
-      assert flash["new_api_key"]
+      assert has_element?(live, "#new-application-key", "sk-dodo-app-")
+      assert has_element?(live, "#continue-route")
     end
 
     test "invisible slug errors surface in the create modal", %{conn: conn} do
@@ -88,25 +67,12 @@ defmodule DodoRouterWeb.RouterLiveTest do
       assert html =~ "URL name"
     end
 
-    test "deletes a router", %{conn: conn, user: user} do
-      {router, _api_key} = RoutersFixtures.router_fixture(user, %{name: "Delete Me"})
-
-      {:ok, live, html} = live(conn, ~p"/routers")
-      assert html =~ "Delete Me"
-
-      assert live
-             |> element("a[phx-click=\"delete\"][phx-value-id=\"#{router.id}\"]")
-             |> render_click()
-
-      refute render(live) =~ "Delete Me"
-    end
-
-    test "does not show other user's routers", %{conn: conn} do
-      {other_router, _} = RoutersFixtures.router_fixture()
-
-      {:ok, _live, html} = live(conn, ~p"/routers")
-
-      refute html =~ other_router.name
+    test "deletes from route settings", %{conn: conn, user: user} do
+      {router, _} = RoutersFixtures.router_fixture(user)
+      {:ok, view, _} = live(conn, "/routers/#{router.id}/edit")
+      view |> element("#delete-route") |> render_click()
+      assert_redirect(view)
+      refute DodoRouter.Routers.get_router(user, router.id)
     end
   end
 

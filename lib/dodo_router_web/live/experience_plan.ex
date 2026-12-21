@@ -2,7 +2,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
   @moduledoc "Turn the observed production path into a reviewable, isolated comparison."
   use DodoRouterWeb, :html
   import Phoenix.LiveView, only: [start_async: 3]
-  alias DodoRouter.{Models, Providers}
+  alias DodoRouter.Providers
   alias DodoRouter.Pipelines.{Experiences, Sources, Trials}
 
   def start(socket, routers, params) do
@@ -12,8 +12,10 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
     state = %{
       paths: nil,
+      preferred: params["path"],
+      goal: if(params["goal"] in ~w(speed quality cost model), do: params["goal"], else: "model"),
       voices: [],
-      filters: filters,
+      filters: Map.merge(filters, socket.assigns.app_params),
       routers: Enum.map(routers, &{&1.slug, &1.id}),
       keys: Map.new(keys, &{&1.id, &1.label}),
       providers: Map.new(keys, &{&1.id, &1.provider_slug}),
@@ -24,7 +26,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
     }
 
     socket
-    |> assign(planner: state, page_title: "Compare experiences")
+    |> assign(planner: state, page_title: "New experiment")
     |> start_async(:journeys, fn ->
       with {:ok, paths} <- Experiences.discover(scope, ids, filters) do
         voices =
@@ -37,7 +39,20 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
   def loaded(socket, {:ok, {:ok, paths, voices}}) do
     plan = %{socket.assigns.planner | paths: paths, voices: voices}
-    assign(socket, :planner, choose(plan, List.first(paths)))
+
+    selected =
+      if plan.preferred,
+        do: Enum.find(paths, &(&1["id"] == plan.preferred)),
+        else: List.first(paths)
+
+    if plan.preferred && !selected do
+      unavailable(
+        socket,
+        "That example is no longer available. Use Find traffic to choose again."
+      )
+    else
+      assign(socket, :planner, choose(plan, selected))
+    end
   end
 
   def loaded(socket, {:ok, {:error, msg}}), do: unavailable(socket, msg)
@@ -52,7 +67,14 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
   defp choose(state, path) do
     provider = state.providers[path["provider_key_id"]]
-    models = if provider, do: Models.offerable_model_ids(provider, []), else: []
+
+    models =
+      if provider do
+        for model <- Experiences.writers(provider),
+            do: {model.model_id, Experiences.efforts(model)}
+      else
+        []
+      end
 
     params = %{
       "count" => to_string(min(5, length(path["cases"]))),
@@ -60,12 +82,12 @@ defmodule DodoRouterWeb.ExperiencePlan do
       "max_cost_usd" => "5"
     }
 
-    suggest(%{state | path: path, params: params, models: models, proposal: nil}, "model")
+    suggest(%{state | path: path, params: params, models: models, proposal: nil}, state.goal)
   end
 
   defp suggest(state, goal) do
     s = Enum.find(state.path["suggestions"], &(&1["goal"] == goal))
-    effort = if s, do: s["reasoning_effort"], else: state.path["reasoning_effort"]
+    effort = s["reasoning_effort"]
 
     params =
       Map.merge(state.params, %{
@@ -74,7 +96,47 @@ defmodule DodoRouterWeb.ExperiencePlan do
         "goal" => goal
       })
 
-    %{state | params: params, proposal: nil}
+    %{state | goal: goal, params: params, proposal: nil}
+  end
+
+  defp form_params(state, submitted) do
+    Map.merge(
+      state.params,
+      Map.take(submitted, ~w(model reasoning_effort count seconds max_cost_usd voice_log_id))
+    )
+  end
+
+  # Copy only in-memory choices. The detailed controls reload owned inputs
+  # and require a fresh estimate. No prompts or connection IDs go in the URL.
+  def selection(%{proposal: %{d: definition}}), do: definition
+  def selection(%{path: nil}), do: %{}
+
+  def selection(%{path: path, params: p}) do
+    opts = options(p)
+
+    case Experiences.plan(path, opts) do
+      {:ok, definition} ->
+        definition
+
+      {:error, _} ->
+        count =
+          case opts["count"] do
+            n when n in 1..20 -> n
+            _ -> 1
+          end
+
+        candidate =
+          Map.take(opts, ~w(model reasoning_effort))
+          |> Map.put("provider_key_id", path["provider_key_id"])
+
+        Map.take(opts, ~w(voice_log_id max_cost_usd seconds))
+        |> Map.merge(%{
+          "cases" =>
+            Enum.take(path["cases"], count)
+            |> Enum.map(&Map.take(&1, ~w(writer_log_id speech_log_id))),
+          "candidates" => [candidate]
+        })
+    end
   end
 
   def change(socket, action, payload) do
@@ -88,29 +150,32 @@ defmodule DodoRouterWeb.ExperiencePlan do
           error: nil
         )
 
-      {"goal", %{"goal" => goal}} when goal in ~w(model cost speed) ->
+      {"goal", %{"goal" => goal}} when goal in ~w(model cost speed quality) ->
         assign(socket, planner: suggest(state, goal), error: nil)
 
       {"edit", _} ->
         assign(socket, planner: %{state | proposal: nil}, error: nil)
 
-      {"estimate", %{"plan" => p}} ->
+      {"configure", %{"plan" => p}} ->
+        params = form_params(state, p)
+
         params =
-          Map.merge(
-            state.params,
-            Map.take(p, ~w(model reasoning_effort count seconds max_cost_usd voice_log_id))
-          )
+          if params["model"] != state.params["model"] do
+            levels = levels(state.models, params["model"])
+            desired = state.path["reasoning_effort"]
+            Map.put(params, "reasoning_effort", if(desired in levels, do: desired, else: ""))
+          else
+            params
+          end
+
+        assign(socket, planner: %{state | params: params, proposal: nil}, error: nil)
+
+      {"estimate", %{"plan" => p}} ->
+        params = form_params(state, p)
 
         state = %{state | params: params, proposal: nil}
 
-        opts =
-          params
-          |> Map.reject(fn {k, v} -> k == "voice_log_id" and v == "" end)
-          |> Map.new(fn
-            {k, n} when k in ~w(count seconds max_cost_usd) -> {k, number(n)}
-            {"reasoning_effort", ""} -> {"reasoning_effort", nil}
-            other -> other
-          end)
+        opts = options(params)
 
         with {:ok, d} <- Experiences.plan(state.path, opts),
              {:ok, price} <- Trials.submit(a.current_scope, a.ids, d, "estimate") do
@@ -135,6 +200,50 @@ defmodule DodoRouterWeb.ExperiencePlan do
 
       _ ->
         socket
+    end
+  end
+
+  defp options(params) do
+    params
+    |> Map.reject(fn {k, v} -> k == "voice_log_id" and v == "" end)
+    |> Map.new(fn
+      {k, n} when k in ~w(count seconds max_cost_usd) -> {k, number(n)}
+      {"reasoning_effort", ""} -> {"reasoning_effort", nil}
+      other -> other
+    end)
+  end
+
+  defp levels(models, model), do: elem(List.keyfind(models, model, 0, {model, []}), 1)
+
+  defp reasoning_options([]) do
+    for level <- ~w(none minimal low medium high xhigh),
+        do: {String.capitalize(level) <> " · unverified", level}
+  end
+
+  defp reasoning_options(levels), do: Enum.map(levels, &{String.capitalize(&1), &1})
+
+  defp rationale(plan) do
+    params = plan.params
+
+    match =
+      Enum.find(
+        plan.path["suggestions"],
+        &(&1["goal"] == plan.goal and &1["model"] == params["model"] and
+            (&1["reasoning_effort"] || "") == params["reasoning_effort"])
+      )
+
+    cond do
+      match ->
+        match["reason"]
+
+      params["model"] == "" ->
+        "No compatible suggestion for this goal. Choose a model on this connection."
+
+      params["reasoning_effort"] == "" and plan.path["reasoning_effort"] != nil ->
+        "Provider default replaces the recorded #{plan.path["reasoning_effort"]} reasoning setting. Review both changes if you switch writers."
+
+      true ->
+        "Custom comparison. Check the settings and source requests before you run."
     end
   end
 
@@ -175,6 +284,12 @@ defmodule DodoRouterWeb.ExperiencePlan do
         path: p.path,
         speech: get_in(p.path, ["speech"]),
         proposal: p.proposal,
+        cases:
+          case number(p.params["count"]) do
+            n when n in 1..20 -> Enum.take(p.path["cases"], n)
+            _ -> []
+          end,
+        app_params: Map.take(p.filters, ["application_id"]),
         form: to_form(p.params, as: :plan),
         filter: to_form(p.filters, as: :filter)
       )
@@ -198,13 +313,16 @@ defmodule DodoRouterWeb.ExperiencePlan do
           <.input field={@filter[:session_id]} placeholder="Any session" aria-label="Session ID" />
           <button class="btn btn-sm btn-ghost" type="submit">Find traffic</button>
         </.form>
-        <.link
+        <button
+          :if={@plan.paths != nil}
+          type="button"
           id="choose-manually"
-          class="link link-hover text-sm text-primary"
-          navigate={~p"/experiments/pipelines/from-traffic?#{Map.put(@plan.filters, "manual", "1")}"}
+          phx-click="plan-customize"
+          class="btn btn-sm btn-ghost text-primary"
         >
-          Choose requests manually <.icon name="hero-arrow-up-right" class="size-4" />
-        </.link>
+          <.icon name="hero-adjustments-horizontal" class="size-4" />
+          Customize examples and candidates
+        </button>
       </div>
       <p :if={@error} role="alert" class="alert alert-error" id="pipeline-error">{@error}</p>
       <%= cond do %>
@@ -218,8 +336,12 @@ defmodule DodoRouterWeb.ExperiencePlan do
             <p>
               Try another router or session. A comparison needs a captured text prompt and its original connection.
             </p>
-            <.link navigate={~p"/experiments/pipelines"} class="btn btn-sm">
-              Start with your own prompt
+            <.link
+              :if={@app_params["application_id"]}
+              navigate={~p"/applications/#{@app_params["application_id"]}/conversations"}
+              class="btn btn-sm"
+            >
+              Browse conversations
             </.link>
           </section>
         <% true -> %>
@@ -251,7 +373,11 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@path["router"]}
                 </strong>
-                <small>{length(@path["cases"])} recent {if length(@path["cases"])==1, do: "example",else: "examples"}</small>
+                <small>
+                  {length(@path["cases"])} recent {if length(@path["cases"]) == 1,
+                    do: "example",
+                    else: "examples"}
+                </small>
               </div>
               <.icon name="hero-arrow-right" class="size-5 opacity-40" />
               <div>
@@ -259,7 +385,11 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@path["model"]}
                 </strong>
-                <small>Writing · {@path["reasoning_effort"] || "Default"} reasoning · {@plan.keys[@path["provider_key_id"]]}</small>
+                <small>
+                  Writing · {@path["reasoning_effort"] || "Default"} reasoning · {@plan.keys[
+                    @path["provider_key_id"]
+                  ]}
+                </small>
               </div>
               <.icon name="hero-arrow-right" class="size-5 opacity-40" />
               <div :if={@speech}>
@@ -267,7 +397,9 @@ defmodule DodoRouterWeb.ExperiencePlan do
                 <strong>
                   {@speech["model"]}
                 </strong>
-                <small>{@speech["router"]} · Voice {@speech["voice"]} · {@speech["connection"]}</small>
+                <small>
+                  {@speech["router"]} · Voice {@speech["voice"]} · {@speech["connection"]}
+                </small>
               </div>
               <div :if={!@speech}>
                 <.icon name="hero-document-text" class="size-5 text-primary" />
@@ -289,15 +421,21 @@ defmodule DodoRouterWeb.ExperiencePlan do
             </p>
           </div>
           <%= if @proposal do %>
-            <.proposal proposal={@proposal} path={@path} />
+            <.proposal
+              proposal={@proposal}
+              path={@path}
+              connection={@plan.keys[@path["provider_key_id"]]}
+              app_params={@app_params}
+            />
           <% else %>
             <section class="ex-surface p-6 space-y-5">
               <h2 class="text-xl font-semibold">What would you like to improve?</h2>
-              <div class="xp-goals">
+              <div class="xp-goals sm:!grid-cols-2 lg:!grid-cols-4">
                 <button
                   :for={
                     {goal, icon, title} <- [
                       {"model", "hero-sparkles", "Try a new model"},
+                      {"quality", "hero-star", "Improve answers"},
                       {"speed", "hero-bolt",
                        if(@speech, do: "Start speaking sooner", else: "Respond sooner")},
                       {"cost", "hero-banknotes", "Spend less"}
@@ -311,23 +449,27 @@ defmodule DodoRouterWeb.ExperiencePlan do
                   <.icon name={icon} class="size-5" />{title}
                 </button>
               </div>
-              <.form for={@form} id="experience-form" phx-submit="plan-estimate" class="space-y-4">
-                <% suggestion = Enum.find(@path["suggestions"], &(&1["goal"] == @plan.params["goal"])) %>
-                <p class="text-sm">
-                  {if suggestion,
-                    do: suggestion["reason"],
-                    else: "No automatic suggestion for this goal. Enter a model on this connection."}
+              <.form
+                for={@form}
+                id="experience-form"
+                phx-change="plan-configure"
+                phx-submit="plan-estimate"
+                class="space-y-4"
+              >
+                <p class="rounded-xl bg-primary/5 p-4 text-sm" id="plan-reason">
+                  {rationale(@plan)}
                 </p>
                 <div class="grid sm:grid-cols-2 gap-3">
                   <.input
                     field={@form[:model]}
                     label="Challenger"
+                    phx-debounce="250"
                     list="xp-models"
                     required
                     placeholder="Enter a model ID"
                   />
                   <datalist id="xp-models">
-                    <option :for={m <- @plan.models} value={m}></option>
+                    <option :for={{m, _} <- @plan.models} value={m}></option>
                   </datalist>
                   <.input
                     field={@form[:reasoning_effort]}
@@ -335,7 +477,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
                     label="Reasoning"
                     options={[
                       {"Provider default", ""}
-                      | Enum.map(~w(none minimal low medium high xhigh), &{String.capitalize(&1), &1})
+                      | reasoning_options(levels(@plan.models, @plan.params["model"]))
                     ]}
                   />
                 </div>
@@ -366,7 +508,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
                     required
                   />
                   <.input
-                    :if={@speech || @plan.voices != []}
+                    :if={@speech || @plan.params["voice_log_id"] not in [nil, ""]}
                     field={@form[:seconds]}
                     label="Seconds per audio clip"
                     type="number"
@@ -384,6 +526,7 @@ defmodule DodoRouterWeb.ExperiencePlan do
                     required
                   />
                 </div>
+                <.evidence cases={@cases} app_params={@app_params} />
                 <div class="pipe-title">
                   <p class="ex-note">
                     Recent examples, one per session where available. Previewing is free.
@@ -397,6 +540,50 @@ defmodule DodoRouterWeb.ExperiencePlan do
           <% end %>
       <% end %>
     </section>
+    """
+  end
+
+  defp evidence(assigns) do
+    ~H"""
+    <details
+      :if={@cases != []}
+      id="plan-cases"
+      class="rounded-xl border border-base-300 p-4"
+      open={length(@cases) <= 3}
+    >
+      <summary class="cursor-pointer font-medium text-sm">
+        {length(@cases)} source {if length(@cases) == 1, do: "request", else: "requests"} · same prompts for both writers
+      </summary>
+      <ol class="mt-2 divide-y divide-base-300">
+        <li
+          :for={{item, i} <- Enum.with_index(@cases, 1)}
+          class="flex flex-wrap items-center gap-3 py-3 text-sm"
+        >
+          <span class="pipe-letter">{i}</span>
+          <div class="min-w-0 grow basis-56 break-words">
+            <p>{item["preview"]}</p>
+            <p class="text-xs text-base-content/60 font-mono">
+              {item["session_id"] || "No session ID"}
+            </p>
+          </div>
+          <.link
+            href={~p"/logs/#{item["writer_log_id"]}?#{@app_params}"}
+            class="text-primary hover:underline"
+            target="_blank"
+          >
+            View request ↗
+          </.link>
+          <.link
+            :if={item["speech_log_id"]}
+            href={~p"/logs/#{item["speech_log_id"]}?#{@app_params}"}
+            class="text-primary hover:underline"
+            target="_blank"
+          >
+            Narration ↗
+          </.link>
+        </li>
+      </ol>
+    </details>
     """
   end
 
@@ -419,11 +606,39 @@ defmodule DodoRouterWeb.ExperiencePlan do
           Edit comparison
         </button>
       </div>
-      <p class="text-lg">
-        {@path["model"]} · {@path["reasoning_effort"] || "Default"}
-        <span class="mx-2 opacity-60">vs</span>
-        <strong>{@candidate["model"]} · {@candidate["reasoning_effort"] || "Default"}</strong>
+      <div class="grid gap-3 sm:grid-cols-2 text-sm">
+        <div id="plan-changes" class="space-y-2 rounded-xl bg-primary/5 p-4 break-words">
+          <h3 class="font-semibold">What changes</h3>
+          <p :if={@path["model"] != @candidate["model"]}>
+            Writer · {@path["model"]} → <strong>{@candidate["model"]}</strong>
+          </p>
+          <p :if={@path["reasoning_effort"] != @candidate["reasoning_effort"]}>
+            Reasoning · {@path["reasoning_effort"] || "Provider default"} →
+            <strong>{@candidate["reasoning_effort"] || "Provider default"}</strong>
+          </p>
+        </div>
+        <div id="plan-fixed" class="space-y-2 rounded-xl bg-base-200/60 p-4 break-words">
+          <h3 class="font-semibold">Held fixed</h3>
+          <p>Prompt, context and connection · {@connection}</p>
+          <p :if={@path["model"] == @candidate["model"]}>Writer · {@path["model"]}</p>
+          <p :if={@path["reasoning_effort"] == @candidate["reasoning_effort"]}>
+            Reasoning · {@path["reasoning_effort"] || "Provider default for each model"}
+          </p>
+          <p :if={@path["speech"] || @d["voice_log_id"]}>
+            Same narration model, voice and settings for both versions
+          </p>
+        </div>
+      </div>
+      <p
+        :if={
+          @path["model"] != @candidate["model"] and
+            @path["reasoning_effort"] != @candidate["reasoning_effort"]
+        }
+        class="text-sm text-warning"
+      >
+        Both model and reasoning change. This test cannot tell you which change made the difference.
       </p>
+      <p class="ex-note">Live routing stays unchanged. Both versions run again in isolation.</p>
       <p>
         {@price.candidates} runs · {length(@cases)} {if length(@cases) == 1,
           do: "matched pair",
@@ -435,25 +650,15 @@ defmodule DodoRouterWeb.ExperiencePlan do
         <% voice = @price.voice %> Test voice · {voice["voice"]} · {voice["model"]} · {voice["router"]} · {voice[
           "connection"
         ]}
-        <.link href={~p"/logs/#{voice["id"]}"} class="link text-primary" target="_blank">
+        <.link
+          href={~p"/logs/#{voice["id"]}?#{@app_params}"}
+          class="link text-primary"
+          target="_blank"
+        >
           Inspect speech settings
         </.link>
       </p>
-      <ol class="divide-y divide-base-300">
-        <li
-          :for={{item, i} <- Enum.with_index(@cases, 1)}
-          class="py-3 flex items-center gap-3 text-sm"
-        >
-          <span class="pipe-letter">{i}</span><span class="grow">{item["preview"]}</span>
-          <.link
-            href={~p"/logs/#{item["writer_log_id"]}"}
-            class="text-primary whitespace-nowrap"
-            target="_blank"
-          >
-            View request ↗
-          </.link>
-        </li>
-      </ol>
+      <.evidence cases={@cases} app_params={@app_params} />
       <p class="ex-note">
         Each pair sends the same context to both writers. Blind labels change for each pair. Application buffering, tool calls and device playback are outside this comparison.
       </p>

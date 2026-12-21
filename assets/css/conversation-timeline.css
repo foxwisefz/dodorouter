@@ -343,6 +343,8 @@
 .ct-moment .ct-icon { color: var(--ct-tint); width: .925rem; height: .925rem; }
 .ct-moment.ct-stop { --ct-tint: var(--ct-pin); }
 .ct-moment.ct-stop .ct-caption { font-weight: 600; }
+.ct-request-heading { margin-top: 1rem; font-size: .8rem; font-weight: 600; }
+.ct-request-heading + .ct-facts { margin-top: .4rem; }
 .ct-facts {
   display: flex;
   flex-wrap: wrap;
@@ -353,7 +355,7 @@
   background: var(--ct-subtle);
 }
 .ct-facts dt { font-size: .72rem; color: var(--ct-muted); }
-.ct-facts dd { font-size: .815rem; font-weight: 560; font-variant-numeric: tabular-nums; }
+.ct-facts dd { overflow-wrap: anywhere; font-size: .815rem; font-weight: 560; font-variant-numeric: tabular-nums; }
 .ct-explore .ct-title { flex: 1 1 100%; order: 1; font-size: 1.1rem; letter-spacing: -.015em; }
 .ct-explore .ct-link { margin-left: auto; }
 .ct-explore .ct-info { margin-top: .25rem; }

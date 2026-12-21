@@ -107,9 +107,21 @@ defmodule DodoRouter.Traces.Events do
       Repo.insert_all(Event, rows,
         on_conflict: :nothing,
         conflict_target: [:router_id, :session_id, :event_id],
-        returning: [:session_id],
+        returning: [
+          :id,
+          :router_id,
+          :session_id,
+          :event_id,
+          :name,
+          :inserted_at,
+          :span_id,
+          :parent_span_id,
+          :cause_id
+        ],
         log: false
       )
+
+    DodoRouter.Applications.Flow.publish_events(inserted)
 
     for %{session_id: session_id} <- Enum.uniq_by(inserted, & &1.session_id) do
       Phoenix.PubSub.broadcast(

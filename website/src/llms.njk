@@ -4,7 +4,7 @@ permalink: "/llms.txt"
 ---
 # DodoRouter
 
-> DodoRouter routes Chat Completions, Messages and Responses requests through an ordered chain of providers. Use the proxy API to send traffic and the OAuth-authorized MCP tools to inspect it or compare candidate models.
+> DodoRouter groups model calls into application conversations. Use the proxy API to route requests. Over OAuth-authorized MCP, call `list_routers` and then `list_opportunities` with an application ID to investigate changes or estimate a blind comparison. Ask before spending. Review routing decisions and production impact in the dashboard.
 
 Fetch the [complete Markdown documentation]({{ site.url | safe }}/llms-full.txt) or read one guide at a time. For a guide's Markdown source, replace the final slash with `.md`, as in [Quickstart Markdown]({{ site.url | safe }}/docs/quickstart.md).
 

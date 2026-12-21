@@ -1,6 +1,6 @@
 ---
 title: Compare models on real requests
-navTitle: Compare models
+navTitle: Automated review
 description: Benchmark a candidate against the model serving your traffic, inspect quality and list-price cost, and decide whether to change a routing step.
 section: Dashboard
 order: 11.5
@@ -12,17 +12,21 @@ Suppose you want to switch the model that drafts your support replies. A cheaper
 
 You'll need a router with at least one replayable request, credentials for the models you want to compare, and a provider key and model for the judge. Generating and judging answers uses those providers' quotas.
 
+## Find past experiments
+
+Open an application’s **Experiments** page. **History** combines scored comparisons, conversation replays and multi-stage comparisons, newest first. Existing results keep their original IDs and links. A replay or comparison spanning multiple routes appears in applications containing all its source routes. The **Older** and **Newer** links page through the full history. Expand **Run experiments with a coding agent** to connect through MCP.
+
 ## Choose the traffic
 
-- **Try one request.** Open **Logs**, choose a request that represents the task, then open **Evaluations → Create new evaluation**. A request with a missing or truncated body may be unavailable for replay.
-- **Test a workload.** Open your router's **Recordings**, start a recording, run the workload, and stop the recording. Open it and select **Benchmark this recording**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
+- **Try one request.** Open **Experiments → New experiment → Change review method → Automated review**. Choose **Use request** on a representative text request. From an open log, choose **Experiments → Start automated review**. A request with a missing or truncated body may be unavailable for replay.
+- **Test a workload.** Open **Conversations → Saved collections → Request captures**, select a route, start a capture, run the workload and stop the capture. Open it and select **Score responses**. DodoRouter samples up to 20 replayable requests across the capture. Use traffic representative of the work you plan to move. [Recordings API](/docs/api/recordings/).
 
 ## Set up a fair comparison
 
 1. In **Candidate models**, check that the model that served the request is selected. DodoRouter preselects it when its key and model are available. Add the alternative provider key and model. Leave **Prompt variants** empty to compare models with the request as served.
 2. Under **Judge rubric**, describe what makes an answer acceptable. For a support reply, criteria could read *“Answer the customer's question, use the refund window stated in the supplied policy, and give the next step. An invented policy is a serious error.”* The judge scores on a 0–100 scale. You can also supply examples of good and bad answers.
 3. Select a **Judge key** and **Judge model**. A separate key can keep judging from competing with candidate requests for the same quota.
-4. Review the **Run plan** before selecting **Create & run benchmark**. For example, four requests × two models × three repetitions yields 24 candidate answers to judge. Repetitions show how much answers vary. Each additional prompt variant also multiplies the work.
+4. Review the **Run plan** before selecting **Run automated review**. For example, four requests × two models × three repetitions yields 24 candidate answers to judge. Repetitions show how much answers vary. Each additional prompt variant also multiplies the work.
 
 ## Read the results
 
@@ -45,6 +49,6 @@ For a recorded agent workflow, **Next action** asks the judge to compare the can
 
 ## Apply a result
 
-When the candidate meets your criteria on representative requests and its cost and latency suit your application, select **Route here** on its ranking and confirm. DodoRouter updates the matching routing step's provider, key and model. If it can no longer match the original step, open **Routing Chain** to review the current configuration.
+When the candidate meets your criteria on representative requests and its cost and latency suit your application, select **Route here** on its ranking and confirm. DodoRouter updates the matching routing step's provider, key and model. If it can no longer match the original step, open **Primary model and fallbacks** to review the current configuration.
 
-The evaluation records the applied change. Choose **Revert** there to restore the previous step, or **Keep honest** to have the judge periodically score a sample of live answers against the same rubric.
+The evaluation records the applied change. Open [Routing → Change history](/docs/routing-changes/) to check production impact. New decisions can only be reverted while the recorded configuration remains current. Choose **Revert** there to restore the previous step, or **Keep honest** to have the judge periodically score a sample of live answers against the same rubric.

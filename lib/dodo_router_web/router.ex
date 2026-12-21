@@ -73,39 +73,43 @@ defmodule DodoRouterWeb.Router do
     plug DodoRouterWeb.Plugs.OAuthPrincipal
   end
 
-  # LLM Proxy API - Router-specific endpoint
-  scope "/r/:router_slug/v1", DodoRouterWeb do
-    pipe_through :proxy_api
+  # Both URL shapes share controllers and the same per-router authorization.
+  for prefix <- ["/r/:router_slug", "/a/:application_id"] do
+    scope prefix, DodoRouterWeb do
+      scope "/v1" do
+        pipe_through :proxy_api
 
-    get "/models", ProxyController, :models
-    post "/events", TraceEventsController, :create
-    post "/audio/speech", SpeechController, :create
-    post "/audio/speech/cancel", SpeechController, :cancel
-    post "/traces", TraceEventsController, :traces
-    post "/chat/completions", ProxyController, :create
-    post "/messages", AnthropicProxyController, :create
-    post "/messages/count_tokens", AnthropicProxyController, :count_tokens
-    post "/responses", ResponsesProxyController, :create
-    get "/realtime", RealtimeProxyController, :connect
-  end
+        get "/models", ProxyController, :models
+        post "/events", TraceEventsController, :create
+        post "/audio/speech", SpeechController, :create
+        post "/audio/speech/cancel", SpeechController, :cancel
+        post "/traces", TraceEventsController, :traces
+        post "/chat/completions", ProxyController, :create
+        post "/messages", AnthropicProxyController, :create
+        post "/messages/count_tokens", AnthropicProxyController, :count_tokens
+        post "/responses", ResponsesProxyController, :create
+        get "/realtime", RealtimeProxyController, :connect
+      end
 
-  # Google SDKs send their router key as a query parameter or Google header.
-  # Normalize it here, then apply the ordinary proxy authorization pipeline.
-  scope "/r/:router_slug/ws", DodoRouterWeb do
-    pipe_through [:gemini_live_credentials, :proxy_api]
+      # Google SDKs send their router key as a query parameter or Google header.
+      # Normalize it here, then apply the ordinary proxy authorization pipeline.
+      scope "/ws" do
+        pipe_through [:gemini_live_credentials, :proxy_api]
 
-    get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
-        RealtimeProxyController,
-        :gemini
-  end
+        get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+            RealtimeProxyController,
+            :gemini
+      end
 
-  # Recordings API - start/stop server-side request capture
-  scope "/r/:router_slug", DodoRouterWeb do
-    pipe_through :proxy_api
+      # Recordings API - start/stop server-side request capture
+      scope "/recordings" do
+        pipe_through :proxy_api
 
-    post "/recordings/start", RecordingsController, :start
-    get "/recordings/active", RecordingsController, :active
-    post "/recordings/active/stop", RecordingsController, :stop
+        post "/start", RecordingsController, :start
+        get "/active", RecordingsController, :active
+        post "/active/stop", RecordingsController, :stop
+      end
+    end
   end
 
   # MCP endpoint, revision 2026-07-28. Router-unscoped: the protocol is
@@ -154,6 +158,16 @@ defmodule DodoRouterWeb.Router do
     get "/logs/:id/audio/:side", VoiceClipController, :show
     get "/playground/voice", RealtimeProxyController, :playground
 
+    get "/routers/:router_id/sessions", LegacyNavigationController, :route_conversations
+    get "/routers/:router_id/sessions/:session_id", LegacyNavigationController, :timeline
+    get "/routers/:router_id/recordings", LegacyNavigationController, :route_captures
+    get "/routers/:router_id/recordings/:recording_id", LegacyNavigationController, :capture
+    get "/evals", LegacyNavigationController, :experiments
+    get "/dashboard", LegacyNavigationController, :overview
+    get "/recordings", LegacyNavigationController, :recordings
+    get "/sessions", LegacyNavigationController, :sessions
+    get "/conversations", LegacyNavigationController, :conversations
+
     live_session :authenticated,
       on_mount: [
         {DodoRouterWeb.UserAuth, :ensure_authenticated},
@@ -161,6 +175,21 @@ defmodule DodoRouterWeb.Router do
         {DodoRouterWeb.NavHooks, :load_routers},
         {DodoRouterWeb.NavHooks, :load_providers}
       ] do
+      live "/applications", ApplicationLive, :index
+      live "/applications/new", ApplicationLive, :new
+      live "/applications/:id", ApplicationLive, :overview
+      live "/applications/:id/keys", ApplicationKeysLive, :index
+      live "/applications/:id/flow", FlowLive, :show
+      live "/applications/:id/collections", ApplicationCollectionsLive, :index
+      live "/applications/:id/edit", ApplicationLive, :edit
+      live "/applications/:id/conversations", ApplicationLive, :conversations
+      live "/applications/:id/experiments", ApplicationLive, :experiments
+      live "/applications/:id/changes", RoutingChangeLive, :index
+      live "/applications/:id/changes/new", RoutingChangeLive, :proposal
+      live "/applications/:id/changes/:change_id", RoutingChangeLive, :show
+      live "/applications/:id/routing", ApplicationLive, :routing
+      live "/applications/:id/costs/details", RoutePerformanceLive, :index
+      live "/applications/:id/costs", ApplicationLive, :costs
       live "/setup", RouterLive.Setup, :new
       live "/routers", RouterLive.Index, :index
       live "/routers/new", RouterLive.Index, :new
@@ -177,15 +206,9 @@ defmodule DodoRouterWeb.Router do
       live "/logs/:id", LogLive.Show, :show
       live "/logs/:id/replay", LogLive.Replay, :show
       live "/logs/:id/evals/new", EvalLive.New, :new
-      live "/evals", EvalLive.Index, :index
       live "/evals/:id", EvalLive.Show, :show
       live "/playground", PlaygroundLive, :index
 
-      live "/routers/:router_id/sessions", SessionLive.Index, :index
-      live "/routers/:router_id/sessions/:session_id", SessionLive.Show, :show
-
-      live "/routers/:router_id/recordings", RecordingLive.Index, :index
-      live "/routers/:router_id/recordings/:id", RecordingLive.Show, :show
       live "/routers/:router_id/recordings/:recording_id/evals/new", EvalLive.New, :from_recording
 
       live "/experiments", ExperimentLive, :index
@@ -193,12 +216,7 @@ defmodule DodoRouterWeb.Router do
       live "/experiments/pipelines/from-traffic", PipelineLive, :traffic
       live "/experiments/pipelines/:id", PipelineLive, :show
       live "/experiments/:id", ExperimentLive, :show
-      live "/conversations", WorkspaceActivityLive, :conversations
       live "/sessions/:session_id/timeline", ConversationLive, :show
-      live "/sessions", WorkspaceActivityLive, :sessions
-      live "/recordings", WorkspaceActivityLive, :recordings
-
-      live "/dashboard", DashboardLive, :index
     end
   end
 

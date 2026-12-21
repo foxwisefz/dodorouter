@@ -1,14 +1,16 @@
 ---
 title: Listen to a replay alongside the original
-navTitle: Compare timelines
+navTitle: Compare conversations
 description: Line up two traces, switch audio at the same instant, and measure changes in playback, interruptions and cost.
 section: Dashboard
 order: 11.8
 ---
 
-# Compare timelines
+# Compare conversations
 
-Open **Experiments → Compare timelines**. The built-in example uses a simulated bedtime story. Click **Play** to see how the candidate starts playback earlier. This example has no recordings. Drop JSON and WAV files onto the player or choose **Open files**. Jump to each side’s first playback, use the previous and next controls to step through moments, and expand **All measurements** to inspect the differences.
+Open a conversation timeline and choose **Compare conversations**. That conversation becomes A. Search by name, ID or route to choose B from the same application. Both saved timelines must be complete. The viewer aligns their first events and lets you switch between the two recordings when audio is available. This comparison sends no model requests. Two different conversations may have different inputs, so timing differences alone cannot establish that a model change caused an improvement.
+
+Choose **Compare files or try an example** to open the [local comparison viewer](https://api.dodorouter.com/experiments?view=compare). The built-in example uses a simulated bedtime story. Click **Play** to see how the candidate starts playback earlier. This example has no recordings. Drop JSON and WAV files onto the player or choose **Open files**. Jump to each side’s first playback, use the previous and next controls to step through moments, and expand **All measurements** to inspect the differences.
 
 ## Listen to both versions
 

@@ -21,6 +21,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
 
   def clients(_format), do: [{"curl", "cURL"} | @sdk_clients]
 
+  attr :application_id, :string, default: nil
   attr :router, :map, required: true
   attr :format, :string, required: true
   attr :language, :string, required: true
@@ -52,7 +53,13 @@ defmodule DodoRouterWeb.RouterLive.Connect do
         </button>
       </h2>
       <div id="connect-body" hidden={@collapsed}>
-        <.example :if={!@collapsed} router={@router} format={@format} language={@language} />
+        <.example
+          :if={!@collapsed}
+          application_id={@application_id}
+          router={@router}
+          format={@format}
+          language={@language}
+        />
       </div>
       <div id="connect-result" role="status">
         <div
@@ -158,11 +165,18 @@ defmodule DodoRouterWeb.RouterLive.Connect do
       <div id="connect-credentials" class="space-y-1 text-sm text-base-content/75">
         <p>
           Set <code class="font-medium text-base-content">DODO_ROUTER_API_KEY</code>
-          to an active <.link
-            navigate={~p"/api-keys" <> "#router-#{@router.id}"}
+          to an active
+          <.link
+            navigate={
+              if @application_id,
+                do: ~p"/applications/#{@application_id}/keys",
+                else: ~p"/api-keys" <> "#router-#{@router.id}"
+            }
             class="link link-primary"
           >
-            router key</.link>. Keep the upstream provider key in DodoRouter.
+            {if @application_id, do: "application key", else: "route key"}
+          </.link>
+          with access to this route. Keep the upstream provider key in DodoRouter.
         </p>
         <p>
           Set up a coding client ·

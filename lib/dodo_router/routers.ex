@@ -68,8 +68,20 @@ defmodule DodoRouter.Routers do
     insert_router(user, %{name: name}, {key_id, model})
   end
 
-  defp insert_router(user, attrs, initial) do
-    {api_key, hash, prefix} = generate_api_key()
+  @doc "Add a named route and grant access to its selected application atomically."
+  def create_route(%Scope{user: user}, app_id, attrs, initial \\ nil) when is_binary(app_id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(app_id) do
+      insert_router(user, attrs, initial, uuid)
+    else
+      _ -> {:error, :missing_application}
+    end
+  end
+
+  defp insert_router(user, attrs, initial, app_id \\ nil) do
+    # The old route table still requires a unique non-null hash and prefix.
+    # A non-digest placeholder cannot authenticate and generates no credential.
+    {api_key, hash, prefix} =
+      if app_id, do: {nil, "app:" <> Ecto.UUID.generate(), "app"}, else: generate_api_key()
 
     changeset =
       %Router{}
@@ -80,10 +92,57 @@ defmodule DodoRouter.Routers do
 
     result =
       Ecto.Multi.new()
+      |> Ecto.Multi.run(:application, fn
+        _, _ when is_nil(app_id) ->
+          {:ok, nil}
+
+        repo, _ ->
+          case repo.one(
+                 from a in DodoRouter.Applications.ClientApp,
+                   where: a.user_id == ^user.id and a.id == ^app_id,
+                   lock: "FOR UPDATE"
+               ) do
+            nil -> {:error, :missing_application}
+            app -> {:ok, app}
+          end
+      end)
       |> Ecto.Multi.insert(:router, changeset)
-      |> Ecto.Multi.insert(:key, fn %{router: router} ->
-        %ApiKey{router_id: router.id, api_key_hash: hash, api_key_prefix: prefix}
-        |> ApiKey.changeset(%{name: "Default"})
+      |> Ecto.Multi.run(:membership, fn
+        _, %{application: nil} ->
+          {:ok, nil}
+
+        repo, %{application: app, router: router} ->
+          repo.insert_all("client_app_routers", [
+            %{client_app_id: Ecto.UUID.dump!(app.id), router_id: Ecto.UUID.dump!(router.id)}
+          ])
+
+          app
+          |> Ecto.Changeset.change()
+          |> Ecto.Changeset.optimistic_lock(:lock_version)
+          |> repo.update()
+      end)
+      |> Ecto.Multi.run(:key, fn
+        repo, %{router: router, membership: nil} ->
+          case %ApiKey{router_id: router.id, api_key_hash: hash, api_key_prefix: prefix}
+               |> ApiKey.changeset(%{name: "Default"})
+               |> repo.insert() do
+            {:ok, _} -> {:ok, api_key}
+            error -> error
+          end
+
+        repo, %{router: router, membership: app} ->
+          # The application is locked until commit, so concurrent additions
+          # cannot both become the first route.
+          if repo.exists?(from r in Ecto.assoc(app, :routers), where: r.id != ^router.id) do
+            {:ok, nil}
+          else
+            case DodoRouter.Applications.Keys.issue(Scope.for_user(user), app.id, router.slug, [
+                   router.id
+                 ]) do
+              {:ok, _, token} -> {:ok, token}
+              :error -> {:error, :application_key_failed}
+            end
+          end
       end)
       |> Ecto.Multi.run(:initial, fn _, %{router: router} ->
         install_initial(user, router, initial)
@@ -91,9 +150,10 @@ defmodule DodoRouter.Routers do
       |> Repo.transaction()
 
     case result do
-      {:ok, %{router: router}} ->
+      {:ok, %{router: router, membership: app, key: secret}} ->
+        if app, do: DodoRouter.Applications.notify(app)
         broadcast_router_change(router, :router_created)
-        {:ok, router, api_key}
+        {:ok, router, secret}
 
       {:error, _operation, changeset, _changes} ->
         {:error, changeset}

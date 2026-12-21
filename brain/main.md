@@ -1,5 +1,7 @@
 # Goal
 
+For the customer story, homepage draft and launch criteria, see the [product narrative](product-narrative.md).
+
 DodoRouter is supposed to help people build, debug and deploy harnesses. It makes it easy to observe what's being sent to LLM, how much it costs, add evals so you get consistent results over time, etc.
 
 # The bet

@@ -52,9 +52,11 @@ defmodule DodoRouter.Logs.SessionInsights do
 
   # Same excerpt policy across routers. Rank IDs first so only four bodies
   # per displayed conversation can cross the database boundary.
-  def conversation_previews(%Scope{user: user}, session_ids) do
+  def conversation_previews(%Scope{user: user}, session_ids, ids \\ :all) do
     routers =
       Repo.all(from r in DodoRouter.Routers.Router, where: r.user_id == ^user.id, select: r.id)
+
+    routers = if ids == :all, do: routers, else: Enum.filter(routers, &(&1 in ids))
 
     ranked =
       from l in RequestLog,

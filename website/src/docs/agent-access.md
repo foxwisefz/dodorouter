@@ -8,11 +8,13 @@ order: 17
 
 # Agent access over MCP
 
+The dashboard groups automated reviews, blind comparisons and replays under **Experiments**. The API keeps its existing tool names. Create custom stage definitions through MCP and open the returned private review URL. [Compare experiences](/docs/pipeline-experiments/) covers both dashboard and agent workflows.
+
 Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up a session's spend or benchmark a candidate model on your traffic. The server is at `/mcp` on your DodoRouter instance. Sign in with OAuth and choose the permissions the agent can use. To send the coding client's own model calls through DodoRouter, configure its proxy connection separately. [Coding client integrations](/docs/integrations/).
 
 ## Connect an agent
 
-Use **Copy command** on Evaluations or Agent Activity to get the Claude Code command for your instance. For other clients, choose Streamable HTTP with OAuth and use the displayed server URL. To check the connection, ask the agent to list your routers.
+Use **Copy command** in Experiments or Settings → Connected agents to get the Claude Code command for your instance. For other clients, choose Streamable HTTP with OAuth and use the displayed server URL. To check the connection, ask the agent to list your routers.
 
 For hosted Claude Code connections, run the following command.
 
@@ -87,7 +89,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | Tool | What it does | Needs |
 |---|---|---|
 | `get_guide` | The full evaluation workflow, in prose. **An agent should read this first.** | — |
-| `list_routers` | Every router this connection reaches | — |
+| `list_routers` | Reachable routers with their application IDs and names | — |
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
 | `list_conversations` | Search shared session IDs, names and routers with `q`. Optional `filter` accepts `all`, `multiple_routers`, `errors`, `interruptions` or `playback`. Interruptions count app-reported stops, discards and cancellations. Playback counts starts. Check `unpriced_requests` alongside `cost_usd`. | `logs:read` |
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
@@ -117,6 +119,11 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `submit_voice_tool_results` | Answer the current live function round once. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `fork_session` | Save up to ten text turns on one candidate model. Optional `name` and `mode` (`independent` by default or `stateful`). Provider charges apply. | `logs:read` + `evals:write` |
+| `list_opportunities` | Prioritized production signals and suggested blind trials with ready-to-use next calls | `logs:read` (trials also need `logs:read_bodies` and `evals:read`) |
+| `list_routing_changes` | Saved routing changes for authorized application routes, including settings before and after each change | `logs:read` |
+| `get_routing_change_impact` | Compare equal production traffic windows around one change and open the dashboard review | `logs:read` |
+| `list_application_incidents` | Latest eight production incidents across reachable application routers in the last 24 hours | `logs:read` |
+| `get_application_incident` | Incident counts, reasons and affected request and session IDs | `logs:read` |
 | `list_sessions` | Sessions with per-session cost, tokens and latency | `logs:read` |
 | `get_session` | One session's aggregates — "this question cost $1.40" | `logs:read` |
 | `get_spend` | Spend grouped by served model or application user over a window | `logs:read` |
@@ -133,6 +140,27 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `retry_eval` | Re-run only the runs that failed | `evals:write` |
 | `cancel_eval` | Stop a running benchmark; stored answers stay | `evals:write` |
 | `send_feedback` | Send feedback about the agent surface to the DodoRouter team | — |
+
+**What should we improve next?** Choose an application ID from `list_routers` and call `list_opportunities` with `{"application_id":"<id>"}`. Only reachable routes contribute. Shared routes include traffic from every application using them. Discovery makes no paid calls and leaves production unchanged.
+
+1. Read `guidance`, then check each opportunity’s `reason`, `evidence` and `decision`. Share the `url` with the developer. A quiet result can mean sparse traffic. If `trial_access` is false, the token can still investigate production signals.
+2. Invoke `next_call.tool` with `next_call.arguments` unchanged. For a production signal, compare the matching `list_logs` results with `previous_call` for the preceding 24 hours. If `trial_id` is present, find that trial in the same response and check whether the examples fit the problem. When present, use `impact_call` the same way to check the timing of a routing change. Check traffic mix and coverage before attributing a regression.
+3. For a trial, `trial_from_traffic` estimates a blind comparison using pinned requests. Inspect the examples and estimated cost. A cheaper price or shorter reasoning setting is a hypothesis. Only after explicit spending approval, repeat the arguments with `action` set to `run` and an agreed `max_cost_usd`. This requires `evals:write`. Re-estimate if changing the examples or candidates.
+4. Poll `get_pipeline_results`, share the blind review, then use `compare_pipeline_runs` with `reveal: true`. Report paired preferences, cost and wait with sample counts. For a promising writer, pass `experiment_id` and the challenger’s `run_id` to `preview_routing_change`. Send the review URL to the owner for a production decision.
+
+To check a routing change, pass an `application_id` from `list_routers` to `list_routing_changes`. Read `changes` newest first, starting at `page` 1 and incrementing while `more` is true. Each page has up to 20 entries. Pass the same `application_id` and a returned `change_id` to `get_routing_change_impact`. Both tools are read-only and restricted to routers the connection can reach in that application.
+
+- `change.before` and `change.after` show the saved settings in route order. `connection_changed_positions` lists zero-based positions present in both snapshots where the connection changed. Older records can have a null after-state. Use `change.url` for dashboard review. Neither tool exposes credentials, key IDs or request bodies.
+- `impact.status` reports whether the saved change is live, superseded or unverified. Compare `impact.before` with `impact.after` using `requests` as the denominator for `failed` and `recovered`. Check `timed` for the sample behind `median_wait_ms` (time to first byte on successful or recovered requests) and `priced` for `mean_list_cost_usd`. Missing measurements are unknown.
+- Each side covers the same duration, up to 24 hours, bounded by elapsed time and nearby recorded changes. Counts use log time from inclusive `from` to exclusive `to` and include all production traffic on shared routers. Check `notes`, `crossing` and `missing_latency` before drawing conclusions. Requests may span a boundary and traffic mix may change, so these comparisons alone cannot establish cause.
+
+To investigate a delivery problem, call `list_application_incidents` with an `application_id` from `list_routers`. Dodo groups failures and recoveries per router until a gap exceeds ten minutes. A shared router includes all its production calls. Pass the same application ID and the returned `router_id`, `first` and `last` unchanged to `get_application_incident`. Both timestamps are inclusive. The window stays fixed even if another error arrives.
+
+Compare `failed` and `recovered` against `total` requests in that window. A fallback recovered the request. The first attempted provider and model explain where to investigate the issue, while `served_provider` and `served_model` identify the final attempt. The `sessions` count excludes untagged requests. Start with `page` 1 and increment while `more` is true. Each page contains up to 20 affected rows, newest first. Pass the returned `router` slug and a row’s `id` to `get_log` for deeper inspection. Neither incident tool includes bodies or previews.
+
+Each router in `list_routers` includes an `applications` array of `{id, name}` entries. Filter by application ID to find its reachable routers. An empty array means ungrouped. A shared router can appear in multiple applications. Count each router once when combining spend. Membership grants no additional access. Continue passing router slugs to router tools. Cross-router tools can include other reachable routers, so check the returned sources before running a comparison.
+
+The same IDs and slugs let a developer configure [one application proxy URL](/docs/api/application-routes/). The app sends an authorized application key or existing route key directly to the proxy. MCP continues to use OAuth.
 
 To see what one customer spent, send `X-Dodo-User-Id: customer-42` on that customer's proxy requests. Then call `get_spend` with the following arguments on a connection with `logs:read`. Include `router` if the connection reaches multiple routers.
 
@@ -153,6 +181,14 @@ Call `get_guide` before starting a benchmark. By default, `create_eval` adds the
 Ask an agent to find the last five bedtime conversations and trace the delay between a story request and device playback. It can use `list_conversations` with `{"q":"bedtime","limit":5}`, then `get_session_timeline` with each `session_id`. These tools span the routers you approved. A restricted grant can see a partial view even if every visible event fits on one page.
 
 To [try a new writer on real stories](/docs/pipeline-experiments/#try-a-new-model-on-real-stories), use `compare_experiences` with `action: "estimate"`, a writer router slug and a challenger model. Review the selected requests, settings and price. Repeat with the matching `estimate_id`, `action: "run"` and `approved: true` only after authorization. For writing without linked speech, use `action: "discover"` and explicitly choose a `voice_log_id` from `voices` for synthesis. Omit it for text only. For manual selection call `list_pipeline_sources` and choose writer and optional speech log IDs. Give the grant access to both routers. Use `trial_from_traffic` to estimate before spending, run a blind test and reuse the same cases for later challengers. After review, `preview_routing_change` returns a link for the owner to check the diff. MCP cannot apply that proposal.
+
+Omit the challenger model in `compare_experiences` for a suggestion. Choose `goal: "quality"` or `"model"` for a related writer, `"speed"` to lower reasoning one supported level, or `"cost"` to seek a cheaper output rate with no input rate increase. Suggested writer changes preserve explicit reasoning effort. A suggestion is a hypothesis. Measure it on your examples.
+
+Both `get_pipeline_results` and `compare_pipeline_runs` report `completed_stages` per run while identities remain hidden. After human review, set `reveal: true`. For traffic trials, read each challenger’s `summary[].evidence` against the recorded writer, variant 0.
+
+- `matched` of `expected` cases completed on both sides. `choices` counts explicit preferences including ties. `scores` counts pairs decided by human scores when neither side has a preference vote. Automated ratings never decide a pair.
+- `wait`, `elapsed` and `cost` each report the `metric`, measured `pairs`, mean `baseline`, mean `challenger` and `delta` (challenger minus baseline). Only scenarios measured on both sides contribute. Negative changes mean faster or cheaper. Wait uses first playable audio for narration and elapsed time for text. Streamed first audio excludes queue time. Cost is estimated list USD per run. The outer summary means still describe each writer’s completed runs.
+- Treat `recommendation` as advice for this sample. `incomplete` flags missing runs, `review` flags missing verdicts, `tie` means equal wins and losses, and `keep` means the recorded writer led. A challenger lead calls for `measure` if wait or cost is missing, `tradeoff` if either rose, and `consider` otherwise. Verify the result on fresh examples before changing routing. Neither results tool changes production.
 
 To [compare three writers and two casts](/docs/pipeline-experiments/), pass an inline definition to `run_pipeline_experiment`. The returned URL opens a blind review. Use `compare_pipeline_runs` to compare first-sentence and first-audio latency, queue waits and estimated playback gaps for streamed samples. This uses separate experiment settings and leaves production routing unchanged.
 
@@ -224,8 +260,8 @@ A router's API key sends traffic. It cannot read traffic back, and that is delib
 
 So:
 
-- Your router key on `/mcp` → **401**. Use the OAuth flow.
-- An agent connection on `/r/{router}/v1/chat/completions` → **401**. Use the router key.
+- An application or route key on `/mcp` → **401**. Use the OAuth flow.
+- An agent connection on `/r/{router}/v1/chat/completions` → **401**. Use an authorized application key or route key.
 
 To test a prompt change on a stored request, supply `prompt_variants` to `create_eval`. To collect a new source request, send it from your application using the router API key.
 
@@ -292,7 +328,7 @@ For Gemini Live and cross-provider voice replays, `get_log` with body access als
 
 Read Gemini tool declarations in `request_body.setup.tools` and calling options in `request_body.setup.toolConfig`. To read the system prompt sent at Gemini Live setup, inspect `request_body.setup.systemInstruction.parts[].text` with the same body scope. An empty `setup` means this connection supplied no instruction text. A resumed connection can still have earlier context. A null request body on an older turn means its setup was never captured. [System prompt fields and limits](/docs/api/gemini-live/#system-prompt).
 
-Dashboard Playground calls are excluded from `list_logs` and production spend. Use `get_log` with the ID from a Playground turn’s log link to inspect that call. [Playground](/docs/dashboard/#playground).
+Calls from Routing → Try it are excluded from `list_logs` and production spend. Use `get_log` with the ID from a Playground turn’s log link to inspect that call. [Playground](/docs/dashboard/#playground).
 
 ## Give an agent access to Gemini Live recordings
 

@@ -90,4 +90,62 @@ defmodule DodoRouterWeb.Layouts do
     </div>
     """
   end
+
+  # This lives in the static root layout. Navigation after a LiveView patch
+  # reuses the same destination metadata in app.js.
+  defp workspace_navigation(assigns) do
+    conn = assigns.conn
+
+    candidate =
+      case conn.path_info do
+        ["applications", id | _] -> id
+        _ -> conn.query_params["application_id"]
+      end
+
+    app =
+      case Ecto.UUID.cast(candidate) do
+        {:ok, id} when is_binary(id) -> id
+        _ -> nil
+      end
+
+    destinations = [
+      {"Overview", "hero-home", ~p"/dashboard", ""},
+      {"Conversations", "hero-chat-bubble-left-right", ~p"/conversations", "/conversations"},
+      {"Experiments", "hero-beaker", ~p"/experiments", "/experiments"},
+      {"Routing", "hero-adjustments-horizontal", ~p"/routers", "/routing"},
+      {"Costs", "hero-currency-dollar", ~p"/dashboard?section=costs", "/costs"},
+      {"Settings", "hero-cog-6-tooth", ~p"/users/settings", nil}
+    ]
+
+    assigns = assign(assigns, app_id: app, destinations: destinations)
+
+    ~H"""
+    <nav aria-label="Primary" class="flex-1 overflow-y-auto px-3 py-5 space-y-1">
+      <p
+        data-workspace-heading
+        class="sidebar-label px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-base-content/50"
+      >
+        {if @app_id, do: "Application", else: "Workspace"}
+      </p>
+      <%= for {label, icon, global, suffix} <- @destinations do %>
+        <% target = if @app_id && suffix, do: "/applications/" <> @app_id <> suffix, else: global %>
+        <div :if={label == "Settings"} class="my-4 border-t border-base-300/60"></div>
+        <a
+          href={target}
+          title={label}
+          data-workspace-url={global}
+          data-application-suffix={suffix}
+          aria-current={if @conn.request_path == target, do: "page"}
+          class="sidebar-item flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-base-content/70 hover:bg-secondary transition-colors aria-[current=page]:font-semibold aria-[current=page]:text-accent aria-[current=page]:bg-accent/10"
+        >
+          <.icon name={icon} class="size-4 shrink-0" />
+          <span class="sidebar-label">{label}</span>
+        </a>
+      <% end %>
+    </nav>
+    <small class="sidebar-label text-base-content/50 px-6 py-4">
+      v{Application.spec(:dodo_router, :vsn) |> to_string()}
+    </small>
+    """
+  end
 end

@@ -58,4 +58,4 @@ curl -X POST "$DODO_ROUTER_URL/recordings/active/stop" \
 
 HTTP `200` returns the stopped recording with `status: "stopped"` and a populated `stopped_at`. The operation applies to whichever recording is active when the call arrives. If there is none, it returns `404`.
 
-Open **Recordings** for that router to inspect captured requests and compare candidate models with **Benchmark this recording**. An OAuth-connected agent can use the returned recording ID with `get_recording` or `create_eval`. [Agent access](/docs/agent-access/).
+Open **Conversations → Saved collections → Request captures** for that route to inspect captured requests and compare candidate models with **Score responses**. An OAuth-connected agent can use the returned recording ID with `get_recording` or `create_eval`. [Agent access](/docs/agent-access/).

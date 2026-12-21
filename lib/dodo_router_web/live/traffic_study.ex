@@ -10,11 +10,19 @@ defmodule DodoRouterWeb.TrafficStudy do
   alias DodoRouter.Routers.RoutingStep
 
   def start(socket, routers, params) do
+    initialize(socket, routers, setup(socket.assigns, params))
+  end
+
+  def customize(socket, routers, seed, filters) do
+    initialize(socket, routers, {:ok, seed, Map.take(filters, ~w(session_id router_id))})
+  end
+
+  defp initialize(socket, routers, setup) do
     a = socket.assigns
     keys = Providers.list_provider_keys(a.current_scope.user)
     writers = Enum.reject(keys, &(&1.provider_slug == "elevenlabs"))
 
-    with {:ok, definition, filters} <- setup(a, params) do
+    with {:ok, definition, filters} <- setup do
       cases = definition["cases"] || []
       candidates = definition["candidates"] || [%{}]
 
@@ -31,7 +39,7 @@ defmodule DodoRouterWeb.TrafficStudy do
 
       socket
       |> assign(
-        page_title: "Compare on real traffic",
+        page_title: "New experiment",
         saved_voice_id: definition["voice_log_id"],
         saved_voice:
           if(definition["voice_log_id"],
@@ -51,7 +59,7 @@ defmodule DodoRouterWeb.TrafficStudy do
     else
       _ ->
         socket
-        |> put_flash(:error, "Study unavailable.")
+        |> put_flash(:error, "Experiment unavailable.")
         |> redirect(to: ~p"/experiments/pipelines")
     end
   end
@@ -514,6 +522,7 @@ defmodule DodoRouterWeb.TrafficStudy do
   end
 
   def results(assigns) do
+    assigns = assign(assigns, :application_id, get_in(assigns, [:app_params, "application_id"]))
     summary = assigns.exp["summary"] || []
     baseline = Enum.find(summary, &(&1["variant"] == 0)) || %{}
     sources = assigns.exp["sources"] || []
@@ -526,136 +535,179 @@ defmodule DodoRouterWeb.TrafficStudy do
 
     assigns =
       assign(assigns,
-        rows: summary,
+        rows: Enum.reject(summary, &(&1["variant"] == 0)),
         baseline: baseline,
         speech: speech,
-        sources: sources,
-        challenger: if(length(summary) == 2, do: List.last(summary))
+        sources: sources
       )
 
     ~H"""
     <section id="study-results" class="pipe-hero">
-      <header :if={@challenger} id="experience-decision" class="mb-6 space-y-3">
-        <p class="ex-kicker">Decision · {@challenger["name"]}</p>
-        <h2 class="font-semibold text-2xl tracking-tight">{decision(@challenger, @exp["status"])}</h2>
-        <p :if={@challenger["paired"] > 0} class="text-sm">
-          {@challenger["wins"]} for the challenger · {@challenger["losses"]} for the recorded writer · {@challenger[
-            "ties"
-          ]} tied · {@challenger["paired"]} of {@challenger["total"]} pairs reviewed
+      <header class="space-y-1">
+        <p class="ex-kicker">Compared with the recorded writer</p>
+        <h2 class="font-semibold text-lg">{@baseline["name"]}</h2>
+        <p :for={line <- descriptions(@sources, nil)} class="text-sm">{line}</p>
+        <p :if={@speech != []} class="text-sm">
+          <.icon name="hero-speaker-wave" class="size-4" />
+          {if Enum.any?(@sources, &(&1["relationship"] == "experiment_voice")),
+            do: "Selected test voice across all pairs",
+            else: "Same narration within each pair"} · {Enum.join(@speech, ", ")}
         </p>
-        <div
-          :if={@audio && @baseline["mean_first_audio_ms"] && @challenger["mean_first_audio_ms"]}
-          class="xp-timing"
-        >
-          <h3 class="text-sm font-semibold">Wait for the first playable audio</h3>
-          <div :for={row <- [@baseline, @challenger]} class="xp-time">
-            <span>{row["name"]}</span>
-            <div>
-              <div style={"width: #{100*row["mean_first_audio_ms"]/max(1,max(@baseline["mean_first_audio_ms"],@challenger["mean_first_audio_ms"]))}%"}>
-              </div>
-            </div>
-            <strong>{value("mean_first_audio_ms", row["mean_first_audio_ms"])}</strong>
-          </div>
-        </div>
       </header>
-      <h2 class="font-semibold text-lg">Compared with the recorded baseline</h2>
-      <p class="ex-note mt-1">
-        Wins use blind choices, then paired human scores when there’s no choice. Timing and list cost are averages across completed runs.
-      </p>
-      <p :if={@speech != []} class="text-sm mt-2">
-        <.icon name="hero-speaker-wave" class="size-4" />
-        {if Enum.any?(@sources, &(&1["relationship"] == "experiment_voice")),
-          do: "Selected test voice across all pairs",
-          else: "Same narration within each pair"} · {Enum.join(@speech, ", ")}
-      </p>
-      <div class="overflow-x-auto my-3">
-        <table class="table table-sm">
-          <thead>
-            <tr>
-              <th>Variation</th>
-              <th>Completed</th>
-              <th>Wins vs baseline</th>
-              <th :if={@audio}>First audio</th>
-              <th>Total time</th>
-              <th>Cost per run</th>
-              <th>Next step</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={row <- @rows}>
-              <% candidate = candidate(@exp, row["variant"]) %>
-              <th scope="row">
-                {row["name"]}
-                <span :for={line <- descriptions(@sources, candidate)} class="ex-note block">
-                  {line}
-                </span>
-              </th>
-              <td>{row["completed"]} / {row["total"]}</td>
-              <td>
-                <%= cond do %>
-                  <% row["variant"] == 0 -> %>
-                    —
-                  <% row["paired"] in [0,nil] -> %>
-                    No paired ratings
-                  <% true -> %>
-                    <strong>{round(100 * row["wins"] / row["paired"])}%</strong>
-                    <span class="ex-note block">{row["wins"]} of {row["paired"]} pairs</span>
-                <% end %>
-              </td>
-              <td :for={
-                key <-
-                  if @audio,
-                    do: ~w(mean_first_audio_ms mean_elapsed_ms mean_cost_usd),
-                    else: ~w(mean_elapsed_ms mean_cost_usd)
-              }>
-                {value(key, row[key])}
-                <span :if={row["variant"] != 0} class="ex-note block">
-                  {delta(row[key], @baseline[key])}
-                </span>
-              </td>
-              <td>
-                <.link
-                  :if={
-                    row["variant"] != 0 && row["run_id"] && @exp["status"] == "completed" &&
-                      !candidate["system_prompt"]
-                  }
-                  id={"study-review-#{row["variant"]}"}
-                  class="btn btn-sm btn-primary btn-soft"
-                  navigate={
-                    ~p"/routers/#{@exp["router_id"]}?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}" <> "#routing-draft"
-                  }
-                >
-                  Review routing change
-                </.link>
-                <span :if={candidate["system_prompt"]} class="ex-note">
-                  Test routing separately from prompt changes.
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div id="experience-decision" class="divide-y divide-base-300">
+        <article :for={row <- @rows} id={"decision-#{row["variant"]}"} class="space-y-4 py-5">
+          <% candidate = candidate(@exp, row["variant"]) %>
+          <% evidence = row["evidence"] %>
+          <% action = evidence["recommendation"] %>
+          <% {headline, advice} = decision(action) %>
+          <DodoRouterWeb.ExperimentDecision.verdict
+            label={Enum.join([row["name"] | descriptions(@sources, candidate)], " · ")}
+            headline={headline}
+            note={advice}
+          />
+          <div class="rounded-xl bg-base-100 p-4">
+            <div class="flex items-baseline justify-between flex-wrap gap-2 text-sm">
+              <strong>{row["paired"]} of {pluralize(evidence["expected"], "pair")} reviewed</strong>
+              <span class="ex-note">
+                {pluralize(evidence["matched"], "completed pair")} · {pluralize(
+                  evidence["choices"],
+                  "preference vote"
+                )} · {pluralize(evidence["scores"], "score comparison")}
+              </span>
+            </div>
+            <div class="mt-3 flex gap-px rounded-full overflow-hidden h-2 bg-base-200">
+              <span
+                :for={
+                  {key, color} <- [
+                    {"wins", "bg-primary"},
+                    {"ties", "bg-base-content/25"},
+                    {"losses", "bg-base-content/65"}
+                  ]
+                }
+                :if={row[key] > 0}
+                class={color}
+                style={"width: #{100 * row[key] / evidence["expected"]}%"}
+              />
+            </div>
+            <div class="mt-2 flex flex-wrap gap-x-5 text-sm tabular-nums">
+              <span>
+                <span class="inline-block size-2 rounded-full bg-primary"></span> {row["wins"]} challenger
+              </span>
+              <span>
+                <span class="inline-block size-2 rounded-full bg-base-content/25"></span> {row["ties"]} tied
+              </span>
+              <span>
+                <span class="inline-block size-2 rounded-full bg-base-content/65"></span> {row[
+                  "losses"
+                ]} recorded writer
+              </span>
+            </div>
+          </div>
+
+          <div class="grid gap-3 md:grid-cols-2">
+            <.matched_measure
+              title={
+                if evidence["wait"]["metric"] == "first_audio_ms",
+                  do: "First playable audio",
+                  else: "Time to finish"
+              }
+              measure={evidence["wait"]}
+            />
+            <.matched_measure title="Estimated list cost per run" measure={evidence["cost"]} />
+          </div>
+          <p :if={@audio} class="ex-note">
+            Average time to finish including queues · Recorded {value(
+              "elapsed_ms",
+              evidence["elapsed"]["baseline"]
+            )} · Challenger {value("elapsed_ms", evidence["elapsed"]["challenger"])}. Streamed first audio excludes queue time.
+          </p>
+          <p :if={candidate["system_prompt"]} class="ex-note">
+            Test the routing change separately from the prompt change.
+          </p>
+          <.link
+            :if={action in ["consider", "tradeoff"] && row["run_id"] && !candidate["system_prompt"]}
+            id={"study-review-#{row["variant"]}"}
+            class="btn btn-sm btn-primary btn-soft"
+            navigate={
+              if @application_id,
+                do:
+                  ~p"/applications/#{@application_id}/changes/new?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}",
+                else:
+                  ~p"/routers/#{@exp["router_id"]}?#{[experiment_id: @exp["id"], run_id: row["run_id"]]}" <>
+                    "#routing-draft"
+            }
+          >
+            Review routing change <.icon name="hero-arrow-right" class="size-4" />
+          </.link>
+        </article>
       </div>
       <p class="ex-note">
-        Review opens a draft. Your live route stays unchanged until you approve it.
+        A preference vote takes priority over paired human scores. Each average uses only cases measured on both sides. These examples describe this test alone. Reviewing a draft leaves production unchanged.
       </p>
     </section>
     """
   end
 
-  defp decision(_, status) when status != "completed",
-    do: "Incomplete comparison. Check failed runs before deciding."
-
-  defp decision(%{"paired" => 0}, _), do: "No paired preferences yet"
-
-  defp decision(row, _) do
-    cond do
-      row["wins"] > row["losses"] -> "The challenger led on these examples"
-      row["wins"] < row["losses"] -> "The recorded writer led on these examples"
-      true -> "No clear preference on these examples"
-    end
+  def matched_measure(assigns) do
+    ~H"""
+    <div class="xp-timing">
+      <div class="flex justify-between items-baseline flex-wrap gap-2">
+        <h4 class="text-sm font-semibold">{@title}</h4>
+        <strong class="text-sm tabular-nums">
+          {delta(@measure["challenger"], @measure["baseline"])}
+        </strong>
+      </div>
+      <p class="ex-note">{pluralize(@measure["pairs"], "measured pair")}</p>
+      <p :if={@measure["pairs"] == 0} class="text-sm mt-2">No comparable measurements</p>
+      <div
+        :for={{key, label} <- [{"baseline", "Recorded"}, {"challenger", "Challenger"}]}
+        :if={@measure["pairs"] > 0}
+        class="xp-time"
+      >
+        <span>{label}</span>
+        <div>
+          <div style={"width: #{100 * @measure[key] / max(0.000000001,max(@measure["baseline"],@measure["challenger"]))}%"}>
+          </div>
+        </div>
+        <strong>{value(@measure["metric"], @measure[key])}</strong>
+      </div>
+    </div>
+    """
   end
 
-  defp candidate(_, 0), do: nil
+  def decision("incomplete"),
+    do:
+      {"The comparison is incomplete",
+       "Check missing or failed runs before drawing a conclusion."}
+
+  def decision("review"),
+    do:
+      {"More pairs need a verdict",
+       "Finish comparing the same examples before deciding. For a fresh blind review, use new cases."}
+
+  def decision("tie"),
+    do: {"No clear preference", "Try more examples where the differences matter to your users."}
+
+  def decision("keep"),
+    do:
+      {"Keep the recorded writer for now",
+       "It led on the reviewed examples. Try a different challenger on the same cases."}
+
+  def decision("measure"),
+    do:
+      {"Check the missing measurements",
+       "The challenger led on the reviewed examples. Confirm its wait and cost across all pairs before deciding."}
+
+  def decision("tradeoff"),
+    do:
+      {"Weigh the trade-off",
+       "The challenger led on the reviewed examples. Check whether the increase in wait or cost is worth it."}
+
+  def decision("consider"),
+    do:
+      {"Consider the challenger",
+       "It led on these examples without increasing average wait or list cost. Verify the result on fresh traffic before switching."}
+
   defp candidate(exp, v), do: Enum.at(exp["definition"]["candidates"] || [], v - 1, %{})
 
   defp descriptions(sources, nil) do
@@ -680,12 +732,19 @@ defmodule DodoRouterWeb.TrafficStudy do
   end
 
   defp value(_, v) when not is_number(v), do: "—"
-  defp value("mean_cost_usd", v), do: "$" <> :erlang.float_to_binary(v / 1, decimals: 4)
+  defp value("cost_usd", v), do: "$" <> :erlang.float_to_binary(v / 1, decimals: 4)
+  defp value(_, v) when v < 1000, do: "#{Float.round(v / 1, 1)} ms"
   defp value(_, v), do: :erlang.float_to_binary(v / 1000, decimals: 2) <> " s"
 
   defp delta(v, b) when is_number(v) and is_number(b) and b > 0 do
     diff = round((v - b) * 100 / b)
-    if diff > 0, do: "+#{diff}%", else: "#{diff}%"
+
+    cond do
+      v == b -> "No change"
+      diff == 0 -> if v > b, do: "Up <1%", else: "Down <1%"
+      diff > 0 -> "+#{diff}%"
+      true -> "#{diff}%"
+    end
   end
 
   defp delta(_, _), do: nil

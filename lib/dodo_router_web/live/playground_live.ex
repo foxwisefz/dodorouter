@@ -24,13 +24,28 @@ defmodule DodoRouterWeb.PlaygroundLive do
 
   @impl true
   def mount(params, _session, socket) do
-    user = socket.assigns.current_user
-    routers = Routers.list_routers(user)
+    case DodoRouter.Applications.resolve(socket.assigns.current_scope, params) do
+      :error -> {:ok, redirect(socket, to: ~p"/applications")}
+      {:ok, app, routers} -> start(socket, params, app, routers)
+    end
+  end
+
+  defp start(socket, params, app, routers) do
+    if app && connected?(socket),
+      do:
+        Phoenix.PubSub.subscribe(
+          DodoRouter.PubSub,
+          DodoRouter.Applications.Flow.app_topic(app.id)
+        )
+
+    user = socket.assigns.current_scope.user
     targets = Playground.list_targets(user)
 
     socket =
       socket
-      |> assign(:page_title, "Playground")
+      |> assign(:page_title, "Try a model")
+      |> assign(:app, app)
+      |> assign(:app_params, DodoRouter.Applications.params(app))
       |> assign(:source, nil)
       |> assign(:testing_step, false)
       |> assign(:routers, routers)
@@ -177,7 +192,12 @@ defmodule DodoRouterWeb.PlaygroundLive do
   end
 
   def handle_event("select_router", %{"router_id" => id}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/playground?router_id=#{id}")}
+    if Enum.any?(socket.assigns.routers, &(&1.id == id)) do
+      params = Map.put(socket.assigns.app_params, "router_id", id)
+      {:noreply, push_patch(socket, to: ~p"/playground?#{params}")}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("validate_composer", %{"composer" => params}, socket) do
@@ -220,7 +240,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
          put_flash(
            socket,
            :error,
-           "Create a router first — playground turns are logged under one."
+           "Add a route to log test requests."
          )}
 
       text == "" and socket.assigns.uploads.images.entries == [] and entries == [] ->
@@ -336,6 +356,10 @@ defmodule DodoRouterWeb.PlaygroundLive do
   end
 
   @impl true
+  def handle_info(:flow_membership_changed, socket) do
+    {:noreply, redirect(socket, to: ~p"/applications/#{socket.assigns.app.id}/routing")}
+  end
+
   def handle_info({:playground_voice_log, summary}, socket) do
     if socket.assigns.router && summary.router_id == socket.assigns.router.id do
       {:noreply,
@@ -666,7 +690,25 @@ defmodule DodoRouterWeb.PlaygroundLive do
       <div class="mx-auto max-w-5xl">
         <div class="flex flex-wrap items-end justify-between gap-3 mb-5">
           <div>
-            <h1 class="text-2xl font-bold tracking-tight">Playground</h1>
+            <.link
+              id="try-back"
+              navigate={
+                cond do
+                  @app -> ~p"/applications/#{@app.id}/routing"
+                  @router -> ~p"/routers/#{@router}"
+                  true -> ~p"/applications"
+                end
+              }
+              class="inline-flex items-center gap-1 mb-3 text-sm text-base-content/70 hover:text-primary"
+            >
+              <.icon name="hero-arrow-left" class="size-4" />
+              {cond do
+                @app -> @app.name <> " · Routing"
+                @router -> @router.name
+                true -> "Applications"
+              end}
+            </.link>
+            <h1 class="text-2xl font-bold tracking-tight">Try a model</h1>
             <p class="text-sm text-base-content/60 mt-1">
               Choose a provider key and model to try a message, an attachment, or a live voice conversation.
             </p>
@@ -695,11 +737,13 @@ defmodule DodoRouterWeb.PlaygroundLive do
           class="rounded-2xl border border-dashed border-base-300 p-8 text-center"
         >
           <.icon name="hero-adjustments-horizontal" class="size-8 text-base-content/30 mx-auto mb-3" />
-          <p class="font-medium">Create a router first</p>
+          <p class="font-medium">Add a route first</p>
           <p class="text-sm text-base-content/60 mt-1 mb-4">
-            Playground turns are logged under a router, like the traffic it serves.
+            Test requests appear under the selected route, separate from production traffic.
           </p>
-          <.link navigate={~p"/routers/new"} class="btn btn-primary btn-sm">New router</.link>
+          <.link navigate={~p"/routers/new?#{@app_params}"} class="btn btn-primary btn-sm">
+            Add route
+          </.link>
         </div>
 
         <div

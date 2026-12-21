@@ -67,8 +67,26 @@ defmodule DodoRouterWeb.SpeechController do
         |> put_resp_header("x-request-id", attrs.request_id)
         |> put_resp_header("cache-control", "private, no-store")
 
-      result = Speech.stream(speech, &write/3, conn, capture?, topic)
-      Speech.log(speech, result, attrs)
+      pending =
+        DodoRouter.Logs.PendingLog.build(
+          router,
+          attrs.request_id,
+          %{provider: "elevenlabs", model: speech.params["model"]},
+          true
+        )
+        |> Map.merge(attrs)
+        |> Map.put(:call_type, "speech")
+
+      DodoRouter.Activity.request_started(router.id, attrs.request_id, pending)
+
+      result =
+        try do
+          result = Speech.stream(speech, &write/3, conn, capture?, topic)
+          Speech.log(speech, result, attrs)
+          result
+        after
+          DodoRouter.Activity.request_completed(router.id, attrs.request_id)
+        end
 
       if result.target.state == :chunked do
         result.target

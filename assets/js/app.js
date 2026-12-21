@@ -5,7 +5,6 @@ import { commands, contextCommands } from "./commands"
 import ExperimentCompare from "./experiment_compare"
 import {ReplayLab} from "./replay_lab"
 import {ConversationTimeline} from "./conversation_timeline"
-import {SessionReader} from "./session_reader"
 import "./investigate"
 // If you want to use Phoenix channels, run `mix help phx.gen.channel`
 // to get started and then uncomment the line below.
@@ -37,7 +36,6 @@ import {RequestFlowAnimation} from "./request_flow_animation"
 import {LogEntryAnimations} from "./log_entry_animations"
 import {CopyButton} from "./copy_button"
 import {ScrollRail} from "./scroll_rail"
-import {VoiceTurnIndex} from "./voice_turn_index"
 import {VizTooltip} from "./viz_tooltip"
 import {JsonTree} from "./json_tree"
 import {LocalTime} from "./local_time"
@@ -54,7 +52,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, ExperienceReview, PipelineAudio, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, SessionReader, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VoiceTurnIndex, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
+  hooks: {...colocatedHooks, ExperienceReview, PipelineAudio, VoiceReplay, ExperimentCompare, ReplayLab, ConversationTimeline, SetupTest, RequestFlowAnimation, LogEntryAnimations, CopyButton, ScrollIntoView, ScrollRail, VizTooltip, JsonTree, LocalTime, PlaygroundVoice},
 })
 
 // Show progress bar on live navigation and form submits
@@ -104,7 +102,34 @@ window.addEventListener("phx:page-loading-start", _info => {
   pendingRequests++
   topbar.show(300)
 })
+// Root layout survives live navigation. Derive scope from the URL, never
+// from another tab or the previous page's application.
+function syncWorkspaceNavigation() {
+  const {pathname, search} = window.location
+  const candidate = pathname.match(/^\/applications\/([^/]+)/)?.[1] || new URLSearchParams(search).get("application_id")
+  const scoped = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(candidate)
+  document.querySelectorAll("[data-workspace-heading]").forEach(el => {
+    el.textContent = scoped ? "Application" : "Workspace"
+  })
+  document.querySelectorAll("[data-workspace-url]").forEach(link => {
+    const {applicationSuffix, workspaceUrl} = link.dataset
+    const target = scoped && applicationSuffix !== undefined
+      ? `/applications/${candidate}${applicationSuffix}` : workspaceUrl
+    link.setAttribute("href", target)
+    const active = pathname === target ||
+      (applicationSuffix === "/costs" && pathname.endsWith("/costs/details")) ||
+      (applicationSuffix === "" && pathname.endsWith("/flow")) ||
+      (link.title === "Settings" && ["/providers", "/api-keys", "/agent-activity"].includes(pathname)) ||
+      (applicationSuffix === "/routing" && (pathname.startsWith("/routers/") || pathname === "/playground" || pathname.endsWith("/keys") || pathname.startsWith(`/applications/${candidate}/changes`))) ||
+      (applicationSuffix === "/experiments" && pathname.startsWith("/experiments/")) ||
+      (applicationSuffix === "/conversations" && (pathname.startsWith("/sessions/") || pathname.startsWith("/logs") || pathname.endsWith("/collections")))
+    if (active) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  })
+}
+window.addEventListener("hashchange", syncWorkspaceNavigation)
 window.addEventListener("phx:page-loading-stop", _info => {
+  syncWorkspaceNavigation()
   pendingRequests = Math.max(0, pendingRequests - 1)
   if (pendingRequests === 0) {
     topbar.hide()
@@ -150,21 +175,9 @@ document.addEventListener("DOMContentLoaded", () => {
     savePreference({sidebar_collapsed: newState})
   })
 
+  syncWorkspaceNavigation()
   const staticItems = [
-    {label: "Conversations", path: "/conversations", icon: "clock", keywords: ["sessions", "timeline", "playback"]},
-    {label: "Sessions by router", path: "/sessions", icon: "clock", keywords: ["turns", "jobs"]},
-    {label: "Experiments", path: "/experiments", icon: "beaker", keywords: ["fork", "replay", "compare"]},
-    {label: "Recordings", path: "/recordings", icon: "clock", keywords: ["capture"]},
-    {label: "Incidents", path: "/dashboard?router_id=all#incidents", icon: "clock", keywords: ["fleet", "failures"]},
-    {label: "Agent activity", path: "/agent-activity", icon: "key", keywords: ["mcp", "oauth"]},
-    {label: "Playground", path: "/playground", icon: "beaker", keywords: ["test", "voice"]},
-    {label: "Guided setup", path: "/setup", icon: "server", keywords: ["onboarding"]},
-    {label: "Dashboard", path: "/dashboard", icon: "home", keywords: ["home", "dashboard"]},
-    {label: "Requests", path: "/logs", icon: "clock", keywords: ["logs", "requests", "log", "request"]},
-    {label: "Evaluations", path: "/evals", icon: "beaker", keywords: ["evals", "evaluation", "quality", "judge"]},
-    {label: "Routers", path: "/routers", icon: "adjustments-horizontal", keywords: ["routers", "router"]},
-    {label: "Router keys", path: "/api-keys", icon: "key", keywords: ["api", "keys", "key", "tokens"]},
-    {label: "Provider connections", path: "/providers", icon: "server", keywords: ["providers", "provider"]},
+    {label: "Applications", path: "/applications", icon: "home", keywords: ["switch", "product"]},
     {label: "Settings", path: "/users/settings", icon: "cog-6-tooth", keywords: ["settings", "config", "preferences"]},
   ]
 
@@ -195,7 +208,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = modal?.getAttribute("data-routers")
       if (data) routerItems = JSON.parse(data)
     } catch {}
-    return [...contextCommands(document), ...staticItems, ...routerItems]
+    const appItems = Array.from(document.querySelectorAll('#desktop-sidebar [data-application-suffix]'), link => ({
+      label: link.title, path: link.getAttribute("href"), icon: "home", keywords: ["application"]
+    }))
+    return [...contextCommands(document), ...appItems, ...staticItems, ...routerItems]
   }
 
   const modal = document.getElementById("go-to-modal")

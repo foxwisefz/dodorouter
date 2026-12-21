@@ -27,19 +27,25 @@ function state(player, status, message) {
   player.querySelector(".er-progress div").style.transform = status === "ended" ? "scaleX(1)" : "scaleX(0)"
 }
 
+// Scoped to the review panel. A shortcut never submits a preference or reveal.
+export function shortcut(event) {
+  if (event.defaultPrevented || event.repeat || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (event.key === "Escape") return "stop"
+  if (event.key === "ArrowLeft") return "previous"
+  if (event.key === "ArrowRight") return "next"
+  return /^[a-f]$/i.test(event.key) ? event.key.toUpperCase() : null
+}
+
 export default {
   mounted() {
     this.cache = new Map()
-    this.current = this.el.querySelector("[data-case]:not([hidden])").dataset.case
+    this.current = this.el.querySelector("[data-case]:not([hidden])")?.dataset.case
     this.click = (event) => {
       const button = event.target.closest("button")
       if (!button) return
       if (button.dataset.open) {
-        this.stop()
-        this.cache.clear()
-        this.current = button.dataset.open
-        this.updated()
-        this.el.querySelector("nav")?.scrollIntoView({block:"nearest"})
+        this.open(button.dataset.open)
       } else if (button.hasAttribute("data-play")) {
         const player = button.closest("[data-clip]")
         const toggleOff = this.player === player
@@ -48,9 +54,40 @@ export default {
       } else if (button.hasAttribute("data-skip") && this.track?.waiting) {
         this.track.stop()
         this.start(this.player, true)
-      } else if (button.hasAttribute("phx-value-run")) this.stop()
+      } else if (button.hasAttribute("phx-click")) this.stop()
+    }
+    this.keydown = (event) => {
+      const key = shortcut(event)
+      if (!key || event.target.closest("input, textarea, select, [contenteditable]")) return
+      if (key === "stop") {
+        if (!this.player) return
+        this.stop()
+      } else if (key === "previous" || key === "next") {
+        const tabs = Array.from(this.el.querySelectorAll("nav [data-open]"))
+        const index = tabs.findIndex(tab => tab.dataset.open === this.current)
+        const tab = tabs[index + (key === "next" ? 1 : -1)]
+        if (!tab) return
+        this.open(tab.dataset.open)
+      } else {
+        const play = this.el.querySelector(`[data-case]:not([hidden]) [data-play][aria-keyshortcuts="${key}"]`)
+        if (!play) return
+        play.focus({preventScroll:true})
+        play.click()
+      }
+      event.preventDefault()
     }
     this.el.addEventListener("click", this.click)
+    this.el.addEventListener("keydown", this.keydown)
+  },
+
+  open(id) {
+    this.stop()
+    this.cache.clear()
+    this.current = id
+    this.updated()
+    const tab = this.el.querySelector("nav [aria-current]")
+    tab?.focus({preventScroll:true})
+    tab?.scrollIntoView({block:"nearest",inline:"nearest"})
   },
 
   updated() {
@@ -118,6 +155,7 @@ export default {
 
   destroyed() {
     this.el.removeEventListener("click", this.click)
+    this.el.removeEventListener("keydown", this.keydown)
     this.stop()
     this.cache.clear()
     this.context?.close()

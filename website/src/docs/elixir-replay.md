@@ -34,7 +34,7 @@ Put [the driver](/sdk/elixir/dodo_replay.ex), [sample adapter](/sdk/elixir/walkb
 elixir walkbot.exs < example.json > comparison.json
 ```
 
-Open the JSON file in **Conversations → Experiments → Compare timelines**. The example generates no audio. Its synthetic writer takes 2,800 ms and synthesis takes 500 ms. Speech arrives at 3,000 ms while synthesis is pending. To test an unfinished writer, supply writer and synthesis delays of 3,150 and 150 ms respectively.
+Open the JSON file in the [comparison viewer](https://api.dodorouter.com/experiments?view=compare). The example generates no audio. Its synthetic writer takes 2,800 ms and synthesis takes 500 ms. Speech arrives at 3,000 ms while synthesis is pending. To test an unfinished writer, supply writer and synthesis delays of 3,150 and 150 ms respectively.
 
 | Mode | cancel_on_speech | First playback | Follow-up |
 | --- | --- | --- | --- |

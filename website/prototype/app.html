@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Storytime · DodoRouter</title>
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="app.css">
+<script defer src="samples.js"></script>
+<script defer src="media.js"></script>
+<script defer src="player.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+<a class="brand" href="#overview"><img src="../src/assets/apple-touch-icon.png" width="36" height="36" alt="">DodoRouter</a>
+<span class="workspace">Storytime</span>
+<span class="badge">Prototype · No charges or live changes</span>
+</header>
+<div class="shell">
+<aside>
+<nav aria-label="Workspace">
+<a href="#overview">Overview</a>
+<a href="#conversations">Conversations</a>
+<a href="#experiments">Experiments</a>
+<a href="#routing">Routing</a>
+</nav>
+<div class="tools">
+<label for="scenario">Demo scenario</label>
+<select id="scenario">
+<option value="linked">Linked conversation</option>
+<option value="missing">Missing speech link</option>
+<option value="expired">Expired connection</option>
+</select>
+<button id="reset">Reset demo ↺</button>
+</div>
+</aside>
+<main>
+<div id="scene"></div>
+<p id="status" role="status"></p>
+</main>
+</div>
+</body></html>

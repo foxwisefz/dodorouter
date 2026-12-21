@@ -90,7 +90,7 @@ defmodule DodoRouterWeb.UserSessionControllerTest do
       assert get_session(conn, :user_token)
       assert redirected_to(conn) == ~p"/"
 
-      conn = get(recycle(conn), ~p"/routers")
+      conn = get(recycle(conn), ~p"/applications")
       response = html_response(conn, 200)
       assert response =~ user.email
       assert response =~ ~p"/users/settings"
@@ -170,7 +170,7 @@ defmodule DodoRouterWeb.UserSessionControllerTest do
       assert get_session(conn, :user_token)
       assert redirected_to(conn) == ~p"/"
 
-      conn = get(recycle(conn), ~p"/routers")
+      conn = get(recycle(conn), ~p"/applications")
       response = html_response(conn, 200)
       assert response =~ user.email
       assert response =~ ~p"/users/settings"
@@ -196,7 +196,7 @@ defmodule DodoRouterWeb.UserSessionControllerTest do
       # the app behind the paywall requires a subscription
       set_subscription_status(user, "active")
 
-      conn = get(recycle(conn), ~p"/routers")
+      conn = get(recycle(conn), ~p"/applications")
       response = html_response(conn, 200)
       assert response =~ user.email
       assert response =~ ~p"/users/settings"

@@ -57,6 +57,26 @@ defmodule DodoRouterWeb.PlaygroundLiveTest do
   end
 
   describe "mount" do
+    test "Try a model scopes logging and navigation to its application", %{
+      conn: conn,
+      user: user,
+      router: route
+    } do
+      {second, _} = RoutersFixtures.router_fixture(user)
+      {outside, _} = RoutersFixtures.router_fixture(user)
+      scope = DodoRouter.Accounts.Scope.for_user(user)
+      {:ok, app} = DodoRouter.Applications.save(scope, nil, "Playing", [route.id, second.id])
+      {:ok, view, _} = live(conn, "/playground?application_id=#{app.id}&router_id=#{route.id}")
+      assert has_element?(view, "#try-back[href='/applications/#{app.id}/routing']")
+      assert has_element?(view, "#playground-router option[value='#{route.id}'][selected]")
+      refute has_element?(view, "#playground-router option[value='#{outside.id}']")
+      view |> form("#playground-router-form", router_id: second.id) |> render_change()
+      assert_patch(view, "/playground?application_id=#{app.id}&router_id=#{second.id}")
+
+      assert {:error, {:redirect, %{to: "/applications"}}} =
+               live(conn, "/playground?application_id=#{Ecto.UUID.generate()}")
+    end
+
     test "renders the picker, an empty thread and the composer", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/playground")
 
@@ -92,10 +112,11 @@ defmodule DodoRouterWeb.PlaygroundLiveTest do
       assert has_element?(view, "#router-playground-link")
     end
 
-    test "the sidebar links here", %{conn: conn} do
+    test "old bookmarks still work without a separate destination", %{conn: conn} do
       {:ok, _view, html} = live(conn, ~p"/playground")
 
-      assert html =~ ~s(href="/playground")
+      refute html =~ ~s(href="/playground")
+      assert html =~ "Try a model"
     end
   end
 

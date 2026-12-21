@@ -1,14 +1,34 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Providers, Routers}
+  alias DodoRouter.{Providers}
   alias DodoRouter.Traces.{Experiment, Timeline, VoiceReplay}
 
   @impl true
-  def mount(%{"session_id" => id} = params, _, socket) do
+  def mount(%{"session_id" => _} = params, _, socket) do
     scope = socket.assigns.current_scope
-    routers = Routers.list_routers(scope.user)
 
-    case Timeline.fetch(scope, id) do
+    case DodoRouter.Applications.resolve(scope, params) do
+      :error ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Application unavailable.")
+         |> redirect(to: ~p"/applications")}
+
+      {:ok, app, routers} ->
+        open(
+          assign(socket, client_app: app, app_params: DodoRouter.Applications.params(app)),
+          params,
+          routers
+        )
+    end
+  end
+
+  defp open(socket, params, routers) do
+    scope = socket.assigns.current_scope
+
+    id = params["session_id"]
+
+    case Timeline.fetch(scope, id, router_ids: Enum.map(routers, & &1.id)) do
       {:error, message} ->
         {:ok, socket |> put_flash(:error, message) |> redirect(to: ~p"/conversations")}
 
@@ -38,6 +58,16 @@ defmodule DodoRouterWeb.ConversationLive do
             {"#{label} · #{key.label}", key.id}
           end
 
+        filters =
+          for {key, value} <-
+                Map.take(
+                  params,
+                  ~w(application_id q page filter previews focus request_id router_id first last)
+                ),
+              is_binary(value),
+              into: %{},
+              do: {key, value}
+
         socket =
           assign(socket,
             turn_keys: turn_keys,
@@ -45,7 +75,9 @@ defmodule DodoRouterWeb.ConversationLive do
               for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
             page_title: "Conversation timeline",
             session_id: id,
-            directory: directory(params),
+            directory: directory(filters),
+            investigation?: investigation?(filters),
+            investigation_params: filters,
             heading: heading(scope, trace, params),
             router_ids: Enum.map(routers, & &1.id),
             router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
@@ -70,24 +102,34 @@ defmodule DodoRouterWeb.ConversationLive do
     end
   end
 
+  defp investigation?(params),
+    do: Enum.all?(~w(application_id router_id first last), &Map.has_key?(params, &1))
+
   defp directory(params) do
-    filters =
-      for {key, value} <- Map.take(params, ~w(q page filter previews)),
-          is_binary(value),
-          into: %{},
-          do: {key, value}
+    if investigation?(params) do
+      filters = Map.take(params, ~w(router_id first last page))
+      ~p"/applications/#{params["application_id"]}?#{filters}" <> "#investigation"
+    else
+      conversation_directory(params)
+    end
+  end
+
+  defp conversation_directory(params) do
+    filters = Map.take(params, ~w(q page filter previews))
 
     filters =
       if params["focus"] == "interruptions",
         do: Map.put(filters, "filter", "interruptions"),
         else: filters
 
-    ~p"/conversations?#{filters}"
+    if id = params["application_id"],
+      do: ~p"/applications/#{id}/conversations?#{filters}",
+      else: ~p"/conversations?#{filters}"
   end
 
   defp heading(scope, trace, params) do
     preview =
-      if is_nil(trace.name) and params["previews"] != "off" do
+      if !params["application_id"] and is_nil(trace.name) and params["previews"] != "off" do
         DodoRouter.Logs.SessionInsights.conversation_previews(scope, [trace.session_id])[
           trace.session_id
         ]
@@ -134,6 +176,14 @@ defmodule DodoRouterWeb.ConversationLive do
       end
 
     assign(socket,
+      attempts:
+        DodoRouterWeb.RequestEvidence.attempts(
+          socket.assigns.current_scope,
+          socket.assigns.router_ids,
+          t
+        ),
+      wait:
+        DodoRouterWeb.WaitBreakdown.build(t, socket.assigns.investigation_params["request_id"]),
       voice_turns: turns,
       turn_form: turn_form,
       trace: %{
@@ -307,7 +357,9 @@ defmodule DodoRouterWeb.ConversationLive do
   def handle_event("configure_fork", _, socket), do: {:noreply, socket}
 
   def handle_event("refresh", _, socket) do
-    case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id) do
+    case Timeline.fetch(socket.assigns.current_scope, socket.assigns.session_id,
+           router_ids: socket.assigns.router_ids
+         ) do
       {:ok, t} -> {:noreply, present(socket, t)}
       _ -> {:noreply, redirect(socket, to: ~p"/conversations")}
     end
@@ -394,7 +446,10 @@ defmodule DodoRouterWeb.ConversationLive do
           id="conversation-back"
           class="inline-flex items-center gap-2 text-sm text-base-content/60 hover:text-primary"
         >
-          <.icon name="hero-arrow-left" class="size-4" /> Conversations
+          <.icon name="hero-arrow-left" class="size-4" /> {if @client_app,
+            do: @client_app.name <> " / "}{if @investigation?,
+            do: "Investigation",
+            else: "Conversations"}
         </.link>
         <header class="flex flex-wrap items-center justify-between gap-4">
           <div class="min-w-0">
@@ -414,20 +469,29 @@ defmodule DodoRouterWeb.ConversationLive do
               New activity · Refresh
             </button>
             <.link
-              href={~p"/sessions/#{@session_id}/trace"}
+              id="compare-conversations"
+              navigate={
+                ~p"/experiments?#{Map.merge(@app_params, %{"view" => "compare", "session_id" => @session_id})}"
+              }
+              class="btn btn-sm btn-ghost"
+            >
+              <.icon name="hero-arrows-right-left" class="size-4" /> Compare conversations
+            </.link>
+            <.link
+              href={~p"/sessions/#{@session_id}/trace?#{@app_params}"}
               id="export-trace"
               class="btn btn-sm btn-outline"
               download="conversation.json"
             >
               <.icon name="hero-arrow-down-tray" class="size-4" /> Export trace
             </.link>
-            <.link
-              id="compare-session"
-              navigate={~p"/experiments/pipelines/from-traffic?#{[session_id: @session_id]}"}
+            <a
+              :if={@choices != [] || @turn_form || (@microphone && !@trace.truncated)}
+              href="#try-change"
               class="btn btn-sm btn-primary"
             >
-              <.icon name="hero-beaker" class="size-4" /> Compare experiences
-            </.link>
+              <.icon name="hero-beaker" class="size-4" /> Try a change
+            </a>
           </div>
         </header>
         <div class="flex flex-wrap gap-x-7 gap-y-2 text-sm text-base-content/65">
@@ -443,11 +507,11 @@ defmodule DodoRouterWeb.ConversationLive do
             </strong>
             {if @trace.summary.requests == 1, do: "request", else: "requests"}
           </span>
-          <span :if={@trace.summary.first_playback_ms}>
+          <span :if={!@wait && @trace.summary.first_playback_ms}>
             <strong class="font-semibold tabular-nums text-base-content">
               {seconds(@trace.summary.first_playback_ms)}
             </strong>
-            to first device playback
+            to first app playback
           </span>
           <span :if={@trace.summary.cost_usd}>
             <strong class="font-semibold tabular-nums text-base-content">
@@ -468,8 +532,16 @@ defmodule DodoRouterWeb.ConversationLive do
         <div :if={@trace.truncated} class="alert alert-warning">
           This is a partial trace. Totals reflect only the loaded events.
         </div>
+        <DodoRouterWeb.WaitBreakdown.panel
+          :if={@wait}
+          wait={@wait}
+          params={@investigation_params}
+          session_id={@session_id}
+        />
         <div
           id="conversation-player"
+          data-attempts={Jason.encode!(@attempts)}
+          data-request-id={@investigation_params["request_id"]}
           phx-hook="ConversationTimeline"
           phx-update="ignore"
           data-fork={if @choices != [], do: "enabled"}
@@ -477,6 +549,30 @@ defmodule DodoRouterWeb.ConversationLive do
           data-trace={Jason.encode!(@trace)}
         >
         </div>
+        <section
+          id="try-change"
+          class="scroll-mt-24 flex flex-wrap gap-3 items-center justify-between border-t border-base-300 pt-5"
+        >
+          <div>
+            <h2 class="text-xl font-semibold">Try a change</h2>
+            <p class="text-sm text-base-content/65">
+              {if @choices != [] || @turn_form || (@microphone && !@trace.truncated),
+                do: "Compare with the original conversation. Live routing stays unchanged.",
+                else:
+                  "No text requests or recorded microphone turns are available for this conversation."}
+            </p>
+          </div>
+          <.link
+            :if={@choices != []}
+            id="compare-session"
+            navigate={
+              ~p"/experiments/pipelines/from-traffic?#{Map.put(@app_params, "session_id", @session_id)}"
+            }
+            class="btn btn-sm btn-primary"
+          >
+            <.icon name="hero-beaker" class="size-4" /> Compare writers and voices
+          </.link>
+        </section>
         <details
           :if={@choices != []}
           id="fork-panel"
@@ -484,7 +580,7 @@ defmodule DodoRouterWeb.ConversationLive do
           class="rounded-2xl border border-base-300 bg-base-100 p-5 open:border-primary/40"
         >
           <summary id="show-fork" class="cursor-pointer font-semibold">
-            Fork conversation
+            Replay text requests
             <span class="ml-2 text-sm font-normal text-base-content/65">
               Try a different model or prompt
             </span>
@@ -610,7 +706,7 @@ defmodule DodoRouterWeb.ConversationLive do
           <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
             <h2 class="font-semibold">Comparison saved</h2>
             <.link
-              navigate={~p"/experiments/#{@result.experiment_id}"}
+              navigate={~p"/experiments/#{@result.experiment_id}?#{@app_params}"}
               class="link link-primary text-sm"
             >
               Open experiment →

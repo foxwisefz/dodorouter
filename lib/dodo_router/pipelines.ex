@@ -5,7 +5,8 @@ defmodule DodoRouter.Pipelines do
   alias DodoRouter.Pipelines.{Definition, Experiment, Run, Runner}
   @missing {:error, "Pipeline experiment or sample unavailable."}
 
-  defp owned(scope, ids) do
+  @doc false
+  def owned(scope, ids) do
     accessible =
       Repo.all(
         from r in Router, where: r.user_id == ^scope.user.id and r.id in ^ids, select: r.id
@@ -172,7 +173,13 @@ defmodule DodoRouter.Pipelines do
         if reveal and study,
           do:
             Map.merge(result, %{
-              "summary" => DodoRouter.Pipelines.Trials.summary(result["runs"]),
+              "summary" =>
+                DodoRouter.Pipelines.Trials.summary(result["runs"],
+                  status: exp.status,
+                  cases: length(exp.definition["cases"] || []),
+                  speech:
+                    Enum.any?(get_in(exp.baseline, ["sources"]) || [], &is_map(&1["speech"]))
+                ),
               "sources" => get_in(exp.baseline, ["sources"])
             }),
           else: result
@@ -192,6 +199,7 @@ defmodule DodoRouter.Pipelines do
       "label" => r.label,
       "scenario" => r.scenario,
       "status" => r.status,
+      "completed_stages" => length(r.stages),
       "ratings" => r.ratings,
       "audio" => audio,
       "elapsed_ms" => sum(r.stages, "elapsed_ms"),

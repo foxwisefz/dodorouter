@@ -22,7 +22,9 @@ not refresh an OAuth connection.
 
 ### 401 Invalid API key
 
-Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **Router keys** if you no longer have the secret. The key entered on **Provider connections** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
+For [application routes](/docs/api/application-routes/), check that the router still belongs to the application in the URL. Send exactly one `X-Dodo-Route` header with its slug and the matching router API key.
+
+Open **Connect your app → Check your URL and key** and run the command in the same environment as your app. A `200` confirms that the router slug and key work together. If you get `401`, set `DODO_ROUTER_API_KEY` to an active key for the router in the URL. Create a key under **Settings → Legacy route keys** if you no longer have the secret. The key entered on **Provider connections** is for the upstream service. [Provider keys and router keys](/docs/concepts/#provider-keys-vs-router-api-keys).
 
 ### 404 at `/v1/v1/messages`
 
@@ -34,11 +36,11 @@ Hosted service only: the account owning this router doesn't have an active subsc
 
 ### "No routing configured for router '…'"
 
-The router has zero routing steps. Add at least one on the router's page under Routing Chain.
+The router has zero routing steps. Add at least one on the router's page under Primary model and fallbacks.
 
 ### "Choose a key for this provider and plan"
 
-Open the step under **Routing Chain**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Provider connections**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
+Open the step under **Primary model and fallbacks**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Provider connections**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
 
 ### "Failed to store API key securely" when adding a provider key
 
@@ -56,11 +58,11 @@ For a WAV or MP3 sent to `/v1/chat/completions`, choose a Chat Completions audio
 
 ### How do I find the request behind a failure on the dashboard?
 
-In **Router overview**, choose the router and time window, then select **Failed** under **Request outcomes**. Open a request to see its **Trace** and inspect the response from each attempted provider. Choose **Recovered by fallback** to investigate requests that reached the client after an earlier attempt failed. **Back** restores the filtered list. [Dashboard guide](/docs/dashboard/#dashboard).
+In **Costs → Route performance**, choose the router and time window, then select **Failed** under **Request outcomes**. Open a request to see its **Trace** and inspect the response from each attempted provider. Choose **Recovered by fallback** to investigate requests that reached the client after an earlier attempt failed. **Back** restores the filtered list. [Dashboard guide](/docs/dashboard/#dashboard).
 
 ### 502 "All providers failed"
 
-The router could not return a successful response. Open the request's **Trace** in **Logs** and read the error on each attempted step. A provider authentication error points to the key on that step. A rate limit points to that provider's quota. If streaming has already begun, the client may receive an error event inside an HTTP 200 response. [API errors](/docs/api/#error-responses).
+The router could not return a successful response. Open the request's **Trace** in **Conversations → Search requests** and read the error on each attempted step. A provider authentication error points to the key on that step. A rate limit points to that provider's quota. If streaming has already begun, the client may receive an error event inside an HTTP 200 response. [API errors](/docs/api/#error-responses).
 
 ### 400 "Input exceeds context window of this model"
 

@@ -12,7 +12,7 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
       </.header>
 
       <p :if={@action == :new} class="mt-2 mb-5 text-sm text-base-content/70">
-        Name the app or workload you want to route. Next, save your router key, choose a provider and send a test request.
+        Name a task in {@app.name}, such as Story writing or Narration. Application keys with access to all routes will include this route.
       </p>
       <.simple_form
         for={@form}
@@ -58,10 +58,10 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
         />
         <p :if={@action == :edit} class="text-xs text-base-content/60 -mt-2">
           Select an ElevenLabs connection to enable <code>/v1/audio/speech</code>
-          for this router. <.link navigate={~p"/providers"} class="link">Manage connections</.link>
+          for this route. <.link navigate={~p"/providers"} class="link">Manage connections</.link>
         </p>
         <:actions>
-          <.button phx-disable-with="Saving...">Save Router</.button>
+          <.button phx-disable-with="Saving...">Save route</.button>
         </:actions>
       </.simple_form>
     </div>
@@ -108,7 +108,7 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
 
         {:noreply,
          socket
-         |> put_flash(:info, "Router updated successfully")
+         |> put_flash(:info, "Route updated successfully")
          |> push_patch(to: socket.assigns.patch)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -117,14 +117,29 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
   end
 
   defp save_router(socket, :new, router_params) do
-    case Routers.create_router(socket.assigns.current_user, router_params) do
+    case Routers.create_route(
+           socket.assigns.current_scope,
+           socket.assigns.app.id,
+           Map.take(router_params, ["name"])
+         ) do
       {:ok, router, api_key} ->
         notify_parent({:saved, router, api_key})
 
+        {:noreply, socket}
+
+      {:error, :application_key_failed} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Could not issue the first application key. The route was not created."
+         )}
+
+      {:error, :missing_application} ->
         {:noreply,
          socket
-         |> put_flash(:info, "Router created successfully")
-         |> push_patch(to: socket.assigns.patch)}
+         |> put_flash(:error, "Application unavailable.")
+         |> push_navigate(to: ~p"/applications")}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, form: to_form(changeset))}

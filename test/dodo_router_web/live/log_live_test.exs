@@ -16,7 +16,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       {:ok, _live, html} = live(conn, ~p"/logs")
 
-      assert html =~ "Request Logs"
+      assert html =~ "Search requests"
       assert html =~ log.final_provider
     end
 
@@ -86,7 +86,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       {:ok, live, html} = live(conn, ~p"/logs")
 
-      assert html =~ "Request Logs"
+      assert html =~ "Search requests"
       assert has_element?(live, "#logs-empty")
       assert render(live) =~ "No requests yet"
     end
@@ -292,7 +292,7 @@ defmodule DodoRouterWeb.LogLiveTest do
         if provider == "google" do
           assert has_element?(
                    view,
-                   "#voice-session-link[href='/routers/#{router.id}/sessions/voice-lesson']",
+                   "#voice-session-link[href^='/sessions/voice-lesson/timeline?application_id=']",
                    "View session conversation"
                  )
         end
@@ -492,7 +492,7 @@ defmodule DodoRouterWeb.LogLiveTest do
 
       assert has_element?(
                live,
-               ~s(a[href="/routers/#{router.id}/sessions/checkout-flow"])
+               ~s(a[href^="/sessions/checkout-flow/timeline?application_id="])
              )
     end
 

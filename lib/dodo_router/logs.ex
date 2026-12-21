@@ -113,6 +113,7 @@ defmodule DodoRouter.Logs do
   defp add_cache_diagnosis(attrs), do: attrs
 
   defp broadcast_log_created(log) do
+    DodoRouter.Applications.Flow.publish(log)
     # Preload router for display in live view
     log = Repo.preload(log, :router)
 
@@ -919,6 +920,7 @@ defmodule DodoRouter.Logs do
         count: count(l.id)
       }
     )
+    |> maybe_filter_recording(opts[:recording_id])
     |> maybe_filter_lookup(opts)
     |> maybe_filter_provider(opts[:provider])
     |> maybe_filter_model(opts[:model])
@@ -1114,6 +1116,12 @@ defmodule DodoRouter.Logs do
   # Private helpers
 
   defp maybe_filter_lookup(query, opts) do
+    query =
+      case opts[:router_ids] do
+        nil -> query
+        ids -> where(query, [l], l.router_id in ^ids)
+      end
+
     query =
       case opts[:request_id] do
         nil ->

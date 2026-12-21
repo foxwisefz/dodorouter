@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {pair, tracks, differences, CompareAudio} from "../experiment_compare.js"
+import {pair, recordedPair, tracks, differences, CompareAudio} from "../experiment_compare.js"
 
 const output = {name:"audio.output", audio_file:"story.wav", request_id:"r", track:"synthesis",
   offset_ms:400, duration_ms:1800, audio_url:"/logs/malicious/audio/input"}
@@ -132,4 +132,38 @@ test("the example carries replay lab timings to both sides of the comparison",as
     const comparison = differences(pair(original,candidate).sides)
     assert.deepEqual(comparison[0].values,[a,b,b-a])
   }
+})
+
+test("recorded sessions align independently without relaxing local bundle validation",()=>{
+  const a = {...before,events:[{...output,audio_url:"/logs/a/audio/output"}]}
+  const b = {session_id:"another",events:[{...output,audio_url:"https://invalid.test/clip"}]}
+  const {sides,duration,fork} = recordedPair(a,b)
+  assert.equal(duration,2200)
+  assert.equal(fork,0)
+  assert.equal(sides[0].events[0].audio_url,"/logs/a/audio/output")
+  assert.equal(sides[1].events[0].audio_url,null)
+  assert.throws(()=>pair(a,b),/same session ID/)
+  assert.equal(pair(a,a).sides[0].events[0].audio_url,null)
+})
+
+test("saved comparison audio uses the same-origin timeline loader",async t=>{
+  const id = "/logs/a/audio/output"
+  const {sides} = recordedPair({...before,events:[{...output,audio_url:id}]},after)
+  const [clip] = tracks(sides,[],false)
+  const context = {
+    createGain:()=>({gain:{},connect(){},disconnect(){}}),
+    decodeAudioData:async bytes=>bytes
+  }
+  const audio = new CompareAudio(context,[clip],0,assert.fail)
+  const bytes = new ArrayBuffer(16)
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    assert.equal(url,id)
+    assert.equal(opts.mode,"same-origin")
+    assert.equal(opts.redirect,"error")
+    assert.equal(opts.signal,audio.abort.signal)
+    return {ok:true,arrayBuffer:async()=>bytes}
+  })
+  assert.equal(await audio.load(clip),bytes)
+  audio.stop()
+  assert.equal(audio.abort.signal.aborted,true)
 })

@@ -74,14 +74,14 @@ defmodule DodoRouterWeb.BillingControllerTest do
     test "unsubscribed browser users are redirected to /billing", %{conn: conn, user: user} do
       set_subscription_status(user, nil)
 
-      for path <- [~p"/routers", ~p"/dashboard", ~p"/logs"] do
+      for path <- [~p"/applications", ~p"/dashboard", ~p"/logs"] do
         conn = get(conn, path)
         assert redirected_to(conn) == ~p"/billing"
       end
     end
 
     test "subscribed users reach the app", %{conn: conn} do
-      conn = get(conn, ~p"/routers")
+      conn = get(conn, ~p"/applications")
       assert html_response(conn, 200)
     end
 

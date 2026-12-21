@@ -9,11 +9,11 @@ defmodule DodoRouterWeb.BillingPaywallLiveTest do
   test "unsubscribed users cannot mount app LiveViews", %{conn: conn, user: user} do
     set_subscription_status(user, nil)
 
-    assert {:error, {:redirect, %{to: "/billing"}}} = live(conn, ~p"/routers")
+    assert {:error, {:redirect, %{to: "/billing"}}} = live(conn, ~p"/applications")
   end
 
   test "subscribed users mount app LiveViews", %{conn: conn} do
-    {:ok, _view, html} = live(conn, ~p"/routers")
-    assert html =~ "router"
+    {:ok, _view, html} = live(conn, ~p"/applications")
+    assert html =~ "Application"
   end
 end

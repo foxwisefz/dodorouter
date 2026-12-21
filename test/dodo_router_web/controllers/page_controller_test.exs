@@ -1,16 +1,25 @@
 defmodule DodoRouterWeb.PageControllerTest do
   use DodoRouterWeb.ConnCase
 
-  test "GET / sends users with no routers straight to the create flow", %{conn: conn} do
-    conn = conn |> log_in_user(DodoRouter.AccountsFixtures.user_fixture()) |> get(~p"/")
-    assert redirected_to(conn) == ~p"/routers/new"
+  test "GET / creates exactly one application for a new account", %{conn: conn} do
+    user = DodoRouter.AccountsFixtures.user_fixture()
+    conn = log_in_user(conn, user)
+    first = get(conn, ~p"/")
+    second = get(conn, ~p"/")
+    [app] = DodoRouter.Applications.list(DodoRouter.Accounts.Scope.for_user(user))
+    assert redirected_to(first) == ~p"/applications/#{app.id}"
+    assert redirected_to(second) == redirected_to(first)
   end
 
-  test "GET / redirects users with routers to /routers", %{conn: conn} do
+  test "GET / groups existing routes into a first application", %{conn: conn} do
     user = DodoRouter.AccountsFixtures.user_fixture()
-    {_router, _key} = DodoRouter.RoutersFixtures.router_fixture(user)
+    {router, _key} = DodoRouter.RoutersFixtures.router_fixture(user)
     conn = conn |> log_in_user(user) |> get(~p"/")
-    assert redirected_to(conn) == ~p"/routers"
+    scope = DodoRouter.Accounts.Scope.for_user(user)
+    [app] = DodoRouter.Applications.list(scope)
+    assert redirected_to(conn) == ~p"/applications/#{app.id}"
+    assert [saved] = DodoRouter.Applications.get(scope, app.id).routers
+    assert saved.id == router.id
   end
 
   test "GET / sends visitors to the login page without an error flash", %{conn: conn} do

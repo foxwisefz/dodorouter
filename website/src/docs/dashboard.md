@@ -7,13 +7,43 @@ order: 11
 
 # Dashboard guide
 
-Use **Dashboard** to inspect a router's traffic and **Logs** to investigate a request. Open a router to reach its sessions, recordings, routing chain and connection examples.
+Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Settings** contains provider connections, keys and connected agents.
 
-## Dashboard
+Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.
+
+## Applications
+
+One application represents one product. A voice assistant might have Conversation, Story writing and Narration routes. Use **Switch application → New application** to create another product. Existing routes can be shared.
+
+- **Overview** shows completed production requests over the last 24 hours alongside the previous day's volume. Each bar opens one hour of requests. Direct successes and requests recovered by fallback both count as successes. Choose **Investigate** to [follow an incident into a conversation](/docs/investigate/#start-with-an-incident). Recent conversations and an optional writing comparison appear below production health.
+- **Conversations** groups related requests and events by exact session ID across the selected routers. Send a unique conversation ID on each participating route. Use parent or cause IDs for links and application events for playback evidence. Open a timeline, download its trace or compare the captured session.
+- **Experiments** brings together saved comparisons, scored evaluations and conversation experiments from the application’s routes. Historical results stay at their original URLs. Choose **New experiment** to start a blind review. Open **Change review method** for automated scoring or a replay of selected requests. Saved results share navigation back to Experiments and links to the decision and evidence when available.
+- **Routing** includes [Change history](/docs/routing-changes/) for comparing production traffic and reviewing rollbacks. It shows your [application URL](/docs/api/application-routes/) and named routes. Choose **Add route** to add one, **Try it** to test a model, or **Review routing** to configure the primary model and optional fallbacks.
+- **Costs** shows estimated production spend by router for 24 hours and how many requests have pricing. Playground activity and replays are excluded. Conversation totals cover the displayed session and can span a longer period.
+
+Choose **Edit application** to change membership. Each shared route contributes all its traffic to each application that includes it. Summing those totals can double-count spend. Adding a route grants access to keys authorized for all routes. Removing it ends access through this application. Deleting the application removes its keys and saved collections. Its routes, existing route keys, logs and experiments remain.
+
+### Live flow
+
+Choose **Live flow** from Overview or Routing. To focus on one conversation, choose **View flow** from its row or **Follow** in the activity feed. The viewer is read-only and needs no pipeline definition.
+
+Each lane shows a route and its latest observed model or application event. A pending request takes priority while it is active. Idle lanes show the configured models. Pulses represent grouped activity updates, so their speed and count do not measure latency or throughput. Some providers only emit a completed log. The viewer excludes Playground, replayed requests and cached idempotent responses.
+
+The activity feed shows up to 32 entries. **Inspect** opens the underlying request. **Latest linked path** connects unique parent or cause references in the same session within this window. For example, send a distinct `X-Dodo-Span-ID` with the writing request and its value as `X-Dodo-Parent-Span-ID` on narration. Send [application events](/docs/api/events/) to report actual playback. A completed synthesis alone cannot establish what the listener heard.
+
+**Pause** freezes the display while the application continues running. **Play recent activity** walks through the captured arrivals at one step per second. It makes no provider calls and does not reproduce the original timing. **Return to live** catches up. The graph shows routing metadata, session identifiers and event names. Avoid putting sensitive content in identifiers or event names.
+
+### Saved collections
+
+In **Conversations → Saved collections**, search across the application's routes and select 1–20 session IDs. Name the collection to reopen those conversations later. These are bookmarks. They do not copy content or extend retention. Opening a collection checks the current routes. Missing conversations are counted and have no links. Inspect or compare an individual conversation from the collection. Removing a collection preserves the underlying traffic. Recordings remain available for time-based capture.
+
+<a id="dashboard"></a>
+
+## Route performance
 
 Timestamps use your browser’s local time. Hover for the full date and time zone. Before the page connects, times are marked UTC. Summary durations use milliseconds below one second and seconds for longer calls. Recording latency covers all measured non-realtime calls, including requests beyond the first 100.
 
-Use **All routers** to compare your fleet and review [router health and incidents](/docs/router-health/). Choose a router and a time window of one hour, 24 hours, seven days or 30 days. The overview refreshes every five seconds.
+From **Overview → Route health** or **Costs → Route performance**, choose **All routes** to compare [health and incidents](/docs/router-health/) within this application. Select one route to inspect spend, failures, latency and cache use over one hour, 24 hours, seven days or 30 days.
 
 **Request outcomes** shows how many client requests received a successful response, alongside the total for that window. **Served directly** means the first attempt succeeded. **Recovered by fallback** means a later attempt delivered the response. Both count toward the delivery rate. **Failed** means the request ended in an error. Select any outcome to see its requests. When the window has no requests, **View request history** opens the same router across all time.
 
@@ -21,13 +51,15 @@ Use **All routers** to compare your fleet and review [router health and incident
 
 The end-user spending table shows requests, tokens and spend for the selected router and time range. Switch between metered cost and API list price, or look up a specific customer by their exact ID. Requests without an identifier appear under **Unattributed**. A user’s spend shows **Unknown** if any request in that group lacks a price on the selected basis. The request detail page also shows the recorded user ID. [Tag requests with an end user](/docs/api/#track-usage-by-application-user).
 
-## Routers
+<a id="routers"></a>
 
-Open a router to configure its **Routing Chain**, connect your app and inspect recent requests. **Router setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
+## Routing
+
+Open a route to configure its **Primary model and fallbacks**, connect your app and inspect recent requests. **Route setup** shows the next action. It sends you to Provider connections when a key is missing, opens the routing-step editor, or points to the exact step that needs a key. **Continue setup** brings you back from Provider connections.
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
-For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Routing Chain**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
+For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Primary model and fallbacks**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
 
 For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
@@ -41,29 +73,33 @@ Add ElevenLabs under **Provider connections** and select it under **Edit Router 
 
 ## Providers
 
-Open **Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
+Open **Settings → Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
 
 ## API Keys
 
-Open **Router keys** to manage the credentials your apps use to call DodoRouter. Each router card shows its endpoint URL and active API keys, with names, masked prefixes, and creation dates. Use **Create key** to add a key for another client without interrupting existing clients. Copy the secret immediately: it is shown only once. **Revoke** disables just the selected key after confirmation. To rotate safely, create a replacement, update the client, then revoke the old key. Activity counts apply to the whole router, across all its keys.
+Choose **Routing → Application keys** or open the application’s keys in **Settings**. Name the key and select specific routes or **All current and future routes**. Copy the secret once and store it securely. To rotate, create a replacement, update the client, then revoke the old key. **Settings → Legacy route keys** manages older credentials. [See request examples](/docs/api/application-routes/).
 
-## Agent Activity
+<a id="agent-activity"></a>
 
-What coding agents connected over [MCP](/docs/agent-access/) have been doing with your traffic. There is nothing to create here — agents connect over OAuth and you approve them in the browser — so the page is the record: which agents are connected, how many calls each made, which of them actually read prompt and response text, and every individual call filterable by allowed / denied / errored. Refused calls are recorded too, which is what makes the page worth reading.
+## Connected agents
 
-## Logs
+Open **Settings → Connected agents** to review MCP connections, calls, requested content and denied actions. [Connect an agent using OAuth](/docs/agent-access/).
 
-Choose **Logs** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
+<a id="logs"></a>
+
+## Search requests
+
+Choose **Conversations → Search requests** for [search, trace comparison, shortcuts and Playground handoff](/docs/investigate/).
 
 Request timestamps use your browser's local timezone in the router's recent
-logs, the Requests list, dashboard recent requests, session and recording logs,
+requests, application conversations, capture search results,
 and replay comparisons. Hover over a timestamp for the full local date, time
 and timezone. Live updates use the same timezone. Before JavaScript connects,
 the fallback is explicitly labelled UTC; stored and API timestamps remain UTC.
 
-Combine **Router**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
+Combine **Route**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
 
-Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Replay** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
+Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Try a change** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
 
 For a voice turn, open **Conversation** to read any transcript the provider supplied. **You** identifies the user’s speech and **OpenAI** or **Gemini** identifies the reply. Either speaker can appear on its own. Older turns and turns without captured text show a message explaining that no transcript was captured. [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs) · [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).
 
@@ -73,25 +109,25 @@ For a voice turn that used tools, open **Trace → You sent** for tool definitio
 
 To test one question, open the conversation timeline and expand **Replay one voice turn**. Preview the saved Gemini microphone clip and choose a replay destination. A Google connection offers Gemini thinking and setup controls. OpenAI API and OpenAI Codex connections offer a Realtime model and voice. The Codex plan label shows the equivalent API price when available. The destination receives the recording and reconstructed history. You can override instructions on either provider. Use recorded tools or disable them. Each run uses provider quota and may incur charges. Listen to the new reply and check its transcript, timing, cost and linked log. [Replay setup and live tools via MCP](/docs/conversation-replay/#replay-one-gemini-live-turn).
 
-For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. In the session view, expand **System prompt** before the first turn or where the prompt changes. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
+For a Gemini Live turn, open **Conversation → System prompt** to read the instruction text from the connection setup. Older turns can lack setup information. [Gemini Live system prompt](/docs/api/gemini-live/#system-prompt).
 
 For [xAI Responses](/docs/api/responses/#native-xai-search), open **Conversation** for the answer and linked sources. **Trace** shows declared tools, tool choice, calls, URL citations, fetch counts and saved stream events. The conversation timeline places tool calls at response completion when individual execution times are unknown.
 
 ## Sessions & Recordings
 
-Use **Sessions** or **Recordings** to search across your routers by ID, name or router. The same session ID on two routers has separate histories.
+**Conversations** combines related activity across the application’s routes by session ID. **Saved collections** holds bookmarked conversations and **Request captures**, where you can find recording windows or start and stop a capture on a selected route.
 
-Choose **Oldest first** to read from the beginning. The browser remembers your preference on subsequent visits. While you read further down, new completed exchanges wait behind a button. Select it to see the newest activity. **Session activity** charts the whole session chronologically. With more than 100 exchanges the chart groups consecutive requests into 100 columns. Each bar links to the exchange with the highest value for that metric in the group. Rows have independent scales. Expand **Response preview** for up to 500 characters of retained text, including Messages, Responses, Gemini and chat formats.
+Open a conversation to inspect its cross-route timeline. Old route-specific session links open this timeline. If the route belongs to several applications, choose the application first. For the original per-route request totals and token attribution, use [MCP](/docs/agent-access/) with `get_session`.
 
-For an unnamed session, the detail page uses a short excerpt of the first request as its heading when available. This stays local to the page. Editing the session name overrides it. Input growth is flagged when a request adds at least 1,024 tokens and 50% compared with the preceding request. Cost flags compare individual requests with the median of at least five positive metered costs and appear at three times the median. Earlier flags update as new exchanges change the median. For recorded voice timelines, **Longest tool waits** pairs tool calls and results by ID on the current page. Times include transport and client work. Ordinary text requests do not record external tool execution time.
+### Try a change
 
-Median and p95 latency cover all measured non-realtime requests in the session across all pages. They interpolate between adjacent observations, as the router dashboard does. The dashboard covers a time window and can include a different set of requests. Delivery includes successful fallbacks.
+Open a conversation and choose **Try a change**. Text requests can be compared with different models or prompts. For saved voice turns, choose a question or replay a microphone recording when available. Inspect the selected inputs and provider charges before starting. From an individual request, **Try a change** opens the single-request comparison. The original live route stays unchanged.
 
 ### Follow a conversation across routers
 
 Select **Conversations** in the sidebar or command palette. Send a unique `X-Session-Id` for each conversation and reuse it across routers, including your [application events](/docs/api/events/). Use the router's configured session header if you changed it. The exact ID groups requests within one account. Reusing an ID for unrelated jobs combines them. **By router** opens the original session directory. You can also open **Cross-router timeline** inside a router session.
 
-Filter by **Interruptions**, **Failed requests**, **Playback** or **Multiple routers**. The directory counts application reports of interruptions, discards and cancellations. The timeline can also show provider interruptions. Playback counts reported starts. Missing playback reports leave the listener experience unknown. Activity bars group request completions and app events into 24 intervals per conversation, with failed requests in red. Each row scales independently. Span includes estimated request starts. Known cost excludes unpriced requests. Use **Hide previews** to omit prompt and transcript excerpts while keeping names and IDs.
+Filter by **Interruptions**, **Errors**, **Playback** or **Multiple routes**. The directory counts application reports of interruptions, discards and cancellations. The timeline can also show provider interruptions. Playback counts reported starts. Missing playback reports leave the listener experience unknown. Activity bars group request completions and app events into 24 intervals per conversation, with failed requests in red. Each row scales independently. Span includes estimated request starts. Known cost excludes unpriced requests. Use **Hide previews** to omit prompt and transcript excerpts while keeping names and IDs.
 
 Open a row from **Interruptions** to jump to the first interruption. **All**, **Highlights** and **Interruptions** in the player narrow the list of moments. Choose a moment to inspect its evidence and related events. Use the Conversations back link to restore your search and filter.
 
@@ -105,43 +141,55 @@ When saved output matches reported playback segments, use **Device reconstructio
 
 The view includes up to 500 requests and 2,000 application events. Large, incomplete or truncated timelines can be missing detail. Application events and logs remain separate records. **Export trace** downloads JSON with event attributes and captured transcript text, without WAV files. Use **Fork here** on the timeline to preselect upcoming text requests or **Replay microphone with Gemini Live** for saved voice inputs. For live application searches across Gemini Live and GPT Realtime, use [continuous replay via MCP or Elixir](/docs/conversation-replay/#continuous-replay-with-live-tools). [Fork a conversation or compare interruption policies](/docs/conversation-replay/).
 
-Open **Experiments** to [compare models](/docs/evaluations/) on individual requests or [compare experiences](/docs/pipeline-experiments/) across writing and narration. **Saved** includes timing changes for text runs and [external application comparisons](/docs/elixir-replay/). Choose **Batch replay** for paid comparisons or **Compare timelines** for [synchronized timelines](/docs/comparison/) from the [application replay SDK](/docs/application-replay/).
+Open a timeline and choose **Compare conversations** to [line up two conversations](/docs/comparison/) from the same application. Compare external simulations using **Compare files or try an example**. Choose **Experiments → New experiment → Change review method → Replay selected requests** to test a new model on up to ten requests.
 
-### Inspect a single router
+<a id="inspect-a-single-router"></a>
 
-Open a router and choose **Sessions** to compare conversations by request count, tokens, cost and last activity. The time span runs from the first to the last logged request, including pauses. Each row shows the session ID first, followed by the user ID when supplied and the latest model. IDs longer than 16 characters show their first and last six characters. Hover over either ID to see it in full. **Audio** means the session has a saved clip. Error counts and cache warnings point to conversations worth inspecting.
+### Capture a workload
 
-A session name takes priority. Otherwise the list looks for a short excerpt in the first three requests and the latest request, preferring a longer question over a brief greeting. For voice sessions it uses the input transcript or a speaker-labelled reply. Previews are generated locally and never sent to a model. **Hide previews** omits conversation text from the list while you page through it. Session names and identifiers remain visible.
+Open **Conversations → Saved collections → Request captures**. Choose a route, optionally name the capture and select **Start capture**. Run the workload, then choose **Stop capture**. Select the capture to open request search filtered to its ID. Old recording links lead to the same filtered view. Choose **Score responses** on a stopped capture or from its request list.
 
-Open a session to see the newest exchanges first. New exchanges appear at the top of the first page. Events within each exchange stay in chronological order. Send the same `X-Session-Id` on each related request. An optional `X-Session-Name` gives it a readable label. A router can use a custom header for the session ID. [Session configuration](/docs/concepts/#sessions).
-
-Gemini Live turns, including those bridged to OpenAI Realtime, appear in Logs while they are in flight. With a session ID, an active turn also appears under **Sessions**, even before the first turn finishes. A turn that disconnects before completion disappears from the in-flight display.
-
-Open a Gemini Live or GPT Realtime session in **Conversation** to read saved transcripts, including earlier sessions. The speaker label identifies Gemini or OpenAI. On Gemini Live connections, expand **System prompt** for the accepted setup instructions or **Text forwarded to Gemini** or **Text forwarded to OpenAI** to read context your client supplied. When the router observed the first reply audio, the context row shows how far before or after it the text was forwarded.
-
-A reply stays in one speaker row when the first audio arrives between transcript fragments. Choose **Event timeline** to see the audio marker in order with the fragments, local timestamps and elapsed milliseconds. **Transcript received** marks when the router received transcribed words. Older turns show the transcript and completion time if available. **View log** opens the underlying request and its trace. You can also reach the session from a turn’s **View session conversation** link. [Gemini Live timeline](/docs/api/gemini-live/#session-timeline).
-
-**Session details** shows reported token usage, estimated cost and successful requests. On smaller screens, expand it above the conversation. In a voice-only session, **Jump to turn** takes you directly to a numbered exchange and marks interruptions. An interrupted reply can still be a successful request.
-
-Use **Recordings** to capture traffic over a chosen interval. Start a recording, run the workload, then stop it. Open the recording to inspect its requests or choose **Benchmark this recording** to compare how other models handle the same workload. [Recordings API](/docs/api/recordings/).
+The [Recordings API](/docs/api/recordings/) still controls capture windows. Agents can call `get_recording` for totals and `list_logs` with `recording_id` to inspect the captured requests.
 
 If a session's cache use changes, open the first diverging request and check **Cache evidence**. It can identify a changed tool, system prompt, or conversation message from signatures computed before storage truncation. The comparison uses the latest earlier-starting successful request recorded for the same router and session. Changes in model, key, provider or endpoint can make a baseline incompatible. [Diagnose a change in cache use](/docs/troubleshooting/#why-did-my-prompt-cache-stop-hitting).
 
-## Pipeline experiments
+## Comparing experiences
 
-Open **Experiments** to [compare pipelines](/docs/pipeline-experiments/). Use one prompt across several writers and voice configurations, listen to the blind samples, then reveal their identities and compare time to the first sentence and playable audio, queue waits, estimated playback gaps and cost. Rerunning a saved definition creates a separate experiment.
+### Where to focus
 
-Choose **[Compare experiences](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
+Open an application’s **Overview → Where to focus**. Dodo checks production traffic on page load and when you select **Refresh**. A shared route includes requests from every application using it. No provider calls or routing changes happen during discovery.
 
-## Evaluations
+- **Observed in production** compares the last 24 hours with the preceding 24. Choose **Inspect requests** for the route and time window. Failures and fallbacks open filtered requests. **See a test idea** links a cost or wait increase to a relevant comparison when one is available. If the route changed in the last day, **Check recent routing change** opens its [impact report](/docs/routing-changes/). Compare similar traffic before attributing a cause.
+- **Test idea** proposes an alternative on a connection used by captured traffic. A related shift on that route can move the idea up the list. Check the examples before assuming they represent the issue. Preview the comparison, review the estimate, then decide whether to run it. Compare outputs blind before revealing identities.
+- **Copy task for agent** prepares a read-only investigation or comparison estimate. Paste it into a connected [MCP client](/docs/agent-access/). Open **What will my agent do?** to inspect the task. Agents can start directly with `list_routers` and `list_opportunities`.
+
+Dodo shows up to five shifts, prioritizing failures, fallback use, time to first byte and mean list cost in that order. Each 24-hour period needs at least 20 production requests on the route. Failure or fallback share must rise by at least five percentage points with at least five recent events. Median first byte or mean list cost must increase at least 30% and by at least 200 ms or $0.001 respectively. Both periods need 20 measurements and 80% coverage of served responses for timing or of requests for pricing. Sparse data can leave the list empty.
+
+**Experiments → Worth testing** suggests specific changes on routes with replayable traffic. Choose a suggestion to open the observed configuration, or start with a goal and select a route. These are hypotheses drawn from model availability, supported settings and token rates. Only running a comparison measures the effect on your examples.
+
+From **Overview → Investigate**, choose **Try a change** on a linked request to open the conversation’s replay options. Choose a voice trial there or compare the writing and speech requests from that conversation. A failed request alone may have no replayable writing example.
+
+**Ready for blind review** surfaces up to three recent unfinished reviews, even when newer experiments have pushed them off the first history page. A scenario is eligible when every sample has completed with audio or text. History includes running experiments, drafts, finished reviews, scored comparisons and replays. Reopen a comparison to continue voting or reveal the results.
+
+Use [MCP to create a custom comparison](/docs/pipeline-experiments/#three-writers-two-casts-six-samples) with several writers and voice configurations. Open the review link to listen blind, reveal the results and inspect timing, queue waits and cost. Repeating a saved run creates a separate experiment.
+
+Choose **[New experiment](https://api.dodorouter.com/experiments/pipelines/from-traffic)** to try a new writer on real stories. Start with a discovered flow, review the proposed examples and price, then listen blind. If recorded speech has no direct link, select a voice explicitly for narration or compare writing alone. Experience the measured delay before each audio sample or skip the wait. Vote for a take or mark a tie, reveal the results and review a proposed routing change before applying it.
+
+### Reading a result
+
+Use **Decision** to return to the result summary and **Evidence** to inspect individual responses or runs. A replay reports its measured timing change. Blind comparisons from traffic use paired preferences. Custom experiments show personal ratings out of five after reveal. Automated reviews use judge averages out of 100 for the selected batch. Incomplete scores and ties are called out separately. A high score alone does not establish that a candidate will improve production.
+
+### Automated review
 
 Choose a request or recording to start. Compare scored runs, the score range and average billed generation cost with the list-price estimate. The comparison excludes judge charges. A low score spread on a small sample offers little evidence about new workloads. Use the cost axis for price comparisons and the speed axis for latency.
 
-Open a request's **Evaluations** menu or a recording's **Benchmark this recording** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
+Open a request's **Experiments** menu or a capture’s **Score responses** action. The builder lets you choose candidates, a judge, success criteria and repetitions. The results show quality, consistency, latency and generation cost, with the individual answers available for inspection. [Compare models on real requests](/docs/evaluations/).
 
-## Playground
+<a id="playground"></a>
 
-**Playground** (in the sidebar, or the Playground button on a router's page) is a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
+## Try a model
+
+Open **Routing → Try it** for a conversation thread you can point at any configured provider key × model, one turn at a time. Pick a key and a model, say something, and the answer streams back with what it cost, how long it took, its token counts, and a link to the request log. Switch the model between turns and the thread continues on the new one — each answer is labelled with the model that gave it — or press **Ask again** to send the last question to whatever model is now selected, which is the quickest way to put two models side by side on the same prompt.
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 

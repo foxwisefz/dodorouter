@@ -199,11 +199,31 @@ defmodule DodoRouterWeb.TrialReviewTest do
     assert {:error, _} = Trials.proposal(scope, ids, id, control["run_id"])
     run = challenger["run_id"]
     assert {:ok, %{"after" => %{"model" => "writer-b"}}} = Trials.proposal(scope, ids, id, run)
+    {:ok, app} = DodoRouter.Applications.save(scope, nil, "Walkbot", ids)
+    {:ok, scoped, _} = live(conn, ~p"/experiments/pipelines/#{id}?application_id=#{app.id}")
+    scoped |> element("#pipeline-reveal") |> render_click()
+
+    {:ok, proposal, _} =
+      scoped |> element("#study-review-1") |> render_click() |> follow_redirect(conn)
+
+    assert has_element?(proposal, "#routing-diff", "writer-b")
+    assert has_element?(proposal, "#trial-evidence", "1 of 2")
+    assert [%{model: "writer-a"}] = Routers.list_routing_steps(router)
+
+    {:ok, receipt, _} =
+      proposal |> element("#publish-proposal") |> render_click() |> follow_redirect(conn)
+
+    assert has_element?(receipt, "#trial-evidence", "1 of 2")
+    [version] = DodoRouter.Routers.RoutingVersion.history(scope, router.id)
+    assert version.source_id == id and version.source_run_id == run
+    receipt |> element("#review-rollback") |> render_click()
+    receipt |> element("#confirm-rollback") |> render_click() |> follow_redirect(conn)
     {:ok, v, _} = live(conn, ~p"/routers/#{router}?experiment_id=#{id}&run_id=#{run}")
     assert has_element?(v, "#trial-evidence", "Challenger")
     assert [%{model: "writer-a"}] = Routers.list_routing_steps(router)
     v |> element("#apply-routing") |> render_click()
     assert [%{model: "writer-b", reasoning_effort: "low"}] = Routers.list_routing_steps(router)
+    assert has_element?(v, "#view-impact")
     assert {:error, msg} = Trials.proposal(scope, ids, id, run)
     assert msg =~ "changed"
   end

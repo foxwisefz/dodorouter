@@ -20,7 +20,7 @@ defmodule DodoRouterWeb.AgentActivityLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(:page_title, "Agent activity")
+     |> assign(:page_title, "Connected agents")
      |> assign(:base_url, DodoRouterWeb.Endpoint.url())
      |> assign(:outcome, nil)
      |> load()}
@@ -52,7 +52,7 @@ defmodule DodoRouterWeb.AgentActivityLive.Index do
       <div class="mx-auto max-w-5xl space-y-8">
         <div>
           <p class="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Agent access</p>
-          <h1 class="text-3xl font-semibold tracking-tight">Agent activity</h1>
+          <h1 class="text-3xl font-semibold tracking-tight">Connected agents</h1>
           <p class="mt-1 max-w-2xl text-base-content/55">
             Coding agents connect over OAuth and read your traffic to run evaluations. Every call
             they make is recorded here, including the ones that were refused.
