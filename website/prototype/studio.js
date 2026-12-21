@@ -46,8 +46,8 @@ function show(page,focus=true) {
       <small>Audio ready at the server. Device playback unknown.</small>
       <div class="row">${button('plan','Preview comparison →','primary')}${button('intro','Back')}</div>`,
     plan:()=>`<h2>Could the story start sooner?</h2>
-      <p>Keep the same narrator and the story idea the app sent to the writer.</p><blockquote>“${request}”</blockquote>
-      <p>Listen to two fresh takes. Each starts with the wait from writing to the first audio. This test isolates the writer, so it leaves out the interruption and restart.</p>
+      <p>Storytime turned “Tell me a story!” into this prompt for the writer.</p><blockquote>“${request}”</blockquote>
+      <p>Compare two writers with the same prompt and narrator. Each clip includes the wait for the first audio. We left out the interruption so you can hear how quickly each story starts.</p>
       <small>Two prepared openings · About 30 seconds each · Free to play</small>
       <div class="row">${button('listen','Listen blind →','primary')}${button(get('conversation')?'intro':'trace','Back')}</div>`,
     listen:()=>`<h2>Which story would you keep?</h2>

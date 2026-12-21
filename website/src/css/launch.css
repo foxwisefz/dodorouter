@@ -1,4 +1,4 @@
-.market-hero small { display:block; margin-top:1rem; font-size:.86rem; color:var(--ink); }
+
 .market-hero .bound { padding-bottom:15vw }
 .market-hero p { max-width:min(44vw,24em) }
 .listening { position:relative; margin-top:clamp(-9rem,-10vw,-4rem); scroll-margin-top:1.5rem }
@@ -86,7 +86,7 @@
 }
 
 /* First listen. Speech cues and the trace share one clock. */
-.summit h1 { font-size:clamp(3.6rem,5.9vw,6.6rem) }
+.summit h1 { font-size:clamp(3.6rem,5.55vw,6.4rem) }
 .market-hero .bound { padding-top:max(7.2rem,9vw) }
 #conversation { margin-top:1.7rem }
 .moment, #transport { display:flex; align-items:center; gap:1rem }
@@ -121,7 +121,7 @@
 .segments i:nth-child(3),.breakdown li:nth-child(3) time::before { background:#85afff }
 .segments i:nth-child(4),.breakdown li:nth-child(4) time::before { background:var(--mint) }
 @media(max-width:740px) {
-  .summit h1 { font-size:clamp(2.3rem,10.6vw,4.7rem) }
+  .summit h1 { font-size:clamp(1.8rem,9.1vw,4.3rem) }
   .market-hero .bound { padding-top:6.1rem }
   .moment { flex-direction:column-reverse; align-items:start }
   .outcome { font-size:.8rem; padding:.22rem .65rem }
@@ -130,4 +130,12 @@
   #studio .cue span { grid-column:2 }
   .breakdown ol { grid-template-columns:1fr 1fr; font-size:.85rem }
   #investigate summary { font-size:.98rem }
+}
+.market-hero .example {
+  font-size:clamp(1rem,1.2vw,1.2rem);
+  max-width:min(44vw,29em);
+  margin-block:1.5rem 1rem;
+}
+@media (max-width:740px) {
+  .market-hero .example { max-width:23rem }
 }

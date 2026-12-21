@@ -1,14 +1,14 @@
 <section id="features" class="bound listening" aria-label="Customer conversation demo">
   <article id="studio" aria-label="Storytime demonstration" tabindex="-1">
     <div class="studio-head">
-      <strong>Storytime <span> / Storytelling app</span></strong>
+      <strong>Storytime <span> / Bedtime stories</span></strong>
       <small>Fictional example · Prepared audio · Simulated timing and prices</small>
     </div>
     <div id="conversation">
       <div class="moment">
         <div>
-          <h2>“Are you there?”</h2>
-          <p>Three attempts to get a story. Nine seconds before the first word. Every model call succeeded.</p>
+          <h2>Nine seconds to the first word</h2>
+          <p>One model writes the story. Another reads it aloud. Both succeed, but the listener speaks three times before hearing a reply.</p>
         </div>
         <div class="outcome">0 API errors</div>
       </div>
@@ -27,10 +27,10 @@
         {% endfor %}
       </div>
       <details id="investigate">
-        <summary>Where did those 9 seconds go?</summary>
+        <summary>How the nine seconds break down</summary>
         <div class="breakdown">
           <h3>The app threw away the first answer.</h3>
-          <p>At three seconds, “Just do it!” interrupted the first take. The writer finished successfully, but the app discarded the reply. One second later it started over.</p>
+          <p>Storytime treated “Just do it!” as an interruption. It discarded the first story before the listener heard a word and asked the writer to start again.</p>
           <div class="segments" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <ol>
             <li><time>0:00–0:03</time>First take discarded</li>
