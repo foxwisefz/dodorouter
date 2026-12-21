@@ -7,7 +7,7 @@ order: 11
 
 # Dashboard guide
 
-Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Settings** contains provider connections, keys and connected agents.
+Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Providers** manages connections shared across your applications. **Settings** contains account details, keys and connected agents.
 
 Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.
 
@@ -73,7 +73,7 @@ Add ElevenLabs under **Provider connections** and select it under **Edit Router 
 
 ## Providers
 
-Open **Settings → Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
+Choose **Providers** in the sidebar or **Routing → Provider connections** in any application to manage the credentials DodoRouter uses upstream. Both links open the same account-wide list without the extra sign-in required for account settings. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
 
 ## API Keys
 

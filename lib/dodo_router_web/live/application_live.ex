@@ -608,6 +608,14 @@ defmodule DodoRouterWeb.ApplicationLive do
               </.link>
               <.link
                 :if={@live_action == :routing}
+                id="routing-providers"
+                navigate={~p"/providers"}
+                class="btn btn-sm btn-outline"
+              >
+                Provider connections
+              </.link>
+              <.link
+                :if={@live_action == :routing}
                 navigate={~p"/applications/#{@app.id}/keys"}
                 class="btn btn-sm btn-outline"
               >

@@ -114,6 +114,7 @@ defmodule DodoRouterWeb.Layouts do
       {"Experiments", "hero-beaker", ~p"/experiments", "/experiments"},
       {"Routing", "hero-adjustments-horizontal", ~p"/routers", "/routing"},
       {"Costs", "hero-currency-dollar", ~p"/dashboard?section=costs", "/costs"},
+      {"Providers", "hero-key", ~p"/providers", nil},
       {"Settings", "hero-cog-6-tooth", ~p"/users/settings", nil}
     ]
 
@@ -129,7 +130,7 @@ defmodule DodoRouterWeb.Layouts do
       </p>
       <%= for {label, icon, global, suffix} <- @destinations do %>
         <% target = if @app_id && suffix, do: "/applications/" <> @app_id <> suffix, else: global %>
-        <div :if={label == "Settings"} class="my-4 border-t border-base-300/60"></div>
+        <div :if={label == "Providers"} class="my-4 border-t border-base-300/60"></div>
         <a
           href={target}
           title={label}
