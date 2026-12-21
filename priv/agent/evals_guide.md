@@ -182,6 +182,8 @@ Gemini 3.8 can finish a tool call before speaking. The replay waits for the repl
 
 ### Investigate an application policy
 
+For reconnect investigations, read `get_application_events` with body access. Match `continuity.v1` by session and opaque context IDs. Follow `cause_id` to the client diagnostic when present. A fresh connection and an explicit transcript exclusion for the previous context establish a coverage risk. Report restoration requests, confirmed outcomes and unknowns separately. Later `memory.availability` counts describe the observation time only. Do not infer indexing at reconnect, answer quality or causation. Missing attributes or incomplete pages mean insufficient evidence.
+
 Use `get_application_events` and `get_playback_history` to identify a failure. Check playback positions and explicit `user.repeated` markers before attributing a repeat to silence. Fetch all pages of `replay_session` with the same `source_digest`. Restart on a digest change. Reject truncated data. Coverage follows the client's router grants.
 
 Run the application's trusted adapter locally. MCP never executes an adapter. In deterministic mode, hold external input times and provider fixtures fixed. Reproduce the baseline before changing one decision. In counterfactual mode, document the simulated listener assumptions and vary them.
