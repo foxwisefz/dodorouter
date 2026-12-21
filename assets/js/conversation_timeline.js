@@ -5,6 +5,7 @@ const tracks = new Map([
   ["writing", ["Writing", "hero-pencil-square"]],
   ["synthesis", ["Synthesis", "hero-signal"]],
   ["playback", ["Device", "hero-speaker-wave"]],
+  ["memory", ["Memory", "hero-circle-stack"]],
   ["application", ["Application", "hero-code-bracket"]]
 ])
 const clipPath = /^\/logs\/[a-zA-Z0-9_-]+\/audio\/(input|output)$/
@@ -175,6 +176,7 @@ export class ReplyReader {
 }
 
 export function filterMoments(events,filter) {
+  if (filter === "memory") return events.filter(e => e.track === "memory")
   if (filter === "transcript") return events.filter(transcript)
   if (filter === "interruptions") return events.filter(e=>e.interruption)
   if (filter !== "highlights") return events
@@ -429,6 +431,18 @@ export const ConversationTimeline = {
     })
     this.voicesChanged = () => this.updateVoice()
     this.reader.synth?.addEventListener?.("voiceschanged",this.voicesChanged)
+    this.el.addEventListener("memory:inspect", ({detail}) => {
+      const matches = this.events.filter(event => event.event_id === detail.event)
+      if (matches.length === 1) {
+        this.select(matches[0])
+        this.el.scrollIntoView({block:"start"})
+      } else {
+        this.el.querySelector("[data-memory-warning]")?.remove()
+        const warning = node("p","alert alert-warning","This event is missing or ambiguous in the loaded timeline. Refresh and check event IDs.")
+        warning.dataset.memoryWarning = ""
+        this.el.prepend(warning)
+      }
+    })
     this.el.classList.add("ct-player")
     this.readTrace()
     this.resize = new ResizeObserver(() => this.layout())
@@ -458,7 +472,8 @@ export const ConversationTimeline = {
     const interrupts = filterMoments(this.events,"interruptions")
     const highlights = filterMoments(this.events,"highlights")
     const focus = this.filter || this.el.dataset.focus
-    this.filter = focus === "transcript" && this.voice.captions.length ? "transcript" :
+    this.filter = focus === "memory" && filterMoments(this.events,"memory").length ? "memory" :
+      focus === "transcript" && this.voice.captions.length ? "transcript" :
       focus === "interruptions" && interrupts.length ? "interruptions" :
       focus === "highlights" && highlights.length ? "highlights" : "all"
     const requested = !previous && this.requests.get(this.el.dataset.requestId || new URLSearchParams(window.location.search).get("request_id"))
@@ -568,7 +583,7 @@ export const ConversationTimeline = {
     const tabs = node("div","ct-filters")
     this.list = node("div","ct-moments")
     this.filters = new Map()
-    for (const [key,label,items] of [["all","All",this.events],["transcript","Transcript",this.voice.captions],["highlights","Highlights",highlights],["interruptions","Interruptions",interrupts]]) {
+    for (const [key,label,items] of [["all","All",this.events],["transcript","Transcript",this.voice.captions],["memory","Memory",filterMoments(this.events,"memory")],["highlights","Highlights",highlights],["interruptions","Interruptions",interrupts]]) {
       if (!items.length) continue
       const tab = button(label + " · " + items.length, () => {
         this.filter = key
@@ -877,8 +892,29 @@ export const ConversationTimeline = {
       evidence || (event !== request && event.status),event !== request && event.duration_ms && timecode(event.duration_ms) + " duration",
       event.audio_url && event.attributes?.timing === "approximate" && "Approximate audio timing"].filter(Boolean)
     this.inspector.append(node("p","ct-info",info.join(" · ")))
+    if (transcript(event)) {
+      const actions = node("div","ct-relations")
+      for (const field of ["history",event.name === "input_transcript" ? "question" : "answer"]) {
+        const add = button("Add to " + field, () => {
+          const target = document.getElementById("judge_" + field)
+          if (!target) {
+            actions.querySelector("small")?.remove()
+            actions.append(node("small","","Open the memory review form first."))
+            return
+          }
+          target.value = [target.value, event.label].filter(Boolean).join("\n")
+          target.dispatchEvent(new Event("input",{bubbles:true}))
+          target.focus()
+        })
+        add.textContent = add.title
+        actions.append(add)
+      }
+      this.inspector.append(actions)
+    }
     const attrs = event.attributes || {}
     const facts = [
+      ["Connection",attrs.connection],["Restoration",attrs.restoration],["Transcript access",attrs.eligibility],
+      ["Measurement",attrs.measurement],["Revision",attrs.revision_id],
       ["Reason", attrs.reason], ["Generated", Number.isFinite(attrs.generated_words) ? attrs.generated_words + " words" : null],
       ["Delivered", Number.isFinite(attrs.delivered_words) ? attrs.delivered_words + " words" : null],
       ["Discarded",Number.isFinite(attrs.discarded_words) ? attrs.discarded_words + " words" : null],

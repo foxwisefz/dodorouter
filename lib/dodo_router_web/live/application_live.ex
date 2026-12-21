@@ -380,10 +380,13 @@ defmodule DodoRouterWeb.ApplicationLive do
 
     activity = if sessions != [], do: Conversations.activity(scope, sessions, ids), else: %{}
 
+    badges = DodoRouter.Traces.Continuity.badges(scope, ids, sessions)
+
     entries =
       Enum.map(rows, fn row ->
         Map.merge(row, %{
           id: row.session_id,
+          memory: badges[row.session_id],
           preview: snippets[row.session_id],
           bars: Map.get(activity, row.session_id, []),
           span: DateTime.diff(row.last_activity, row.started_at, :millisecond)
@@ -608,6 +611,14 @@ defmodule DodoRouterWeb.ApplicationLive do
               </.link>
               <.link
                 :if={@live_action == :routing}
+                id="routing-providers"
+                navigate={~p"/providers"}
+                class="btn btn-sm btn-outline"
+              >
+                Provider connections
+              </.link>
+              <.link
+                :if={@live_action == :routing}
                 navigate={~p"/applications/#{@app.id}/keys"}
                 class="btn btn-sm btn-outline"
               >
@@ -771,6 +782,13 @@ defmodule DodoRouterWeb.ApplicationLive do
                     id={dom}
                     class="flex flex-wrap items-center justify-end gap-2 pb-3 border-b border-base-300 last:border-0"
                   >
+                    <.link
+                      :if={c.memory}
+                      class="btn btn-sm btn-outline"
+                      navigate={~p"/sessions/#{c.session_id}/timeline?#{[application_id: @app.id]}" <> "#memory"}
+                    >
+                      <.icon name="hero-circle-stack" class="size-4" /> {c.memory}
+                    </.link>
                     <.conversation
                       id={dom<>"-row"}
                       row={c}

@@ -9,6 +9,8 @@ order: 8.4
 
 Use the same session ID across the voice, writing and synthesis routers for one conversation. Send application events through any of those routers with its own [router key](/docs/api/#base-url-authentication). Keep that key on your backend. A device can report playback to your backend for forwarding.
 
+For voice reconnects, see the [context continuity contract and Elixir example](/docs/api/context-continuity/).
+
 ## Link model requests
 
 Use the same `X-Session-Id` on the chat, voice and speech requests. These optional headers describe the call in the timeline. DodoRouter consumes them locally.

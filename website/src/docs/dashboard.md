@@ -7,7 +7,7 @@ order: 11
 
 # Dashboard guide
 
-Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Settings** contains provider connections, keys and connected agents.
+Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Providers** manages connections shared across your applications. **Settings** contains account details, keys and connected agents.
 
 Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.
 
@@ -23,7 +23,19 @@ One application represents one product. A voice assistant might have Conversatio
 
 Choose **Edit application** to change membership. Each shared route contributes all its traffic to each application that includes it. Summing those totals can double-count spend. Adding a route grants access to keys authorized for all routes. Removing it ends access through this application. Deleting the application removes its keys and saved collections. Its routes, existing route keys, logs and experiments remain.
 
-### Live flow
+### Investigate memory
+
+Open **Overview** or **Conversations** and follow a memory badge to inspect a reconnect. **Live flow** also links its latest observed memory activity. The [continuity event contract](/docs/api/context-continuity/) explains how to report context changes without sending transcript content.
+
+Review the device signal, provider restoration and transcript policy side by side. Select the evidence links to inspect their timeline events. Later passage counts appear separately from reconnect-time indexing. A risk is a reason to investigate, not proof that a wrong answer resulted.
+
+For a semantic check, choose **Set up paid review**. If a conversation has no memory observations, choose **Investigate memory** below the timeline. Enter authorized excerpts or select transcript fragments in the timeline and add them to the open form. Check the earlier evidence, later question, actual answer and assessment criteria. Select a provider connection and priced text model. Set the USD limit and choose **Preview cost**.
+
+Only **Confirm paid review** sends the four fields and reviewer instructions to the chosen provider. Each preview permits one dispatch for ten minutes. The budget gates an estimate at list rates with a requested 512-token response limit. It cannot cap a provider invoice. Results use reported token counts when available and label estimated costs otherwise. Failed calls may incur charges.
+
+The latest 20 reviews show relevance verdicts, cited fields, suspected issues and your assessment. Include explicit evidence of tool activity in the history field if you want the judge to assess a missed recall, a poor query or ignored evidence. It can also flag unsupported memories or stale facts. Choose **Agree**, **Disagree** or **Unsure**. The review record omits the supplied excerpts, but the saved explanation may contain sensitive details. Restrict access accordingly. A pending review after a disconnect may already have incurred charges. Check provider usage before starting another review.
+
+## Live flow
 
 Choose **Live flow** from Overview or Routing. To focus on one conversation, choose **View flow** from its row or **Follow** in the activity feed. The viewer is read-only and needs no pipeline definition.
 
@@ -73,7 +85,7 @@ Add ElevenLabs under **Provider connections** and select it under **Edit Router 
 
 ## Providers
 
-Open **Settings → Provider connections** to manage the credentials DodoRouter uses upstream. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
+Choose **Providers** in the sidebar or **Routing → Provider connections** in any application to manage the credentials DodoRouter uses upstream. Both links open the same account-wide list without the extra sign-in required for account settings. Add/rename/delete provider API keys, grouped by provider. Each key shows a live status badge — verified valid (green), invalid (red), out of quota (amber), or not-yet-verified (click to check) — so a routing step referencing a broken key is visibly flagged before you find out the hard way in production.
 
 ## API Keys
 

@@ -105,7 +105,43 @@ defmodule DodoRouter.Traces.Tools do
         "CamelCase Gemini Live setup overrides including generationConfig, realtimeInputConfig, tools (functionDeclarations), toolConfig and proactivity. Nested objects merge. Audio and transcription enabled."
     }
   }
+  alias DodoRouter.Traces.{Continuity, MemoryReview}
+  @memory_read ~w(logs:read logs:read_bodies)
+  @memory_write @memory_read ++ ["evals:write"]
+  @judge_fields ~w(session_id provider_key_id model history question answer criteria budget_usd)
+  @judge_schema Map.merge(
+                  Map.new(
+                    ~w(history question answer criteria),
+                    &{&1, %{"type" => "string", "maxLength" => 4096}}
+                  ),
+                  %{
+                    "session_id" => @id,
+                    "provider_key_id" => @uuid,
+                    "model" => %{"type" => "string"},
+                    "budget_usd" => %{
+                      "type" => "number",
+                      "exclusiveMinimum" => 0,
+                      "maximum" => 100
+                    }
+                  }
+                )
   @tools [
+    {"get_memory_findings", "Inspect memory continuity",
+     "Free. Reconnect evidence, diagnostic confidence, client timeout and separate live and retrospective indexing counts for a single session. Does not infer answer quality.",
+     @memory_read, ["session_id"], %{"session_id" => @id}},
+    {"preview_memory_judge", "Preview an excerpt review",
+     "No inference. Select a priced model and explicitly supply authorized history, question, answer and criteria (4 KiB each). Returns a one-use preview_id valid ten minutes and estimated list USD. No automatic transcript export.",
+     @memory_write, @judge_fields, @judge_schema},
+    {"run_memory_judge", "Run a paid memory review",
+     "After explicit approval, repeat preview arguments and include preview_id and confirm_paid=true. Sends the four excerpts to the selected provider once. Budget gates estimated list cost, not provider billing. Saves a potentially sensitive assessment, not the input excerpts.",
+     @memory_write, @judge_fields ++ ~w(preview_id confirm_paid),
+     Map.merge(@judge_schema, %{
+       "preview_id" => %{"type" => "string"},
+       "confirm_paid" => %{"type" => "boolean", "const" => true}
+     })},
+    {"list_memory_reviews", "Review memory assessments",
+     "Latest 20 saved assessments with suspected memory issues, token usage, list costs and human reviews for this conversation.",
+     @memory_read ++ ["evals:read"], ["session_id"], %{"session_id" => @id}},
     {"replay_voice_turn", "Replay one recorded voice question",
      "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
      @voice_write, ~w(session_id log_id provider_key_id model), @voice_args},
@@ -167,7 +203,7 @@ defmodule DodoRouter.Traces.Tools do
      "All visible routers on one clock. Continuous voice replay offsets are relative to the replay request start. Simulated playback does not count as device playback. xAI requests include reported X and web search counts. Tool calls, definitions, tool choice and source URLs require logs:read_bodies. Synthesis attributes include output_format, characters and reported character_cost when available. Use next_offset for more. logs:read_bodies reveals app attributes and transcripts. Use get_audio separately. A truncated trace is incomplete.",
      @read, ["session_id"], @base},
     {"get_application_events", "Read application events",
-     "Application events including OTLP spans and playback acknowledgements. Attributes require logs:read_bodies.",
+     "Application events including OTLP spans, playback acknowledgements and app-reported context lifecycle and memory availability. Join cause_id to event_id. Attributes require logs:read_bodies.",
      @read, ["session_id"], @base},
     {"get_playback_history", "Inspect playback acknowledgments",
      "Recorded audio delivery, playback positions, completion, interruption and discard events. Attributes require logs:read_bodies.",
@@ -281,6 +317,28 @@ defmodule DodoRouter.Traces.Tools do
 
       not is_binary(q) ->
         {:error, "q must be text."}
+
+      name in ~w(get_memory_findings list_memory_reviews preview_memory_judge run_memory_judge) ->
+        if is_binary(id) and byte_size(id) in 1..255 do
+          result =
+            case name do
+              "get_memory_findings" -> Continuity.fetch(scope, ids, id)
+              "list_memory_reviews" -> {:ok, %{reviews: MemoryReview.list(scope, ids, id)}}
+              "preview_memory_judge" -> MemoryReview.preview(scope, ids, args)
+              "run_memory_judge" -> MemoryReview.run(scope, ids, args)
+            end
+
+          with {:ok, value} <- result do
+            {:ok, value,
+             %{
+               target_type: "session",
+               target_id: id,
+               returned_bodies: name != "preview_memory_judge"
+             }}
+          end
+        else
+          {:error, "Choose a session."}
+        end
 
       name in ~w(replay_voice_turn replay_voice_session get_voice_replay report_voice_playback submit_voice_tool_results) ->
         alias DodoRouter.Traces.VoiceReplay

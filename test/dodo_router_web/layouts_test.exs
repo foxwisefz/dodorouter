@@ -3,7 +3,7 @@ defmodule DodoRouterWeb.LayoutsTest do
 
   setup :register_and_log_in_user
 
-  test "both menus expose the six application and account destinations", %{
+  test "both menus expose the application and account destinations", %{
     conn: conn,
     user: user
   } do
@@ -24,6 +24,7 @@ defmodule DodoRouterWeb.LayoutsTest do
                "/applications/#{app.id}/experiments",
                "/applications/#{app.id}/routing",
                "/applications/#{app.id}/costs",
+               "/providers",
                "/users/settings"
              ]
     end

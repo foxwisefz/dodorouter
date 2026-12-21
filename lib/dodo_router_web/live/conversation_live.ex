@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Providers}
-  alias DodoRouter.Traces.{Experiment, Timeline, VoiceReplay}
+  alias DodoRouter.Traces.{Continuity, Experiment, MemoryReview, Timeline, VoiceReplay}
 
   @impl true
   def mount(%{"session_id" => _} = params, _, socket) do
@@ -85,6 +85,11 @@ defmodule DodoRouterWeb.ConversationLive do
             voice_keys: for(k <- connections, k.provider_slug == "google", do: {k.label, k.id}),
             voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
             turn_open: false,
+            memory_models: [],
+            memory_form: nil,
+            memory_quote: nil,
+            memory_busy: false,
+            memory_error: nil,
             voice_run: nil,
             voice_result: nil,
             voice_error: nil,
@@ -175,7 +180,16 @@ defmodule DodoRouterWeb.ConversationLive do
         end
       end
 
+    report =
+      case Continuity.fetch(socket.assigns.current_scope, socket.assigns.router_ids, t.session_id) do
+        {:ok, value} -> value
+        _ -> nil
+      end
+
+    socket = load_reviews(socket)
+
     assign(socket,
+      memory_report: report,
       attempts:
         DodoRouterWeb.RequestEvidence.attempts(
           socket.assigns.current_scope,
@@ -252,7 +266,96 @@ defmodule DodoRouterWeb.ConversationLive do
       else: {:noreply, socket}
   end
 
+  defp load_reviews(socket) do
+    a = socket.assigns
+    reviews = MemoryReview.list(a.current_scope, a.router_ids, a.session_id)
+    socket |> assign(has_reviews: reviews != []) |> stream(:memory_reviews, reviews, reset: true)
+  end
+
   @impl true
+  def handle_event("open_memory", _, socket) do
+    params = %{
+      "criteria" =>
+        "Was the earlier information relevant to the question? Did the answer contradict it?",
+      "budget_usd" => "0.05"
+    }
+
+    {:noreply, assign(socket, memory_form: to_form(params, as: :judge))}
+  end
+
+  def handle_event("memory_connection", %{"judge" => %{"provider_key_id" => id}}, socket) do
+    models =
+      with true <- Enum.any?(socket.assigns.keys, &(elem(&1, 1) == id)),
+           %{} = key <- Providers.get_provider_key(socket.assigns.current_scope.user, id) do
+        provider = DodoRouter.Proxy.Adapter.Registry.adapter_provider(key.provider_slug)
+
+        for m <- DodoRouter.Models.offerable_models(provider),
+            m.input_price_per_million && m.output_price_per_million,
+            do: m.model_id
+      else
+        _ -> []
+      end
+
+    {:noreply, assign(socket, memory_models: models)}
+  end
+
+  def handle_event("edit_memory", _, socket), do: {:noreply, assign(socket, memory_quote: nil)}
+
+  def handle_event("preview_memory", %{"judge" => params}, socket) when is_map(params) do
+    a = socket.assigns
+
+    fields =
+      Map.take(params, ~w(provider_key_id model budget_usd history question answer criteria))
+      |> Map.filter(fn {_, v} -> is_binary(v) end)
+
+    budget =
+      case is_binary(fields["budget_usd"]) && Float.parse(fields["budget_usd"]) do
+        {value, ""} -> value
+        _ -> nil
+      end
+
+    args = Map.merge(fields, %{"budget_usd" => budget, "session_id" => a.session_id})
+    socket = assign(socket, memory_form: to_form(fields, as: :judge), memory_quote: nil)
+
+    case MemoryReview.preview(a.current_scope, a.router_ids, args) do
+      {:ok, quote} -> {:noreply, assign(socket, memory_quote: quote, memory_error: nil)}
+      {:error, msg} -> {:noreply, assign(socket, memory_error: msg)}
+    end
+  end
+
+  def handle_event(
+        "run_memory",
+        _,
+        %{assigns: %{memory_busy: false, memory_quote: %{} = quote} = a} = socket
+      ) do
+    args =
+      Map.merge(a.memory_form.params, %{
+        "budget_usd" => quote.budget_usd,
+        "preview_id" => quote.preview_id,
+        "confirm_paid" => true,
+        "session_id" => a.session_id
+      })
+
+    scope = a.current_scope
+    ids = a.router_ids
+
+    {:noreply,
+     socket
+     |> assign(memory_busy: true, memory_error: nil)
+     |> start_async(:memory, fn -> MemoryReview.run(scope, ids, args) end)}
+  end
+
+  def handle_event("run_memory", _, socket), do: {:noreply, socket}
+
+  def handle_event("rate_memory", %{"id" => id, "choice" => choice}, socket) do
+    a = socket.assigns
+
+    case MemoryReview.review(a.current_scope, a.router_ids, a.session_id, id, choice) do
+      {:ok, _} -> {:noreply, load_reviews(socket)}
+      {:error, msg} -> {:noreply, assign(socket, memory_error: msg)}
+    end
+  end
+
   def handle_event("configure_turn", %{"turn" => params}, %{assigns: %{voice_run: nil}} = socket)
       when is_map(params) do
     %{turn_form: form, voice_turns: turns} = socket.assigns
@@ -388,6 +491,19 @@ defmodule DodoRouterWeb.ConversationLive do
   def handle_event("fork", _, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_async(:memory, outcome, socket) do
+    socket = assign(socket, memory_busy: false, memory_quote: nil)
+
+    socket =
+      case outcome do
+        {:ok, {:ok, _}} -> assign(socket, memory_form: nil)
+        {:ok, {:error, msg}} -> assign(socket, memory_error: msg)
+        _ -> assign(socket, memory_error: "Review interrupted. Check usage before retrying.")
+      end
+
+    {:noreply, load_reviews(socket)}
+  end
+
   def handle_async(:fork, {:ok, {:ok, result}}, socket),
     do: {:noreply, assign(socket, running: false, result: result, fork_open: false)}
 
@@ -532,6 +648,17 @@ defmodule DodoRouterWeb.ConversationLive do
         <div :if={@trace.truncated} class="alert alert-warning">
           This is a partial trace. Totals reflect only the loaded events.
         </div>
+        <DodoRouterWeb.MemoryPanel.panel
+          :if={@memory_report || @memory_form || @has_reviews}
+          report={@memory_report}
+          models={@memory_models}
+          keys={@keys}
+          form={@memory_form}
+          quote={@memory_quote}
+          busy={@memory_busy}
+          error={@memory_error}
+          reviews={@streams.memory_reviews}
+        />
         <DodoRouterWeb.WaitBreakdown.panel
           :if={@wait}
           wait={@wait}
@@ -549,6 +676,14 @@ defmodule DodoRouterWeb.ConversationLive do
           data-trace={Jason.encode!(@trace)}
         >
         </div>
+        <button
+          :if={!@memory_report && !@memory_form && !@has_reviews}
+          id="memory-start"
+          phx-click="open_memory"
+          class="btn btn-sm btn-ghost"
+        >
+          <.icon name="hero-circle-stack" class="size-4" /> Investigate memory
+        </button>
         <section
           id="try-change"
           class="scroll-mt-24 flex flex-wrap gap-3 items-center justify-between border-t border-base-300 pt-5"

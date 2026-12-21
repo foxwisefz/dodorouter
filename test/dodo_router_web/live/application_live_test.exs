@@ -13,6 +13,26 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
     %{a: a, b: b, other: other, foreign: foreign, scope: Scope.for_user(user)}
   end
 
+  @tag token_authenticated_at: DateTime.add(DateTime.utc_now(:second), -11, :minute)
+  test "provider connections are directly reachable after account settings require reauthentication",
+       c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
+    path = ~p"/applications/#{app.id}/routing"
+    page = get(c.conn, path)
+    assert html_response(page, 200) =~ ~s(data-workspace-url="/providers")
+    {:ok, view, _} = live(page)
+    assert has_element?(view, "#routing-providers[href='/providers']", "Provider connections")
+
+    {:ok, _, html} =
+      view
+      |> element("#routing-providers")
+      |> render_click()
+      |> follow_redirect(c.conn, ~p"/providers")
+
+    assert html =~ "Provider connections"
+    assert redirected_to(get(c.conn, ~p"/users/settings")) == ~p"/users/log-in"
+  end
+
   test "grouping existing routes is explicit and reversible", c do
     {:ok, v, _} = live(c.conn, "/applications/new")
     assert has_element?(v, "#route-#{c.a.id}")
