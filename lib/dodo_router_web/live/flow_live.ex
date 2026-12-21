@@ -188,6 +188,11 @@ defmodule DodoRouterWeb.FlowLive do
     socket =
       socket
       |> assign(
+        memory_activity:
+          Enum.find(rows, fn r ->
+            r.session && r.status == "event" &&
+              String.starts_with?(r.model, ["context.", "memory."])
+          end),
         handoff: Flow.handoff(rows),
         shown: state.history,
         total: map_size(state.pending),
@@ -304,6 +309,20 @@ defmodule DodoRouterWeb.FlowLive do
               </div>
             </div>
           </div>
+          <div :if={@memory_activity} id="flow-memory" class="flow-handoff">
+            <strong>Latest memory observation</strong>
+            <div class="flex flex-wrap gap-3 items-center">
+              <span>{@names[@memory_activity.router_id]}</span>
+              <.icon name="hero-arrow-right" class="size-4" />
+              <b>{@memory_activity.model}</b>
+              <.link
+                class="link"
+                navigate={~p"/sessions/#{@memory_activity.session}/timeline?#{[application_id: @app.id]}" <> "#memory"}
+              >
+                Inspect memory ↗
+              </.link>
+            </div>
+          </div>
           <div :if={@handoff != []} class="flow-handoff">
             <div class="flex flex-wrap items-center gap-3 justify-between">
               <strong>Latest linked path</strong>
@@ -341,7 +360,7 @@ defmodule DodoRouterWeb.FlowLive do
           <div :for={{dom, row} <- @streams.feed} id={dom} class="flow-entry">
             <.local_time id={dom<>"-time"} datetime={row.at} format="datetime" />
             <div>
-              <span :if={row.origin} class="flow-parent">{@names[row.origin]}      → </span>
+              <span :if={row.origin} class="flow-parent">{@names[row.origin]}       → </span>
               <strong>{@names[row.router_id]}</strong>
               <p>{row.model}</p>
             </div>
@@ -359,6 +378,16 @@ defmodule DodoRouterWeb.FlowLive do
                 class="link link-primary"
               >
                 Follow {String.slice(row.session, 0, 10)}
+              </.link>
+              <.link
+                :if={
+                  row.session && row.status == "event" &&
+                    String.starts_with?(row.model, ["context.", "memory."])
+                }
+                navigate={~p"/sessions/#{row.session}/timeline?#{[application_id: @app.id]}" <> "#memory"}
+                class="link link-primary"
+              >
+                Memory ↗
               </.link>
               <.link :if={row.log_id} navigate={~p"/logs/#{row.log_id}"} class="link">
                 Inspect ↗

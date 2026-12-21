@@ -93,6 +93,9 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `list_logs` | Recent requests, with `evaluable` per row; filters by end user, session, recording, model, provider and time window | `logs:read` |
 | `list_conversations` | Search shared session IDs, names and routers with `q`. Optional `filter` accepts `all`, `multiple_routers`, `errors`, `interruptions` or `playback`. Interruptions count app-reported stops, discards and cancellations. Playback counts starts. Check `unpriced_requests` alongside `cost_usd`. | `logs:read` |
 | `get_session_timeline` | Ordered cross-router events, source log IDs, timing and cost | `logs:read` (+ `logs:read_bodies` for content) |
+| `get_memory_findings` | [Reconnect evidence and memory findings](/docs/api/context-continuity/) by session, free | `logs:read` + `logs:read_bodies` |
+| `preview_memory_judge`, `run_memory_judge` | Preview excerpt review, then explicitly approve one paid call | `logs:read` + `logs:read_bodies` + `evals:write` |
+| `list_memory_reviews` | Latest 20 results, list costs and human decisions | `logs:read` + `logs:read_bodies` + `evals:read` |
 | `get_application_events` | Application events and imported spans | `logs:read` (+ `logs:read_bodies` for attributes) |
 | `get_related_requests` | Requests, optionally under one `span_id` | `logs:read` |
 | `get_interruption_history` | Voice and playback interruptions, discarded audio and cancellations | `logs:read` (+ `logs:read_bodies` for details) |

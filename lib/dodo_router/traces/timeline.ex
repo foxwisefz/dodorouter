@@ -370,6 +370,8 @@ defmodule DodoRouter.Traces.Timeline do
     }
   end
 
+  defp lane("context." <> _), do: "memory"
+  defp lane("memory." <> _), do: "memory"
   defp lane("playback." <> _), do: "playback"
   defp lane("audio.delivered"), do: "playback"
   defp lane("audio.synthesized"), do: "synthesis"

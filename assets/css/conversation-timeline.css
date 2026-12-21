@@ -78,6 +78,7 @@
 .ct-writing { --ct-tint: #337bed; }
 .ct-synthesis { --ct-tint: #cd59ad; }
 .ct-playback { --ct-tint: #18a34f; }
+.ct-memory { --ct-tint: #0d9488; }
 .ct-application { --ct-tint: #687a95; }
 .ct-heading {
   position: sticky;

@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {traceData, slots, playbackEvidence, relationships, timecode, TimelineAudio} from "../conversation_timeline.js"
+import {filterMoments, traceData, slots, playbackEvidence, relationships, timecode, TimelineAudio} from "../conversation_timeline.js"
 
 test("stable ties, concurrent endings and single zero-length traces", () => {
   const trace = traceData({events: [
@@ -231,4 +231,10 @@ test("simulated playback never becomes evidence of device playback",async()=>{
   assert.equal(windowSummary(events,0,10000).firstPlayback,null)
   assert.deepEqual(deviceClips(events),[])
   assert.match(playbackEvidence(events[1]),/simulated/i)
+})
+
+test("memory operations and reconnect observations stay on a dedicated lane", () => {
+  const {events} = traceData({events: [{name:"context.started", track:"memory"}, {name:"memory.availability",track:"memory"}]})
+  assert.deepEqual(events.map(e => e.track), ["memory","memory"])
+  assert.deepEqual(filterMoments([...events,{track:"application"}],"memory"),events)
 })
