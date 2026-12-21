@@ -77,6 +77,8 @@ Later releases can use hot upgrades again. Confirm the running version
 at `GET /api/version` and health at `GET /health` after deployment.
 
 The MCP catalog embeds the agent guide and tool definitions at compile time.
+The release generator compares module names across changed files. Renaming a LiveView module removes the old module and adds the new one. Rollback reverses those steps. Moving a file while keeping its module name reloads the existing module.
+
 The release generator reloads `DodoRouter.MCP.Tools` on every hot upgrade
 and downgrade. After the health check, deployment uses release RPC to compare
 the running version and loaded catalog module with the target release on disk.

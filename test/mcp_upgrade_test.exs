@@ -20,6 +20,7 @@ defmodule DodoRouter.MCPUpgradeTest do
       case "$*" in
         "tag -l v0.1.181") echo v0.1.181 ;;
         *--diff-filter=A*) ;;
+        "show v0.1.181:"*) cat "${2#*:}" ;;
         "diff --name-only "*) echo "#{Enum.join(unquote(files), "\n")}" ;;
       esac
       """)
