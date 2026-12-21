@@ -17,34 +17,52 @@ range =
   end
 
 # Get changed files between versions
-{output, 0} = System.cmd("git", ["diff", "--name-only", range, "--", "lib/"])
+{output, 0} = System.cmd("git", ["diff", "--name-only", "--no-renames", range, "--", "lib/"])
 
 {added_output, 0} =
-  System.cmd("git", ["diff", "--diff-filter=A", "--name-only", range, "--", "lib/"])
+  System.cmd("git", [
+    "diff",
+    "--diff-filter=A",
+    "--name-only",
+    "--no-renames",
+    range,
+    "--",
+    "lib/"
+  ])
 
 changed_files = String.split(output, "\n")
 added_files = String.split(added_output, "\n") |> MapSet.new()
 
-# Extract modules from .ex files, keeping file content for stateful classification
-{ex_modules, module_contents} =
-  changed_files
-  |> Enum.filter(&String.ends_with?(&1, ".ex"))
-  |> Enum.flat_map_reduce(%{}, fn file, acc ->
-    case File.read(file) do
-      {:ok, content} ->
-        mods =
-          Regex.scan(~r/^defmodule\s+([A-Za-z0-9._]+)\s+do/m, content)
-          |> Enum.map(fn [_, mod] -> {mod, MapSet.member?(added_files, file)} end)
+# Git's similarity heuristic can classify a new module as a rename. Compare
+# module identities across all touched paths, including both sides of moves.
+sources = Enum.filter(changed_files, &String.ends_with?(&1, ".ex"))
 
-        new_acc =
-          Enum.reduce(mods, acc, fn {mod, _}, a -> Map.put(a, mod, content) end)
+module_names = fn content ->
+  Regex.scan(~r/^defmodule\s+([A-Za-z0-9._]+)\s+do/m, content)
+  |> Enum.map(fn [_, mod] -> mod end)
+end
 
-        {mods, new_acc}
+baseline = if has_old_tag, do: "v#{old_vsn}", else: "HEAD"
 
-      _ ->
-        {[], acc}
-    end
+previous =
+  sources
+  |> Enum.reject(&MapSet.member?(added_files, &1))
+  |> Enum.flat_map(fn path ->
+    {content, 0} = System.cmd("git", ["show", "#{baseline}:#{path}"])
+    module_names.(content)
   end)
+  |> MapSet.new()
+
+module_contents =
+  for path <- sources,
+      File.exists?(path),
+      content = File.read!(path),
+      mod <- module_names.(content),
+      into: %{},
+      do: {mod, content}
+
+ex_modules = for mod <- Map.keys(module_contents), do: {mod, not MapSet.member?(previous, mod)}
+removed = previous |> MapSet.difference(MapSet.new(Map.keys(module_contents))) |> Enum.sort()
 
 # Map .html.heex files to their parent modules
 heex_modules =
@@ -158,6 +176,11 @@ downgrade_instructions =
         "      {:update, #{mod}, {:advanced, []}}"
       end
     end)
+
+instructions = instructions ++ Enum.map(removed, &"      {:delete_module, #{&1}}")
+
+downgrade_instructions =
+  Enum.map(removed, &"      {:add_module, #{&1}}") ++ downgrade_instructions
 
 instructions_str = instructions |> Enum.join(",\n")
 downgrade_instructions_str = downgrade_instructions |> Enum.join(",\n")
