@@ -2,7 +2,7 @@
 
 Phase 1 · Editorial and product brief · 20 December 2026
 
-**Your dashboard says it worked. Did it?** DodoRouter helps developers see how customers experience their AI app in production. The visitor hears the delay, discovers what caused it and tries a change.
+**See how customers experience your AI app.** DodoRouter helps developers see how customers experience their AI app in production. The visitor hears the delay, discovers what caused it and tries a change.
 
 This is the brief for the [homepage copy](homepage-copy.md) and the [promise-to-product contract](promise-to-product.md). It builds on the [inference boundary](main.md). The customer owns the application. DodoRouter connects the calls, preserves evidence and gives the team a way to try a change.
 
