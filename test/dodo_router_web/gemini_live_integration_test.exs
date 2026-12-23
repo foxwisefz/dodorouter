@@ -88,8 +88,15 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     primary = assert_provider_setup(setup, @primary, "primary-provider-secret", ctx.router_key)
     send(primary, {:reject_setup, "model unavailable"})
     backup = assert_provider_setup(setup, @backup, "backup-provider-secret", ctx.router_key)
+    Phoenix.PubSub.subscribe(DodoRouter.PubSub, DodoRouter.Activity.voice_topic(ctx.router.id))
+    assert [] == DodoRouter.Activity.connected_voice([ctx.router.id])
     send(backup, {:reply, {:binary, @setup_complete}})
     {client, [{:binary, @setup_complete}]} = receive_frames(client, :setup)
+
+    assert_receive {:voice_changed, ^session}, 1000
+
+    assert [%{session_id: ^session, final_model: @backup}] =
+             DodoRouter.Activity.connected_voice([ctx.router.id])
 
     refute_received {:log_pending, _}
     {:ok, client} = RealtimeConnection.send_frame(client, {:text, @input})

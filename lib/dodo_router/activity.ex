@@ -43,6 +43,30 @@ defmodule DodoRouter.Activity do
     GenServer.cast(__MODULE__, {:request_started, router_id, request_id, pending_log, self()})
   end
 
+  # A connected voice socket owns many turns, including long stretches
+  # without a pending request. Never count it as an in-flight request.
+  def voice_connected(context) do
+    if Map.get(context, :traffic_type, "proxy") == "proxy" do
+      row =
+        context
+        |> Map.take([:router_id, :session_id, :session_name, :final_model, :final_provider])
+        |> Map.put(:connected_at, DateTime.utc_now())
+
+      GenServer.cast(__MODULE__, {:voice_connected, self(), row})
+    end
+  end
+
+  def voice_topic(id), do: "router:#{id}:voice"
+  def connected_voice(ids), do: GenServer.call(__MODULE__, {:connected_voice, ids})
+
+  defp voice_changed(row) do
+    Phoenix.PubSub.broadcast(
+      DodoRouter.PubSub,
+      voice_topic(row.router_id),
+      {:voice_changed, row.session_id}
+    )
+  end
+
   def realtime_started(pending, fallback?) do
     GenServer.call(__MODULE__, {:realtime_started, pending, fallback?})
   end
@@ -106,6 +130,13 @@ defmodule DodoRouter.Activity do
   end
 
   @impl true
+  def handle_cast({:voice_connected, owner, row}, state) do
+    ref = Process.monitor(owner)
+    sockets = Map.put(Map.get(state, :sockets, %{}), ref, row)
+    voice_changed(row)
+    {:noreply, Map.put(state, :sockets, sockets)}
+  end
+
   def handle_cast({:request_started, router_id, request_id, pending_log, owner}, state) do
     {:noreply, track(state, owner, router_id, request_id, pending_log, :primary)}
   end
@@ -140,6 +171,13 @@ defmodule DodoRouter.Activity do
   end
 
   @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, %{sockets: sockets} = state)
+      when is_map_key(sockets, ref) do
+    {row, remaining} = Map.pop(sockets, ref)
+    voice_changed(row)
+    {:noreply, %{state | sockets: remaining}}
+  end
+
   def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
     case Map.pop(state.owners, pid) do
       {nil, _owners} ->
@@ -158,6 +196,11 @@ defmodule DodoRouter.Activity do
   end
 
   @impl true
+  def handle_call({:connected_voice, ids}, _, state) do
+    rows = for {_, row} <- Map.get(state, :sockets, %{}), row.router_id in ids, do: row
+    {:reply, Enum.sort_by(rows, & &1.connected_at, {:desc, DateTime}), state}
+  end
+
   def handle_call({:realtime_started, pending, fallback?}, {owner, _tag}, state) do
     status = if fallback?, do: :fallback, else: :primary
     state = track(state, owner, pending.router_id, pending.request_id, pending, status)

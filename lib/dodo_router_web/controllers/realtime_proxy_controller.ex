@@ -214,6 +214,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       final_model: step.model,
       attempted_steps: attempts
     })
+    |> tap(&DodoRouter.Activity.voice_connected/1)
   end
 
   defp connection_failure(context, attempts) do

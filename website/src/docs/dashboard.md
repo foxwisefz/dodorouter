@@ -13,6 +13,10 @@ Your first signed-in visit creates **My application** if you have no application
 
 ## Applications
 
+**Applications** puts active products first. **Connected** counts distinct production voice session IDs with an open Gemini Live or OpenAI Realtime connection on this server. A call stays visible during silence. **In flight** counts requests currently being processed, including tracked voice turns. A single call can appear in both counts. Shared routes appear under each product, and the top totals count them once. Playground and replay traffic are excluded.
+
+Each bar shows completed requests for one minute, oldest on the left. Red marks a minute with failures. Hover for counts. Use **Live flow** to follow work across routes, or select a connected session from Applications, Overview or Conversations. Its timeline opens immediately and displays the first saved turn or event automatically. Use **New activity** to refresh subsequent turns without interrupting your review.
+
 One application represents one product. A voice assistant might have Conversation, Story writing and Narration routes. Use **Switch application → New application** to create another product. Existing routes can be shared.
 
 - **Overview** shows completed production requests over the last 24 hours alongside the previous day's volume. Each bar opens one hour of requests. Direct successes and requests recovered by fallback both count as successes. Choose **Investigate** to [follow an incident into a conversation](/docs/investigate/#start-with-an-incident). Recent conversations and an optional writing comparison appear below production health.

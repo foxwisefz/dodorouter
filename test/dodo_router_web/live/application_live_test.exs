@@ -13,6 +13,82 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
     %{a: a, b: b, other: other, foreign: foreign, scope: Scope.for_user(user)}
   end
 
+  test "home follows voice sockets across silence, overlapping reconnects and the first saved turn",
+       c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
+    {:ok, home, _} = live(c.conn, "/applications")
+    {:ok, directory, _} = live(c.conn, "/applications/#{app.id}/conversations")
+    assert has_element?(home, "#heartbeat", "0 connected")
+
+    connect = fn router, id ->
+      parent = self()
+
+      spawn(fn ->
+        DodoRouter.Activity.voice_connected(%{
+          router_id: router.id,
+          session_id: id,
+          final_model: "gemini-live",
+          final_provider: "google"
+        })
+
+        send(parent, :ready)
+        Process.sleep(5000)
+      end)
+    end
+
+    hidden = connect.(c.other, "other-session")
+    assert_receive :ready
+    first = connect.(c.a, "lesson")
+    assert_receive :ready
+    second = connect.(c.a, "lesson")
+    assert_receive :ready
+    eventually(fn -> has_element?(home, "#heartbeat", "1 connected") end)
+    refute render(home) =~ "other-session"
+    assert has_element?(home, "#applications", "gemini-live")
+    eventually(fn -> has_element?(directory, "#live-now", "lesson") end)
+    path = "/sessions/lesson/timeline?application_id=#{app.id}"
+    assert has_element?(home, "#applications a[href='#{path}']")
+    {:ok, timeline, _} = live(c.conn, path)
+    assert has_element?(timeline, "#waiting-for-turn", "Connected")
+    Process.exit(first, :kill)
+    LogsFixtures.log_with_session(c.a, "lesson")
+    eventually(fn -> has_element?(timeline, "#trace-start") end)
+    assert has_element?(timeline, "#voice-connected")
+    Process.exit(second, :kill)
+    Process.exit(hidden, :kill)
+    eventually(fn -> has_element?(home, "#heartbeat", "0 connected") end)
+    eventually(fn -> not has_element?(timeline, "#voice-connected") end)
+    eventually(fn -> has_element?(directory, "#app-conversations", "lesson") end)
+  end
+
+  test "heartbeat shows recent traffic separately from in-flight work", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Story", [c.a.id])
+    LogsFixtures.log_fixture(c.a, %{status: "error"})
+
+    pending =
+      DodoRouter.Logs.PendingLog.build(
+        c.a,
+        Ecto.UUID.generate(),
+        %{provider: "google", model: "writer-now"},
+        true
+      )
+
+    DodoRouter.Activity.request_started(c.a.id, pending.request_id, pending)
+    {:ok, v, _} = live(c.conn, "/applications")
+    assert has_element?(v, "#heartbeat", "1 in flight")
+    assert has_element?(v, "#apps-#{app.id}", "writer-now")
+    assert has_element?(v, "#apps-#{app.id}", "1 of 1 failed")
+    DodoRouter.Activity.request_completed(c.a.id, pending.request_id)
+    eventually(fn -> has_element?(v, "#heartbeat", "0 in flight") end)
+  end
+
+  defp eventually(fun) do
+    assert Enum.any?(1..80, fn _ ->
+             Process.sleep(20)
+             fun.()
+           end)
+  end
+
   @tag token_authenticated_at: DateTime.add(DateTime.utc_now(:second), -11, :minute)
   test "provider connections are directly reachable after account settings require reauthentication",
        c do
