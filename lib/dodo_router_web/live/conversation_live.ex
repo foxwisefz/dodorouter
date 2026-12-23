@@ -1,6 +1,6 @@
 defmodule DodoRouterWeb.ConversationLive do
   use DodoRouterWeb, :live_view
-  alias DodoRouter.{Providers}
+  alias DodoRouter.{Activity, Providers}
   alias DodoRouter.Traces.{Continuity, Experiment, MemoryReview, Timeline, VoiceReplay}
 
   @impl true
@@ -28,83 +28,105 @@ defmodule DodoRouterWeb.ConversationLive do
 
     id = params["session_id"]
 
-    case Timeline.fetch(scope, id, router_ids: Enum.map(routers, & &1.id)) do
+    ids = Enum.map(routers, & &1.id)
+
+    if connected?(socket) do
+      for rid <- ids,
+          topic <- ["router:#{rid}:logs", "router:#{rid}:traces", Activity.voice_topic(rid)] do
+        Phoenix.PubSub.subscribe(DodoRouter.PubSub, topic)
+      end
+    end
+
+    socket = assign(socket, session_id: id, router_ids: ids, voice: voice(ids, id))
+
+    case Timeline.fetch(scope, id, router_ids: ids) do
+      {:error, _} when not is_nil(socket.assigns.voice) ->
+        {:ok,
+         assign(socket,
+           waiting: params,
+           page_title: "Live conversation",
+           directory: directory(params),
+           router_by_slug: Map.new(routers, &{&1.slug, &1.id})
+         )}
+
       {:error, message} ->
         {:ok, socket |> put_flash(:error, message) |> redirect(to: ~p"/conversations")}
 
       {:ok, trace} ->
-        if connected?(socket) do
-          for r <- routers, suffix <- ["logs", "traces"] do
-            Phoenix.PubSub.subscribe(DodoRouter.PubSub, "router:#{r.id}:#{suffix}")
-          end
-        end
+        {:ok,
+         ready(assign(socket, router_by_slug: Map.new(routers, &{&1.slug, &1.id})), params, trace)}
+    end
+  end
 
-        connections = Providers.list_model_keys(scope.user)
+  defp voice(ids, id), do: Enum.find(Activity.connected_voice(ids), &(&1.session_id == id))
 
-        keys =
-          connections
-          |> Enum.map(&{"#{&1.label} · #{&1.provider_slug}", &1.id})
+  defp ready(socket, params, trace) do
+    scope = socket.assigns.current_scope
+    id = socket.assigns.session_id
+    connections = Providers.list_model_keys(scope.user)
 
-        turn_keys =
-          for provider <- ~w(google openai openai-codex),
-              key <- connections,
-              key.provider_slug == provider do
-            label =
-              Map.fetch!(
-                %{"google" => "Google", "openai" => "OpenAI", "openai-codex" => "OpenAI Codex"},
-                provider
-              )
+    keys =
+      connections
+      |> Enum.map(&{"#{&1.label} · #{&1.provider_slug}", &1.id})
 
-            {"#{label} · #{key.label}", key.id}
-          end
-
-        filters =
-          for {key, value} <-
-                Map.take(
-                  params,
-                  ~w(application_id q page filter previews focus request_id router_id first last)
-                ),
-              is_binary(value),
-              into: %{},
-              do: {key, value}
-
-        socket =
-          assign(socket,
-            turn_keys: turn_keys,
-            openai_ids:
-              for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
-            page_title: "Conversation timeline",
-            session_id: id,
-            directory: directory(filters),
-            investigation?: investigation?(filters),
-            investigation_params: filters,
-            heading: heading(scope, trace, params),
-            router_ids: Enum.map(routers, & &1.id),
-            router_by_slug: Map.new(routers, &{&1.slug, &1.id}),
-            keys: keys,
-            voice_keys: for(k <- connections, k.provider_slug == "google", do: {k.label, k.id}),
-            voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
-            turn_open: false,
-            memory_models: [],
-            memory_form: nil,
-            memory_quote: nil,
-            memory_busy: false,
-            memory_error: nil,
-            voice_run: nil,
-            voice_result: nil,
-            voice_error: nil,
-            turn_form: nil,
-            changed: false,
-            running: false,
-            focus: if(params["focus"] == "interruptions", do: "interruptions"),
-            fork_at: nil,
-            fork_open: false,
-            result: nil,
-            form: to_form(%{"log_ids" => []}, as: :fork)
+    turn_keys =
+      for provider <- ~w(google openai openai-codex),
+          key <- connections,
+          key.provider_slug == provider do
+        label =
+          Map.fetch!(
+            %{"google" => "Google", "openai" => "OpenAI", "openai-codex" => "OpenAI Codex"},
+            provider
           )
 
-        {:ok, present(socket, trace)}
-    end
+        {"#{label} · #{key.label}", key.id}
+      end
+
+    filters =
+      for {key, value} <-
+            Map.take(
+              params,
+              ~w(application_id q page filter previews focus request_id router_id first last)
+            ),
+          is_binary(value),
+          into: %{},
+          do: {key, value}
+
+    socket =
+      assign(socket,
+        turn_keys: turn_keys,
+        openai_ids:
+          for(key <- connections, key.provider_slug in ~w(openai openai-codex), do: key.id),
+        page_title: "Conversation timeline",
+        session_id: id,
+        directory: directory(filters),
+        investigation?: investigation?(filters),
+        investigation_params: filters,
+        heading: heading(scope, trace, params),
+        waiting: nil,
+        keys: keys,
+        voice_keys: for(k <- connections, k.provider_slug == "google", do: {k.label, k.id}),
+        voice_form: to_form(%{"model" => "gemini-3.8-live"}, as: :voice),
+        turn_open: false,
+        memory_models: [],
+        memory_form: nil,
+        memory_quote: nil,
+        memory_busy: false,
+        memory_error: nil,
+        voice_run: nil,
+        voice_result: nil,
+        voice_error: nil,
+        turn_form: nil,
+        changed: false,
+        running: false,
+        focus: if(params["focus"] == "interruptions", do: "interruptions"),
+        fork_at: nil,
+        fork_open: false,
+        result: nil,
+        form: to_form(%{"log_ids" => []}, as: :fork)
+      )
+
+    present(socket, trace)
   end
 
   defp investigation?(params),
@@ -256,9 +278,21 @@ defmodule DodoRouterWeb.ConversationLive do
     end
   end
 
+  def handle_info({:voice_changed, id}, %{assigns: %{session_id: id}} = socket) do
+    {:noreply, assign(socket, voice: voice(socket.assigns.router_ids, id))}
+  end
+
   def handle_info({:trace_events, id}, socket), do: changed(socket, id)
   def handle_info({:log_created, %{session_id: id}}, socket), do: changed(socket, id)
   def handle_info(_, socket), do: {:noreply, socket}
+
+  defp changed(%{assigns: %{session_id: id, waiting: params} = a} = socket, id)
+       when is_map(params) do
+    case Timeline.fetch(a.current_scope, id, router_ids: a.router_ids) do
+      {:ok, trace} -> {:noreply, ready(socket, params, trace)}
+      _ -> {:noreply, socket}
+    end
+  end
 
   defp changed(socket, id) do
     if id == socket.assigns.session_id,
@@ -544,6 +578,26 @@ defmodule DodoRouterWeb.ConversationLive do
   defp price(cost), do: format_usd(cost)
 
   @impl true
+  def render(%{waiting: params} = assigns) when is_map(params) do
+    ~H"""
+    <Layouts.app flash={@flash} current_scope={@current_scope}>
+      <.link navigate={@directory} class="text-primary">← Conversations</.link>
+      <section id="waiting-for-turn" class="mt-6 rounded-2xl border border-base-300 bg-base-100 p-8">
+        <h1 class="text-2xl font-semibold break-all">{@session_id}</h1>
+        <%= if @voice do %>
+          <p class="my-3 flex items-center gap-2">
+            <span class="size-2 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
+            Connected · {@voice.final_provider} / {@voice.final_model}
+          </p>
+          <p>The first saved turn or application event will appear here automatically.</p>
+        <% else %>
+          <p class="mt-3">Disconnected. No turns or events have been saved yet.</p>
+        <% end %>
+      </section>
+    </Layouts.app>
+    """
+  end
+
   def render(assigns) do
     selected = List.wrap(assigns.form[:log_ids].value)
     timings = for choice <- assigns.choices, choice.id in selected, do: choice.offset
@@ -571,6 +625,9 @@ defmodule DodoRouterWeb.ConversationLive do
           <div class="min-w-0">
             <h1 class="break-words text-2xl font-semibold tracking-tight">
               {@heading}
+              <span :if={@voice} id="voice-connected" class="badge badge-success">
+                Connected · {@voice.final_model}
+              </span>
             </h1>
             <p class="mt-1 text-sm text-base-content/60">
               <.local_time id="trace-start" datetime={@trace.started_at} format="datetime" />

@@ -71,7 +71,13 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
   test "relays audio and logs the serving model, session and usage after handshake fallback",
        ctx do
     add_step(ctx.router, ctx.key, "gpt-realtime-2.1")
+    Phoenix.PubSub.subscribe(DodoRouter.PubSub, DodoRouter.Activity.voice_topic(ctx.router.id))
     {:ok, client} = RealtimeConnection.connect(ctx.url, ctx.headers)
+    assert_receive {:voice_changed, "call-22"}, 1000
+
+    assert [%{session_id: "call-22", final_model: "gpt-realtime-2.1"}] =
+             DodoRouter.Activity.connected_voice([ctx.router.id])
+
     {:ok, client} = RealtimeConnection.send_frame(client, {:text, @audio_in})
 
     assert_receive {:dial, "model=gpt-realtime-mini", ["Bearer test-api-key"]}, 1_000
@@ -81,6 +87,8 @@ defmodule DodoRouterWeb.RealtimeIntegrationTest do
     assert [{:text, @audio_out}, {:text, @response_done}, {:close, 1000, _}] =
              receive_frames(client)
 
+    assert_receive {:voice_changed, "call-22"}, 1000
+    assert [] == DodoRouter.Activity.connected_voice([ctx.router.id])
     log = Repo.get_by!(RequestLog, router_id: ctx.router.id, session_id: "call-22")
     assert log.end_user_id == "listener"
 

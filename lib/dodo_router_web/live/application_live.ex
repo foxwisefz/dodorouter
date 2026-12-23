@@ -2,7 +2,8 @@ defmodule DodoRouterWeb.ApplicationLive do
   use DodoRouterWeb, :live_view
   alias DodoRouter.{Applications, Routers, Traces.Conversations}
 
-  alias DodoRouter.Applications.Investigation
+  alias DodoRouter.Activity
+  alias DodoRouter.Applications.{Flow, Heartbeat, Investigation}
   alias DodoRouterWeb.InvestigationComponents
 
   @impl true
@@ -51,8 +52,257 @@ defmodule DodoRouterWeb.ApplicationLive do
           socket
         end
 
-      {:ok, socket}
+      {:ok, watch(socket, apps)}
     end
+  end
+
+  defp watch(socket, apps) do
+    a = socket.assigns
+    home = a.live_action == :index and a.destination == %{}
+
+    if home or a.live_action in [:overview, :conversations] do
+      watched = if home, do: apps, else: [Map.take(a.app, [:id, :name])]
+
+      routes =
+        if home,
+          do: Heartbeat.routes(a.current_scope, Enum.map(apps, & &1.id)),
+          else: %{a.app.id => Enum.map(a.app.routers, &{&1.id, &1.name})}
+
+      ids = routes |> Map.values() |> List.flatten() |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+      if connected?(socket) do
+        for app <- watched,
+            do: Phoenix.PubSub.subscribe(DodoRouter.PubSub, Flow.app_topic(app.id))
+
+        for id <- ids do
+          Phoenix.PubSub.subscribe(DodoRouter.PubSub, Activity.voice_topic(id))
+
+          if home or a.live_action == :overview,
+            do: Phoenix.PubSub.subscribe(DodoRouter.PubSub, Flow.topic(id))
+        end
+
+        if home, do: Process.send_after(self(), :sample, 60_000)
+      end
+
+      socket
+      |> assign(
+        watched: watched,
+        monitored: ids,
+        route_names: routes,
+        painting: false,
+        recent: if(home, do: Heartbeat.recent(a.current_scope, ids), else: [])
+      )
+      |> stream_configure(:online,
+        dom_id: &("online-" <> Base.url_encode64(&1.session_id, padding: false))
+      )
+      |> paint()
+    else
+      socket
+    end
+  end
+
+  defp paint(socket) do
+    a = socket.assigns
+    socket = assign(socket, painting: false)
+
+    if a.live_action == :index do
+      current = Heartbeat.current(a.monitored)
+
+      cards =
+        a.watched
+        |> Enum.map(&Heartbeat.card(&1, Map.get(a.route_names, &1.id, []), current, a.recent))
+        |> Enum.sort_by(&{&1.voice == [] and &1.pending == [], -&1.count, &1.name})
+
+      socket
+      |> assign(
+        online_count: length(Heartbeat.sessions(current.voice)),
+        busy: length(current.pending)
+      )
+      |> stream(:apps, cards, reset: true)
+    else
+      current = Heartbeat.current(a.ids)
+      rows = Heartbeat.sessions(current.voice)
+
+      socket =
+        socket
+        |> assign(busy: length(current.pending))
+        |> stream(:running_calls, current.pending,
+          reset: true,
+          dom_id: &("busy-" <> &1.request_id)
+        )
+
+      socket
+      |> assign(online_count: length(rows), names: Map.new(a.route_names[a.app.id]))
+      |> stream(:online, rows, reset: true)
+    end
+  end
+
+  defp schedule(%{assigns: %{painting: true}} = socket), do: {:noreply, socket}
+
+  defp schedule(socket) do
+    Process.send_after(self(), :paint, 100)
+    {:noreply, assign(socket, painting: true)}
+  end
+
+  @impl true
+  def handle_info(:flow_membership_changed, socket),
+    do: {:noreply, redirect(socket, to: ~p"/applications")}
+
+  def handle_info({:voice_changed, _}, socket), do: schedule(assign(socket, reload_rows: true))
+  def handle_info({:flow_end, _, _}, socket), do: schedule(socket)
+  def handle_info({:flow, %{status: "event"}}, socket), do: {:noreply, socket}
+  def handle_info({:flow, %{status: "pending"}}, socket), do: schedule(socket)
+
+  def handle_info({:flow, _}, %{assigns: %{live_action: :overview}} = socket),
+    do: schedule(socket)
+
+  def handle_info({:flow, row}, socket) do
+    schedule(update(socket, :recent, &Heartbeat.record(&1, row)))
+  end
+
+  def handle_info(:sample, socket) do
+    Process.send_after(self(), :sample, 60_000)
+
+    {:noreply,
+     socket
+     |> assign(recent: Heartbeat.recent(socket.assigns.current_scope, socket.assigns.monitored))
+     |> paint()}
+  end
+
+  def handle_info(:paint, socket) do
+    a = socket.assigns
+    socket = paint(socket)
+
+    if a[:reload_rows] && a.live_action in [:overview, :conversations] && !a.incident do
+      overview = a.live_action == :overview
+      limit = if overview, do: 3, else: 20
+
+      rows =
+        Conversations.list(
+          a.current_scope,
+          a.ids,
+          a[:q] || "",
+          limit + 1,
+          ((a[:page] || 1) - 1) * limit,
+          a[:view] || "all"
+        )
+
+      {:noreply,
+       socket
+       |> assign(reload_rows: false, more: length(rows) > limit)
+       |> show_rows(a.current_scope, a.ids, Enum.take(rows, limit), overview || a.previews)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp voice_link(assigns) do
+    ~H"""
+    <.link
+      navigate={~p"/sessions/#{@row.session_id}/timeline?#{[application_id: @app.id]}"}
+      class="flex items-center gap-3 rounded-xl bg-emerald-500/10 p-3 hover:bg-emerald-500/15 transition-colors"
+    >
+      <.icon name="hero-microphone" class="size-5 shrink-0 text-emerald-600" />
+      <div class="min-w-0 flex-1">
+        <div class="truncate font-semibold">{@row[:session_name] || @row.session_id}</div>
+        <div class="text-xs text-base-content/70 break-all">
+          {@names[@row.router_id]} · {@row.final_provider} / {@row.final_model}
+        </div>
+      </div>
+      <div class="text-right text-xs">
+        <div class="font-medium text-emerald-700 dark:text-emerald-300">Connected</div>
+        <.local_time
+          id={"since-#{@app.id}-#{Base.url_encode64(@row.session_id, padding: false)}"}
+          datetime={@row.connected_at}
+          format="time"
+        />
+      </div>
+      <.icon name="hero-chevron-right" class="size-4 shrink-0" />
+    </.link>
+    """
+  end
+
+  defp heartbeat_card(assigns) do
+    ~H"""
+    <article id={@id} class="rounded-2xl border border-base-300 bg-base-100 shadow-sm p-5 space-y-4">
+      <div class="flex items-center justify-between gap-3">
+        <.link
+          navigate={~p"/applications/#{@item.id}"}
+          class="text-xl tracking-tight font-semibold hover:text-primary break-all"
+        >
+          {@item.name} <.icon name="hero-chevron-right" class="size-4" />
+        </.link>
+        <.link navigate={~p"/applications/#{@item.id}/flow"} class="btn btn-sm btn-ghost text-primary">
+          <.icon name="hero-signal" class="size-4" /> Live flow
+        </.link>
+      </div>
+      <div class="grid gap-4 sm:grid-cols-2 items-center">
+        <div>
+          <div class="flex gap-2 text-sm items-center font-medium">
+            <span class={[
+              "size-2 rounded-full",
+              if(@item.voice != [] or @item.pending != [],
+                do: "bg-emerald-500 motion-safe:animate-pulse",
+                else: "bg-base-content/25"
+              )
+            ]} />
+            {if @item.voice == [] and @item.pending == [],
+              do: "Quiet now",
+              else: "#{length(@item.voice)} connected · #{length(@item.pending)} in flight"}
+          </div>
+          <p :if={@item.latest} class="mt-1 text-sm text-base-content/65 break-all">
+            Last request · {@item.names[@item.latest.router_id]} · {@item.latest.model}
+            <.local_time id={"last-#{@item.id}"} datetime={@item.latest.at} format="time" />
+          </p>
+          <p :if={!@item.latest} class="mt-1 text-sm text-base-content/65">
+            {if map_size(@item.names) == 0,
+              do: "Add a route to start seeing traffic.",
+              else: "No completed requests in the last 30 minutes."}
+          </p>
+        </div>
+        <div>
+          <div
+            class="flex h-10 gap-1 items-end"
+            role="img"
+            aria-label="Completed requests per minute, newest on the right"
+          >
+            <div
+              :for={{bar, i} <- Enum.with_index(@item.bars)}
+              class={[
+                "flex-1 rounded-sm",
+                cond do
+                  bar.errors > 0 -> "bg-error"
+                  bar.count > 0 -> "bg-primary/75"
+                  true -> "bg-base-content/10"
+                end
+              ]}
+              style={"height: #{if bar.count==0, do: 4, else: max(12, round(100*bar.count/@item.peak))}%"}
+              title={"#{if i==29, do: "This minute", else: "#{29-i} min ago"} · #{bar.count} requests · #{bar.errors} failed"}
+            />
+          </div>
+          <div class="flex justify-between text-xs mt-2 text-base-content/65">
+            <span>30 min · {@item.count} requests</span>
+            <span :if={@item.errors > 0} class="text-error">
+              {@item.errors} of {@item.count} failed
+            </span>
+            <span>Now</span>
+          </div>
+        </div>
+      </div>
+      <.voice_link :for={row <- @item.voice} row={row} app={@item} names={@item.names} />
+      <.link
+        :for={row <- @item.pending}
+        class="flex items-center gap-2 text-sm hover:text-primary break-all"
+        navigate={
+          ~p"/applications/#{@item.id}/flow?#{if row[:session_id], do: [session_id: row.session_id], else: []}"
+        }
+      >
+        <span class="loading loading-dots loading-xs text-primary" /> {@item.names[row.router_id]} · {row.final_provider} / {row.final_model} · {row[
+          :session_id
+        ] || "In flight"}
+      </.link>
+    </article>
+    """
   end
 
   defp refresh_opportunities(socket) do
@@ -66,7 +316,9 @@ defmodule DodoRouterWeb.ApplicationLive do
           {:ok, report} -> {:ok, %{opportunity: report}}
           :error -> {:error, :unavailable}
         end
-      end, reset: true)
+      end,
+      reset: true
+    )
   end
 
   @impl true
@@ -421,34 +673,46 @@ defmodule DodoRouterWeb.ApplicationLive do
                 New application
               </.link>
             </div>
-            <p class="text-base-content/70">
-              {if @destination == %{},
-                do:
-                  "Group the routes behind a product to see its conversations, experiments and costs together.",
-                else: "Choose an application to continue."}
-            </p>
+            <div
+              :if={@destination == %{} and @app_count > 0}
+              id="heartbeat"
+              class="flex flex-wrap items-center gap-x-6 gap-y-2 text-lg tabular-nums"
+            >
+              <span class="font-semibold">
+                <.icon name="hero-microphone" class="size-5 text-emerald-600" /> {@online_count} connected
+              </span>
+              <span class="font-semibold">
+                <.icon name="hero-bolt" class="size-5 text-primary" /> {@busy} in flight
+              </span>
+              <span class="text-sm text-base-content/60">Live production activity</span>
+            </div>
+            <p :if={@destination != %{}}>Choose an application to continue.</p>
             <div :if={@app_count == 0} class="rounded-2xl bg-base-100 p-8">
               <h2 class="text-xl font-semibold">Start with a product you’re building</h2>
               <p class="mt-2 max-w-xl">
                 For a voice assistant, choose the routes that handle conversation, writing and narration. Keep using the same keys and endpoints.
               </p>
             </div>
-            <div id="applications" phx-update="stream" class="grid gap-4 sm:grid-cols-2">
-              <.link
-                :for={{id, item} <- @streams.apps}
-                id={id}
-                navigate={
-                  DodoRouterWeb.ApplicationPath.destination(
-                    item,
-                    @destination,
-                    @destination["destination"]
-                  )
-                }
-                class="card bg-base-100 border border-base-300 p-6 hover:border-primary flex-row items-center justify-between gap-4"
-              >
-                <span class="font-semibold text-lg break-all">{item.name}</span>
-                <.icon name="hero-arrow-right" class="size-5 shrink-0" />
-              </.link>
+            <div id="applications" phx-update="stream" class="grid gap-4">
+              <%= if @destination == %{} do %>
+                <.heartbeat_card :for={{id, item} <- @streams.apps} id={id} item={item} />
+              <% else %>
+                <.link
+                  :for={{id, item} <- @streams.apps}
+                  id={id}
+                  navigate={
+                    DodoRouterWeb.ApplicationPath.destination(
+                      item,
+                      @destination,
+                      @destination["destination"]
+                    )
+                  }
+                  class="card bg-base-100 border border-base-300 p-6 hover:border-primary flex-row items-center justify-between gap-4"
+                >
+                  <span class="font-semibold text-lg break-all">{item.name}</span>
+                  <.icon name="hero-arrow-right" class="size-5 shrink-0" />
+                </.link>
+              <% end %>
             </div>
           <% @live_action in [:new,:edit] -> %>
             <.link navigate={~p"/applications"} class="text-sm text-primary">← Applications</.link>
@@ -625,6 +889,35 @@ defmodule DodoRouterWeb.ApplicationLive do
                 Application keys
               </.link>
             </div>
+            <section
+              :if={@live_action in [:overview, :conversations]}
+              id="live-now"
+              class={["space-y-2 w-full", @online_count == 0 && "hidden"]}
+            >
+              <h2 class="font-semibold">Connected now · {@online_count}</h2>
+              <div id="voice-sessions" phx-update="stream" class="space-y-2">
+                <div :for={{id, row} <- @streams.online} id={id}>
+                  <.voice_link row={row} app={@app} names={@names} />
+                </div>
+              </div>
+            </section>
+            <div :if={@live_action == :overview} class={["space-y-2", @busy == 0 && "hidden"]}>
+              <h2 class="font-semibold">In flight · {@busy}</h2>
+              <div id="running-calls" phx-update="stream">
+                <.link
+                  :for={{dom, row} <- @streams.running_calls}
+                  id={dom}
+                  class="flex items-center gap-2 text-sm hover:text-primary break-all"
+                  navigate={
+                    ~p"/applications/#{@app.id}/flow?#{if row[:session_id], do: [session_id: row.session_id], else: []}"
+                  }
+                >
+                  <span class="loading loading-dots loading-xs text-primary" /> {@names[row.router_id]} · {row.final_provider} / {row.final_model} · {row[
+                    :session_id
+                  ] || "In flight"}
+                </.link>
+              </div>
+            </div>
             <div :if={@ids == []} class="bg-base-100 rounded-xl p-6 space-y-4">
               <h2 class="text-xl font-semibold">Connect your first route</h2>
               <.link navigate={~p"/applications/#{@app.id}/edit"} class="btn btn-primary">
@@ -775,7 +1068,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                   phx-update="stream"
                 >
                   <div id="app-empty" class="hidden only:block py-4">
-                    No matching conversations. Send a shared session ID to group related calls.
+                    No matching saved conversations. Send a shared session ID to group related calls.
                   </div>
                   <div
                     :for={{dom, c} <- @streams.conversations}
