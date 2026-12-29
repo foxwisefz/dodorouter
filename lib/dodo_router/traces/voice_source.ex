@@ -115,7 +115,10 @@ defmodule DodoRouter.Traces.VoiceSource do
          %{"bridge" => "gemini_live_to_gpt_live", "usage" => %{"boundary" => "socket_close"}} =
            body
        ),
-       do: is_nil(body["transcript"]) and body["timeline"] in [nil, []]
+       do:
+         is_nil(body["transcript"]) and
+           (body["timeline"] in [nil, []] or
+              match?([%{"type" => "turn_completed"}], body["timeline"]))
 
   defp close_record?(_), do: false
 
