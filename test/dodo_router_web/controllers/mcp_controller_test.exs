@@ -252,6 +252,38 @@ defmodule DodoRouterWeb.MCPControllerTest do
   end
 
   describe "tools/list" do
+    test "voice tools distinguish whole-session targets and expose the paid backend", %{
+      conn: conn,
+      token: token
+    } do
+      tools = json_response(rpc(conn, token, "tools/list"), 200)["result"]["tools"]
+      by_name = Map.new(tools, &{&1["name"], &1})
+      replay = by_name["replay_voice_session"]
+      props = replay["inputSchema"]["properties"]
+      assert props["gpt_live_backend"]["description"] =~ "separately billed"
+      assert props["tool_mode"]["default"] == "live"
+      assert props["mode"]["enum"] == ["historical", "counterfactual"]
+
+      refute Map.has_key?(
+               by_name["replay_voice_turn"]["inputSchema"]["properties"],
+               "gpt_live_backend"
+             )
+
+      assert by_name["get_log"]["description"] =~ "continuity.status"
+
+      %{"guide" => guide} =
+        call_tool(conn, token, "get_guide") |> json_response(200) |> tool_json()
+
+      for model <- ["gemini-live-duplex-1", "gpt-live-1.2"] do
+        assert replay["description"] =~ model
+        assert guide =~ model
+        assert by_name["replay_voice_turn"]["description"] =~ model
+      end
+
+      assert guide =~ "gpt_live_backend"
+      assert guide =~ "context_sent"
+    end
+
     test "lists every tool, marking the ones this token cannot use", %{
       conn: conn,
       user: user

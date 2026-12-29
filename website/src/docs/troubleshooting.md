@@ -213,6 +213,16 @@ different from the initial provider's rejection. A final `developer`-role error
 does not explain an earlier Responses `invalid_type` error. A fallback to a
 different API format may still be incompatible with native Responses items.
 
+## A voice reconnect lost context
+
+Check **Conversation** in the first log after the reconnect. The same session ID groups the calls even if the provider started fresh. For [transcript recovery](/docs/api/gemini-live/#keep-context-after-reconnecting), keep the latest usable checkpoint on your backend, enable transcription and reuse the same route, session ID and end-user identity. A rejected checkpoint can close the socket with code 1008. Check its one-hour expiry and omit any native handle when restoring it. Starting over without either loses earlier context.
+
+## A voice replay cannot start
+
+Use **Replay the whole conversation** or MCP `replay_voice_session` for Gemini Duplex and GPT-Live. Verify that the source has complete timed 16 kHz microphone clips for a single route and listener. Reply audio alone cannot reconstruct a missing microphone track. Enable [microphone recording](/docs/api/gemini-live/#save-audio-for-playback) before the next call.
+
+MCP defaults to live tools. Supply saved function declarations and an isolated handler, or use `"tool_mode":"disabled"` for a microphone-only run. GPT-Live tools also require an explicit `gpt_live_backend` on the experiment. The live route setting does not carry over. If a paid start timed out, check the replay ID before retrying.
+
 ## Gemini Live setup fails on an OpenAI step
 
 If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, check the selected provider key and model access in Logs.

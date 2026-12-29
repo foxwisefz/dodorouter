@@ -152,12 +152,20 @@ text `log_ids` to a `provider_key_id` and
 authorized. Compare latency and cost against the original, keeping in mind
 the non-streaming alternative. Default `mode: "independent"` preserves recorded history and start offsets within 20 seconds. Use `mode: "stateful"` only for consecutive plain text turns. Each history must extend the preceding one with its exact assistant reply and one new user message. The candidate reply replaces the recorded one going forward. Turns run sequentially, skipping the rest after failure or the 45-second deadline. User inputs remain fixed. Give the experiment a short `name` (120 bytes maximum). Use `get_experiment` with `id` set to the returned `experiment_id` to check results without paying again. `list_experiments` supports offset and limit. Use application-side replay to test application policy or simulate listener reactions.
 
-### Replay a Gemini Live question
+### Replay a voice conversation or one Gemini Live question
 
 For a completed continuous voice replay, use `voice-replay-<replay_id>` as the session ID for `get_session_timeline`. The replay request starts at zero in a standalone session. Microphone clips retain their durations. `get_interruption_history` includes each `interrupted` marker. Inspect related `tool_cancelled` events on the full timeline. They do not add a second interruption. Simulated playback does not establish device playback.
 
 
 **Voice reconnection evidence.** Call `get_log` with body access and inspect `response_body.continuity` for `status` and optional `turns`. A native reconnect (`native_resumed`) confirms reattachment. A transcript restore (`context_sent`) means Dodo sent earlier context to a fresh connection. Neither proves the model recalled a particular fact. An absent field is unknown. A client can explicitly opt into [encrypted transcript checkpoints or Google resumption](https://www.dodorouter.com/docs/api/gemini-live/#keep-context-after-reconnecting). Never request or share the token through MCP.
+
+For a paid microphone-only trial call `replay_voice_session` with the following arguments after confirming permission. Replace the two placeholders with a session containing timed 16 kHz microphone clips and an OpenAI project connection with Live access.
+
+```json
+{"session_id":"<session>","provider_key_id":"<connection UUID>","model":"gpt-live-1.2","tool_mode":"disabled"}
+```
+
+For Google Duplex choose a Google connection and `gemini-live-duplex-1`. Poll `get_voice_replay` with the returned `replay_id`. Use a whole session for both targets, even when the source contains just one question.
 
 **Full-duplex session replay.** Choose Google `gemini-live-duplex-1` or OpenAI `gpt-live-1.2` in `replay_voice_session` or Elixir `run_session`. Historical and counterfactual modes use the same continuous adapters as live calls. To enable GPT-Live functions supply `"gpt_live_backend": "gpt-6-luna"` explicitly. Delegation is billed separately. Production settings are never inherited. For a control use `tool_mode: "disabled"` through MCP. Use `system_prompt` for instructions and omit `voice`, `thinking_level` and `setup` on these two models. They bill connected time, including silence and tool waits. Digital silence does not count as an answer. Turn ends are inferred after 900 ms. Overlap alone does not cancel tools or establish an interruption. Usage is a final session snapshot when available. Missing prices mean unknown cost. Single-turn replay uses the turn-based models only.
 
@@ -294,7 +302,7 @@ Find `first_reply_audio`, then look back for `text_forwarded`. The latter gives
 you the forwarded text and its source. Subtract the two `offset_ms` values
 (audio minus text) for the interval in milliseconds. Each event’s `at` is UTC.
 `input_transcript` and `output_transcript` mark receipt of transcript text,
-and `turn_completed` marks the end of the turn. Use these times to describe
+and `turn_completed` marks a log boundary. On GPT-Live check `response_body.usage.boundary` and on Gemini Duplex check `response_body.usageMetadata.boundary`. A pause is inferred. A `socket_close` record with only usage and a completion marker counts toward billing, without another spoken turn. Use these times to describe
 what the router observed. They cannot establish when a person spoke or why
 the model chose to answer. Check `truncation_flags` for `timeline_truncated`
 before saying a message was absent. Older logs can contain speech transcripts
@@ -313,7 +321,7 @@ assigning blame. Local send completion cannot establish client receipt.
 
 GPT-Live 1.2 is available through the Gemini Live audio bridge. Select `gpt-live-1.2` on an OpenAI connection with Live access. Verify Codex entitlement separately. Functions require an explicit **GPT-Live tool backend** in Edit route and incur separate Responses charges. In `get_log` check `response_body.bridge: gemini_live_to_gpt_live` and `usage`. Sum incremental seconds across the session, including the close record. A gap of 900 ms in nonzero PCM and captions is an inferred boundary. Silent PCM keeps streaming. Do not count it as proof of an interruption, a finished task or playback. Backend token counts are separate and combined cost can be unknown. Use continuous replay for GPT-Live. Single-turn replay and the native Realtime endpoint exclude GPT-Live.
 
- For live Realtime calls, an OpenAI API key or an eligible Codex OAuth connection can serve `gpt-realtime-2.1`. Use provider `openai` in `list_logs` for either connection. Codex plan cost is recorded as zero. Compare `list_cost_usd` when available. If OpenAI rejects a connection, check Realtime access for that account.
+For live Realtime calls, an OpenAI API key or an eligible Codex OAuth connection can serve `gpt-realtime-2.1`. Use provider `openai` in `list_logs` for either connection. Codex plan cost is recorded as zero. Compare `list_cost_usd` when available. If OpenAI rejects a connection, check Realtime access for that account.
 
 A [Gemini Live client](https://www.dodorouter.com/docs/api/gemini-live/#switch-to-openai-realtime) can use an OpenAI Realtime step first on the router. Reconnect without a checkpoint. In `list_logs`, use provider `openai`. With body access, `get_log` reports `response_body.bridge` as `gemini_live_to_openai`, the client’s `request_body.setup`, the translated timeline and OpenAI `response_body.usage` across tool rounds. Count usage once. The Gemini-compatible totals describe the same tokens. Frame timing describes translated messages.
 

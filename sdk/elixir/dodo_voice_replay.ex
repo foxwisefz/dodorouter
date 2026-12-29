@@ -21,6 +21,10 @@ defmodule DodoVoiceReplay do
   Replay the whole session with a fresh provider history and live tools.
   Pass session_id, provider_key_id and model as string keys. Use a separate
   handler closure for each candidate to isolate application state.
+  This helper requests live tools. For gpt-live-1.2 supply "gpt_live_backend"
+  explicitly for separately billed delegation. For gemini-live-duplex-1 and
+  gpt-live-1.2 omit voice, thinking_level and setup. For a microphone-only
+  control, call replay_voice_session directly with tool_mode disabled.
 
   With listener.playback_source set to application, pass playback_pid: pid
   to receive {:dodo_playback_window, window} once per open step. Use an

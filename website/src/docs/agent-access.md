@@ -203,7 +203,7 @@ Use `offset` and `limit` for event lists. The default is 50 and the maximum is 1
 
 To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
 
-### Replay a Gemini Live question
+### Replay a voice conversation or one Gemini Live question
 
 [Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
 
@@ -211,6 +211,16 @@ For a completed continuous voice replay, use `voice-replay-<replay_id>` as the s
 
 
 **Voice reconnection evidence.** Call `get_log` with body access and inspect `response_body.continuity` for `status` and optional `turns`. A native reconnect (`native_resumed`) confirms reattachment. A transcript restore (`context_sent`) means Dodo sent earlier context to a fresh connection. Neither proves the model recalled a particular fact. An absent field is unknown. A client can explicitly opt into [encrypted transcript checkpoints or Google resumption](https://www.dodorouter.com/docs/api/gemini-live/#keep-context-after-reconnecting). Never request or share the token through MCP.
+
+For a paid microphone-only trial call `replay_voice_session` with the following arguments after confirming permission. Replace the two placeholders with a session containing timed 16 kHz microphone clips and an OpenAI project connection with Live access.
+
+```json
+{"session_id":"<session>","provider_key_id":"<connection UUID>","model":"gpt-live-1.2","tool_mode":"disabled"}
+```
+
+For Google Duplex choose a Google connection and `gemini-live-duplex-1`. Poll `get_voice_replay` with the returned `replay_id`. Use a whole session for both targets, even when the source contains just one question.
+
+When investigating the original call, inspect `get_log` for `response_body.usage.boundary` on GPT-Live or `response_body.usageMetadata.boundary` on Gemini Duplex. A `socket_close` log with only usage and a `turn_completed` marker is an accounting entry. Exclude it from spoken turn counts.
 
 **Full-duplex session replay.** Choose Google `gemini-live-duplex-1` or OpenAI `gpt-live-1.2` in `replay_voice_session` or Elixir `run_session`. Historical and counterfactual modes use the same continuous adapters as live calls. To enable GPT-Live functions supply `"gpt_live_backend": "gpt-6-luna"` explicitly. Delegation is billed separately. Production settings are never inherited. For a control use `tool_mode: "disabled"` through MCP. Use `system_prompt` for instructions and omit `voice`, `thinking_level` and `setup` on these two models. They bill connected time, including silence and tool waits. Digital silence does not count as an answer. Turn ends are inferred after 900 ms. Overlap alone does not cancel tools or establish an interruption. Usage is a final session snapshot when available. Missing prices mean unknown cost. Single-turn replay uses the turn-based models only.
 

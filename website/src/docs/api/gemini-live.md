@@ -82,7 +82,7 @@ DodoRouter waits for OpenAI to accept the session before returning `setupComplet
 - Match function responses by ID. The bridge accepts microphone audio while tools run. It waits for final results from the batch before continuing. `WHEN_IDLE` waits for model generation, without visibility into device playback. A fully `SILENT` batch ends the turn without requesting speech. Intermediate `willContinue` updates leave the call pending until its final result. Late cancelled results are ignored.
 - Output transcripts stream with audio. Request `inputAudioTranscription: {}` to enable [OpenAI input transcription](https://developers.openai.com/api/docs/guides/realtime-transcription), which can finish late and incur separate charges. Turn cost uses available Realtime response usage and catalog pricing. Check `response_body.usage` for OpenAI counts across tool rounds and `usageMetadata` for Gemini-compatible totals.
 
-**Limits.** Google-specific thinking, generation controls, speech sensitivity, context compression and checkpoint creation do not transfer. Built-in Google tools, remote tool servers, video and manual detection combined with `NO_INTERRUPTION` are unsupported. Function calls are delivered after OpenAI finishes the response. Device playback progress is unknown, so interrupted history can include audio the listener missed.
+**Limits.** Google-specific thinking, generation controls, speech sensitivity, context compression and native Google resumption do not transfer. [Dodo transcript checkpoints](#restore-recent-transcript-context-on-any-model) work across providers. Built-in Google tools, remote tool servers, video and manual detection combined with `NO_INTERRUPTION` are unsupported. Function calls are delivered after OpenAI finishes the response. Device playback progress is unknown, so interrupted history can include audio the listener missed.
 
 An empty `sessionResumption` is accepted. A valid Google checkpoint still targets its original configured Google key and model. Omit the handle to start on GPT. If resumption fails with a top-level error, clear the handle and reconnect with the context you want to restore. Reusing a session ID groups logs only.
 
@@ -158,7 +158,7 @@ The router owner can listen in the **Conversations** timeline or the individual 
 
 New turns retain selected setup fields for replay alongside system instructions and tools. These include generation and thinking settings, prebuilt voice and language, activity detection, transcription, proactivity and context window compression. The additional settings have a 64 KiB budget. Check for `gemini_settings_truncated` before assuming every option was captured. Earlier recordings can lack these settings.
 
-DodoRouter groups audio between Gemini’s `turnComplete` events. Input includes silence and background sound sent in `realtimeInput.audio` or `mediaChunks`. Output includes audio received even if the client interrupted playback. Clips may not line up exactly with speech. Disconnecting before the turn completes discards its pending audio.
+DodoRouter groups audio by turn. Gemini Duplex and GPT-Live use inferred pauses and socket closure as boundaries. Input includes silence and background sound sent in `realtimeInput.audio` or `mediaChunks`. Output includes audio received even if the client interrupted playback. Clips may not line up exactly with speech. On native turn-based Gemini, disconnecting before completion can discard pending audio. To compare providers, capture timed 16 kHz microphone input throughout the conversation and use [whole-session replay](/docs/conversation-replay/#continuous-replay-with-live-tools).
 
 Capture supports mono 16-bit little-endian PCM with a declared sample rate of 8–48 kHz (for example, `audio/pcm;rate=16000`). Limits are 2 MiB or 4,096 chunks per side per turn and 32 MiB across both sides per connection. If a limit is reached, the rate changes or a chunk cannot be decoded, the stream continues. The dashboard marks affected recordings as partial or unavailable.
 
@@ -202,7 +202,7 @@ Open **Conversations** and select the conversation to see when events occurred a
 | `tool_call` | Gemini requested a function. Inspect its name, arguments and call ID when supplied. |
 | `tool_response` | The client sent a function result. Match it to the call by ID when available. |
 | `tool_call_cancellation` | Gemini cancelled the call with this ID. |
-| `turn_completed` | The router observed Gemini’s `turnComplete` signal. |
+| `turn_completed` | Dodo closed a log entry. On native Gemini this follows `turnComplete`. On GPT-Live check `usage.boundary`, and on Duplex check `usageMetadata.boundary`. A pause is inferred. A billing-only `socket_close` entry can have this marker without any speech. |
 
 To measure how long before the reply the client sent text, subtract the forwarded event’s `offset_ms` from the first audio event’s `offset_ms` in the same turn. Events observed in the same frame can share a timestamp. The router can measure when it received a reply. Microphone capture, client playback and the model’s decision to answer happen outside its view.
 
