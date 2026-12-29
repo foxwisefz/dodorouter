@@ -18,7 +18,7 @@ defmodule DodoRouterWeb.RouterLiveTest do
       DodoRouter.Repo.insert!(%RoutingStep{
         router_id: router.id,
         provider: "openai-codex",
-        model: "gpt-live-1.2",
+        model: "gpt-live-unknown",
         position: 0
       })
 
@@ -26,11 +26,24 @@ defmodule DodoRouterWeb.RouterLiveTest do
     assert has_element?(view, "#unsupported-live-#{step.id}", "gpt-realtime-2.1")
 
     for provider <- ["openai", "openai-codex"] do
-      cs = RoutingStep.changeset(%RoutingStep{}, %{provider: provider, model: "gpt-live-1.2"})
+      assert RoutingStep.changeset(%RoutingStep{}, %{provider: provider, model: "gpt-live-1.2"}).valid?
+
+      cs = RoutingStep.changeset(%RoutingStep{}, %{provider: provider, model: "gpt-live-unknown"})
       assert {"GPT-Live" <> _, _} = cs.errors[:model]
     end
 
     assert RoutingStep.changeset(step, %{model: "gpt-realtime-2.1"}).valid?
+  end
+
+  test "the owner can explicitly enable and disable GPT-Live tools", %{conn: conn, user: user} do
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    for {value, stored} <- [{"gpt-6-luna", "gpt-6-luna"}, {"", nil}] do
+      {:ok, view, _} = live(conn, ~p"/routers/#{router}/edit")
+      assert has_element?(view, "#router-form", "GPT-Live tool backend")
+      view |> form("#router-form", router: %{gpt_live_backend: value}) |> render_submit()
+      assert DodoRouter.Routers.get_router!(user, router.id).gpt_live_backend == stored
+    end
   end
 
   describe "Index" do

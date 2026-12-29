@@ -27,6 +27,8 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       start_supervised!({Bandit, plug: provider, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    Application.put_env(:dodo_router, :gpt_live_url, "ws://127.0.0.1:#{port}/v1/live/sessions")
+    on_exit(fn -> Application.delete_env(:dodo_router, :gpt_live_url) end)
     old_openai = Application.fetch_env(:dodo_router, :openai_realtime_url)
     Application.put_env(:dodo_router, :openai_realtime_url, "ws://127.0.0.1:#{port}/v1/realtime")
 
@@ -730,6 +732,158 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert detail.response_body["stream_timing"]["frames"] != []
     assert detail.response_body["bridge"] == "gemini_live_to_openai"
     RealtimeConnection.close(client)
+  end
+
+  test "Gemini client reaches GPT-Live over the sessions protocol with audio, functions and accounting",
+       ctx do
+    {:ok, _} = Routers.update_router(ctx.router, %{gpt_live_backend: "gpt-6-luna"})
+    add_step(ctx, "gpt-live-1.2", "live-secret", "openai")
+    assert [] == DodoRouter.Proxy.Realtime.steps(ctx.router, :openai)
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, client} =
+      RealtimeConnection.connect(ctx.url, [
+        {"x-goog-api-key", ctx.router_key},
+        {"x-session-id", "bedtime"}
+      ])
+
+    client =
+      send_json(client, %{
+        "setup" => %{
+          "model" => "models/gemini-4-live",
+          "systemInstruction" => %{"parts" => [%{"text" => "Read stories"}]},
+          "tools" => [%{"functionDeclarations" => [%{"name" => "tell_story"}]}]
+        }
+      })
+
+    assert_receive {:dial, "/v1/live/sessions", "", headers}, 2000
+    assert {"authorization", "Bearer live-secret"} in headers
+    refute inspect(headers) =~ ctx.router_key
+    assert_receive {:upstream_frame, pid, :text, start}, 2000
+
+    assert %{
+             "type" => "session.start",
+             "session" => %{
+               "model" => "gpt-live-1.2",
+               "instructions" => "Read stories",
+               "audio" => %{"format" => %{"rate" => 24000}},
+               "delegation" => %{
+                 "responses" => %{"model" => "gpt-6-luna", "tools" => [%{"name" => "tell_story"}]}
+               }
+             }
+           } = Jason.decode!(start)
+
+    reply(pid, %{"type" => "session.started"})
+    {client, [_]} = receive_frames(client, :setup)
+    client = send_json(client, Jason.decode!(@input))
+    assert_receive {:upstream_frame, ^pid, :text, audio}, 2000
+    assert %{"type" => "session.input_audio.append", "audio" => pcm} = Jason.decode!(audio)
+    assert byte_size(Base.decode64!(pcm)) > 0
+    reply(pid, %{"type" => "session.input_transcript.delta", "delta" => "A story please"})
+
+    reply(pid, %{
+      "type" => "response.event",
+      "delegation_id" => "d1",
+      "event" => %{
+        "type" => "response.output_item.done",
+        "item" => %{
+          "type" => "function_call",
+          "call_id" => "c1",
+          "name" => "tell_story",
+          "arguments" => ~s({"hero":"cat"})
+        }
+      }
+    })
+
+    {client, [input, tool]} = read_json(client, "functionCalls")
+    assert input["serverContent"]["inputTranscription"]["text"] == "A story please"
+
+    assert [%{"name" => "tell_story", "id" => "c1", "args" => %{"hero" => "cat"}}] =
+             tool["toolCall"]["functionCalls"]
+
+    client =
+      send_json(client, %{
+        "toolResponse" => %{
+          "functionResponses" => [
+            %{"id" => "c1", "name" => "tell_story", "response" => %{"result" => "cat"}}
+          ]
+        }
+      })
+
+    assert_receive {:upstream_frame, ^pid, :text, result}, 2000
+
+    assert %{"type" => "response.item.create", "item" => %{"call_id" => "c1", "output" => output}} =
+             Jason.decode!(result)
+
+    assert Jason.decode!(output) == %{"result" => "cat"}
+    assert_receive {:upstream_frame, ^pid, :text, resume}, 2000
+    assert Jason.decode!(resume)["type"] == "response.create"
+    reply(pid, %{"type" => "session.output_audio.delta", "delta" => "AwQFBg=="})
+    reply(pid, %{"type" => "session.output_transcript.delta", "delta" => "Once upon a time"})
+    reply(pid, %{"type" => "session.usage.updated", "usage" => %{"seconds" => 4}})
+    {client, [audio, caption, done]} = read_json(client, "turnComplete")
+    assert audio == Jason.decode!(@output)
+    assert caption["serverContent"]["outputTranscription"]["text"] == "Once upon a time"
+    assert done["serverContent"]["turnComplete"]
+    refute Map.has_key?(done, "_openai_usage")
+    assert_receive {:log_created, log}, 2000
+    assert log.final_model == "gpt-live-1.2"
+    assert log.session_id == "bedtime"
+    assert "tell_story" in log.tools_invoked
+    assert Jason.decode!(log.response_body)["usage"]["seconds"] == 4
+    RealtimeConnection.close(client)
+    assert_receive {:upstream_frame, ^pid, :text, close}, 2000
+    assert Jason.decode!(close)["type"] == "session.close"
+    reply(pid, %{"type" => "session.closed", "usage" => %{"seconds" => 5}})
+    assert_receive {:log_created, final}, 2000
+    assert Jason.decode!(final.response_body)["usage"]["seconds"] == 1
+  end
+
+  test "GPT-Live rejects tools without an explicit route backend before dialing", ctx do
+    add_step(ctx, "gpt-live-1.2", "live-secret", "openai")
+    {:ok, client} = RealtimeConnection.connect(ctx.url, [{"x-goog-api-key", ctx.router_key}])
+
+    client =
+      send_json(client, %{
+        "setup" => %{
+          "tools" => [%{"functionDeclarations" => [%{"name" => "search"}]}],
+          "gpt_live_backend" => "client-injected"
+        }
+      })
+
+    {_, [{:close, 1008, reason}]} = receive_frames(client, :close)
+    assert reason =~ "backend"
+    refute_received {:dial, _, _, _}
+  end
+
+  test "GPT-Live audio without tools uses the selected Codex bearer and no Responses backend",
+       ctx do
+    secret =
+      DodoRouter.OpenAICodexOAuth.encode_credentials(%{
+        "access_token" => "live-access",
+        "refresh_token" => "private-refresh"
+      })
+
+    add_step(ctx, "gpt-live-1.2", secret, "openai-codex")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+    {:ok, client} = RealtimeConnection.connect(ctx.url, [{"x-goog-api-key", ctx.router_key}])
+    client = send_json(client, %{"setup" => %{}})
+    assert_receive {:dial, "/v1/live/sessions", "", headers}, 2000
+    assert {"authorization", "Bearer live-access"} in headers
+    refute inspect(headers) =~ "private-refresh"
+    assert_receive {:upstream_frame, pid, :text, start}, 2000
+    assert Jason.decode!(start)["session"]["delegation"] == %{"type" => "client"}
+    reply(pid, %{"type" => "session.started"})
+    {client, [_]} = receive_frames(client, :setup)
+    reply(pid, %{"type" => "session.output_audio.delta", "delta" => "AwQFBg=="})
+    reply(pid, %{"type" => "session.usage.updated", "usage" => %{"seconds" => 60}})
+    {client, [_audio, _done]} = read_json(client, "turnComplete")
+    assert_receive {:log_created, log}, 2000
+    assert Decimal.equal?(log.list_cost_usd, Decimal.new("0.05"))
+    assert Jason.decode!(log.response_body)["usage"]["boundary"] == "output_gap"
+    RealtimeConnection.close(client)
+    assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+    reply(pid, %{"type" => "session.closed", "usage" => %{"seconds" => 60}})
   end
 
   test "Codex OAuth serves gpt-realtime-2.1 on a Gemini WebSocket using only its access bearer",

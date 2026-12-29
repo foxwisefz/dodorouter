@@ -2,7 +2,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
+  alias DodoRouter.Proxy.{
+    GPTLive,
+    GeminiAudio,
+    GeminiLiveTimeline,
+    RealtimeConnection,
+    VoiceTranscript
+  }
+
   alias DodoRouterWeb.{GeminiLiveResumption, GeminiStreamTiming, RealtimeRelay}
   alias DodoRouterWeb.LiveBridgeSocket
   require Logger
@@ -86,6 +93,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           RealtimeRelay.relay(frames, state, &on_data/2)
       end
     else
+      {:error, :backend_required} ->
+        {:stop, :normal,
+         {1008, "Set a GPT-Live tool backend in Edit route or omit function declarations."}, nil}
+
       {:error, :unsupported_setup} ->
         {:stop, :normal, {1008, "Unsupported Gemini Live setup for OpenAI Realtime."}, nil}
 
@@ -188,6 +199,18 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(_message, nil), do: {:ok, nil}
   def handle_info(_message, %{connect: _} = state), do: {:ok, state}
   def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
+
+  def handle_info(
+        {:timeout, ref, :gpt_live_gap},
+        %{target: %{bridge: %GPTLive{timer: ref} = live}} = state
+      ) do
+    state = GeminiStreamTiming.begin_batch(state)
+    {live, frame} = GPTLive.boundary(live, "output_gap")
+    {:emit, frames, state} = emit([frame], put_in(state.target.bridge, live))
+    GeminiStreamTiming.dispatch({:push, frames, state})
+  end
+
+  def handle_info({:timeout, _, :gpt_live_gap}, state), do: {:ok, state}
 
   def handle_info(message, %{timing: _} = state) do
     RealtimeRelay.handle_info(message, GeminiStreamTiming.begin_batch(state), &on_data/2)
@@ -406,6 +429,25 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp normalize_keys(value), do: value
 
   @impl true
+  def terminate(reason, %{target: %{bridge: %GPTLive{}}} = state) do
+    state = GeminiStreamTiming.flush(state)
+    live = LiveBridgeSocket.finalize(state.upstream, state.target.bridge)
+
+    if state[:request_id] || live.seconds > live.reported || map_size(live.tokens) > 0 do
+      {_, frame} = GPTLive.boundary(live, "socket_close")
+      # This is a log boundary only. Do not report a dispatch to a closed client.
+      observe_turn(
+        frame,
+        Map.delete(state, :timing),
+        GeminiLiveTimeline.clock(),
+        0,
+        frame["_openai_usage"]
+      )
+    end
+
+    RealtimeRelay.terminate(reason, state)
+  end
+
   def terminate(reason, state),
     do: RealtimeRelay.terminate(reason, GeminiStreamTiming.flush(state))
 end

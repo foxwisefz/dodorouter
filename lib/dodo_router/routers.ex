@@ -225,7 +225,10 @@ defmodule DodoRouter.Routers do
 
     if router.id do
       changeset
-      |> Ecto.Changeset.cast(attrs, [:speech_provider_key_id])
+      |> Ecto.Changeset.cast(attrs, [:speech_provider_key_id, :gpt_live_backend])
+      |> Ecto.Changeset.validate_format(
+        :gpt_live_backend,
+        ~r/\A[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}\z/, message: "Enter an OpenAI Responses model ID.")
       |> Ecto.Changeset.validate_change(:speech_provider_key_id, fn field, key_id ->
         if is_nil(key_id) or
              Repo.exists?(

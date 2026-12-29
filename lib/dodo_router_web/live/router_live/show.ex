@@ -870,6 +870,18 @@ defmodule DodoRouterWeb.RouterLive.Show do
                     >
                       {warning}
                     </p>
+                    <p
+                      :if={
+                        step.model == "gpt-live-1.2" and step.provider in ["openai", "openai-codex"]
+                      }
+                      class="alert alert-info mt-2 text-sm"
+                    >
+                      Use the Gemini Live audio endpoint. GPT-Live bills by session time and tool delegation may cost extra. Turn boundaries are estimated. Tool backend · {@router.gpt_live_backend ||
+                        "Off — choose Edit to enable tools."}
+                      <span :if={step.provider == "openai-codex"}>
+                        Codex access is unverified. Test in Playground first.
+                      </span>
+                    </p>
                     <.step_traffic_indicator
                       :if={is_nil(@draft)}
                       step={step}

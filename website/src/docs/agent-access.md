@@ -8,6 +8,8 @@ order: 17
 
 # Agent access over MCP
 
+For GPT-Live 1.2, inspect `get_log` with body access. The `gemini_live_to_gpt_live` bridge reports incremental seconds, inferred boundaries and delegated token counts in `response_body.usage`. See [GPT-Live](/docs/api/gemini-live/#switch-to-gpt-live-1-2).
+
 The dashboard groups automated reviews, blind comparisons and replays under **Experiments**. The API keeps its existing tool names. Create custom stage definitions through MCP and open the returned private review URL. [Compare experiences](/docs/pipeline-experiments/) covers both dashboard and agent workflows.
 
 Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up a session's spend or benchmark a candidate model on your traffic. The server is at `/mcp` on your DodoRouter instance. Sign in with OAuth and choose the permissions the agent can use. To send the coding client's own model calls through DodoRouter, configure its proxy connection separately. [Coding client integrations](/docs/integrations/).

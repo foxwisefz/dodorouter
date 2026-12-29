@@ -561,7 +561,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
     target = selected_target(socket.assigns.targets, form[:provider_key_id].value)
     key = target && target.provider_key
     facts = Playground.model_facts(key, model)
-    protocol = key && Realtime.protocol(key.provider_slug, model)
+    protocol = key && Realtime.playground_protocol(key.provider_slug, model)
     audio = Audio.capabilities(target, model, facts)
     socket = assign(socket, facts: facts, voice_protocol: protocol, chat_audio: audio)
 
@@ -587,10 +587,24 @@ defmodule DodoRouterWeb.PlaygroundLive do
         # the catalog's label and price when it does have a matching entry.
         examples =
           case target.provider_key.provider_slug do
-            "openai" -> [{"gpt-realtime-2.1", "Live voice"}, {"gpt-audio-1.5", "Chat audio"}]
-            "openai-codex" -> [{"gpt-realtime-2.1", "Live voice"}]
-            "google" -> [{"gemini-4-live", "Live voice"}, {"gemini-3.8-live", "Live voice"}]
-            _ -> []
+            "openai" ->
+              [
+                {"gpt-live-1.2", "Full-duplex voice"},
+                {"gpt-realtime-2.1", "Live voice"},
+                {"gpt-audio-1.5", "Chat audio"}
+              ]
+
+            "openai-codex" ->
+              [
+                {"gpt-realtime-2.1", "Live voice"},
+                {"gpt-live-1.2", "Full-duplex voice · access unverified"}
+              ]
+
+            "google" ->
+              [{"gemini-4-live", "Live voice"}, {"gemini-3.8-live", "Live voice"}]
+
+            _ ->
+              []
           end
 
         audio =
@@ -1208,6 +1222,9 @@ defmodule DodoRouterWeb.PlaygroundLive do
           <p class="break-all font-mono text-xs text-base-content/60">{@model}</p>
         </div>
       </div>
+      <p :if={@model == "gpt-live-1.2"} class="text-sm">
+        OpenAI charges for connected time, including silence. Disconnect when finished. Turn boundaries are inferred from output pauses.
+      </p>
       <div :if={@protocol == :gemini}>
         <.input
           type="select"
@@ -1220,7 +1237,7 @@ defmodule DodoRouterWeb.PlaygroundLive do
           options={[
             {"Off", "off"},
             {"Microphone only", "input"},
-            {"Gemini only", "output"},
+            {if(@model == "gpt-live-1.2", do: "GPT-Live only", else: "Gemini only"), "output"},
             {"Both", "both"}
           ]}
         />

@@ -9,7 +9,7 @@ order: 8.25
 
 Use `wss://api.dodorouter.com/r/{router_slug}/v1/realtime` for a server-to-server speech conversation. Add a routing step, select an OpenAI API key or a Codex OAuth connection with Realtime access, and set the model to `gpt-realtime-2.1`. If the model is missing from the picker, enter it under **Custom…**. Send the router API key in the WebSocket handshake. The router selects the upstream model even if the SDK adds a `model` query parameter. [Router authentication](/docs/api/#base-url-authentication) · [OpenAI model reference](https://developers.openai.com/api/docs/models/gpt-realtime-2.1).
 
-DodoRouter does not serve GPT-Live-1.2. It requires [OpenAI’s separate GPT-Live session protocol](https://developers.openai.com/api/docs/guides/voice-websockets) at `/v1/live/sessions`. The Gemini Live bridge also requires an OpenAI Realtime model when using an OpenAI connection.
+For GPT-Live-1.2 use the [Gemini Live audio bridge](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Dodo speaks the separate Live sessions protocol upstream. The native Realtime endpoint skips GPT-Live steps.
 
 Already using a Gemini Live client? [Connect it to OpenAI Realtime](/docs/api/gemini-live/#switch-to-openai-realtime) through its existing Gemini WebSocket URL.
 

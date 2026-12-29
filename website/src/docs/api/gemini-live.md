@@ -9,6 +9,16 @@ order: 8.3
 
 Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Primary model and fallbacks**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
 
+## Switch to GPT-Live 1.2
+
+Keep your Gemini WebSocket URL, authentication, session ID and audio capture preferences. In **Routing** choose an OpenAI project connection with Live access and enter `gpt-live-1.2`. Review the change and reconnect. Codex OAuth can attempt the same handshake, but access is unverified. Test the model in **Playground** before changing production. OpenAI bills audio by connected time, including silence, at [the Live session rate](https://developers.openai.com/api/docs/models/gpt-live-1.2).
+
+For functions, first open **Edit → GPT-Live tool backend** on the route. Enter a Responses model ID such as `gpt-6-luna` and save. OpenAI bills delegated work separately on the same connection. No backend is selected automatically. Without one, a setup requesting function calls closes with 1008 before dialing GPT-Live. Audio alone requires no backend. Dodo passes your instructions and function schemas to the delegated backend, returns Gemini `toolCall` messages and matches each `toolResponse` by ID. Your application authorizes and executes the functions. Stopping speech does not cancel delegated work.
+
+Stream continuous mono PCM16 at 16 or 24 kHz, including silence. Output uses Marin at 24 kHz. Dodo maps transcript deltas and treats text messages as context, without forcing speech. Keep context appends under 500 tokens. GPT-Live controls speech timing. Manual turn triggers, Gemini VAD settings, provider resumption, video and native OpenAI Live clients are unsupported.
+
+[GPT-Live has no per-response end signal](https://developers.openai.com/api/docs/guides/live-migration). Dodo sends a compatibility `turnComplete` after 900 ms without output audio or captions. A long pause can split one answer. Track playback and interruptions in your application. Check `response_body.usage.boundary` for `output_gap` or `socket_close`. Seconds are incremental, and a final accounting record may contain no speech. A missing final usage event leaves totals provisional. Tool-enabled costs are unpriced. GPT-Live is not a replay target.
+
 ## Switch to OpenAI Realtime
 
 Keep the same Gemini WebSocket URL, router key and client messages. In **Primary model and fallbacks**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.

@@ -12,6 +12,7 @@ defmodule DodoRouter.Routers.Router do
     field :api_key_hash, :string, redact: true
     field :api_key_prefix, :string
     field :fail_on_context_overflow, :boolean, default: false
+    field :gpt_live_backend, :string
     field :session_header, :string, default: "x-session-id"
 
     belongs_to :speech_provider_key, DodoRouter.Providers.ProviderKey

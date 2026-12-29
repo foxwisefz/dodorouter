@@ -7,6 +7,8 @@ order: 10
 
 # Models & pricing
 
+Choose `gpt-live-1.2` for [GPT-Live audio over the Gemini protocol](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Audio uses duration pricing. Tool-enabled sessions have separate Responses charges and no combined estimate.
+
 ## Choose a model
 
 When you add a routing step, choose a provider and then a model. DodoRouter syncs model IDs, context limits, capabilities and list prices from the models.dev v2 catalog. Realtime entries include Google’s Gemini 3.8 Live and Gemini 4 Live. Each request uses the serving provider’s price at the time of the request. [models.dev v2 catalog](https://models.dev/experimental/v2.0/api.json) · [Google model entries](https://models.dev/experimental/v2.0/providers/google.json).

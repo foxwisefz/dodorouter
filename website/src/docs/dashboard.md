@@ -7,6 +7,8 @@ order: 11
 
 # Dashboard guide
 
+Select a route and choose **Edit → GPT-Live tool backend** to enable [GPT-Live function calls](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Leaving it blank disables function calls for GPT-Live. Delegation uses the route’s OpenAI connection and incurs separate charges.
+
 Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Providers** manages connections shared across your applications. **Settings** contains account details, keys and connected agents.
 
 Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.

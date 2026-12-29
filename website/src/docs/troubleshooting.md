@@ -14,7 +14,7 @@ Start with the HTTP status and the endpoint your client called. If the request r
 
 ### Voice stopped connecting after choosing GPT-Live
 
-DodoRouter cannot open OpenAI’s `/v1/live/sessions` endpoint. An existing route with only `gpt-live-1.2` returns HTTP 400 before reaching OpenAI. In **Routing**, edit the step, select `gpt-realtime-2.1` on a connection with Realtime access, review the change and apply it. Reconnect the voice client. See [Realtime](/docs/api/realtime/).
+Use the [Gemini Live bridge](/docs/api/gemini-live/#switch-to-gpt-live-1-2) for `gpt-live-1.2`. A native Realtime client needs a Realtime step such as `gpt-realtime-2.1`. For Gemini clients, a close code of 1008 mentioning the backend means the setup declared functions without an explicit backend. Choose **Edit → GPT-Live tool backend** or omit tools. Check Live access with an OpenAI project key if setup fails on Codex.
 
 ### MCP refresh returns `invalid_grant`
 

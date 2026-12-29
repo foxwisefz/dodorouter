@@ -178,8 +178,14 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         else: summary
 
     if raw do
-      summary = Map.merge(summary, %{"bridge" => "gemini_live_to_openai", "usage" => raw})
-      record_turn(context, summary, :realtime, raw, attrs, submit)
+      bridge =
+        if context.final_model == "gpt-live-1.2",
+          do: "gemini_live_to_gpt_live",
+          else: "gemini_live_to_openai"
+
+      summary = Map.merge(summary, %{"bridge" => bridge, "usage" => raw})
+      format = if context.final_model == "gpt-live-1.2", do: :gpt_live, else: :realtime
+      record_turn(context, summary, format, raw, attrs, submit)
     else
       record_turn(context, summary, :gemini_live, usage, attrs, submit)
     end
@@ -256,7 +262,9 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       |> Map.merge(%{
         status: status,
         estimated_cost_usd:
-          if(context[:provider_key_slug] == "openai-codex", do: Decimal.new(0), else: cost),
+          if(
+            context[:provider_key_slug] == "openai-codex" and
+              context.final_model != "gpt-live-1.2", do: Decimal.new(0), else: cost),
         list_cost_usd: cost,
         response_body: Jason.encode!(summary)
       })

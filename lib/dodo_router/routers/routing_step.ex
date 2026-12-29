@@ -60,10 +60,13 @@ defmodule DodoRouter.Routers.RoutingStep do
     |> unique_constraint([:router_id, :position])
   end
 
+  def live_transport_warning(provider, "gpt-live-1.2")
+      when provider in ["openai", "openai-codex"], do: nil
+
   def live_transport_warning(provider, model)
       when provider in ["openai", "openai-codex"] and is_binary(model) do
     if String.starts_with?(String.trim(model), "gpt-live-") do
-      "GPT-Live requires /v1/live/sessions, which DodoRouter does not support. For OpenAI Realtime or the Gemini Live bridge, choose gpt-realtime-2.1."
+      "GPT-Live version unavailable. Choose gpt-live-1.2 on the Gemini Live bridge or gpt-realtime-2.1 for OpenAI Realtime."
     end
   end
 
