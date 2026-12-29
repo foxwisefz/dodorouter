@@ -2,6 +2,29 @@ defmodule DodoRouter.Proxy.GeminiDuplexTest do
   use ExUnit.Case, async: true
   alias DodoRouter.Proxy.GeminiDuplex, as: Duplex
 
+  test "Duplex startup noise is forwarded without starting or extending a turn" do
+    s = Duplex.new(%{"tools" => []})
+
+    frame = fn peak ->
+      %{
+        "event_type" => "output.audio.append",
+        "data" => Base.encode64(<<peak::little-signed-16, -peak::little-signed-16>>)
+      }
+    end
+
+    # Live startup burst peaked at 86 with mean absolute amplitude 11.
+    noise = %{
+      "event_type" => "output.audio.append",
+      "data" => Base.encode64(:binary.copy(<<86::little-signed-16, 0::112>>, 120))
+    }
+
+    assert {:ok, ^s, [], [msg]} = Duplex.server(s, noise)
+    assert hd(msg["serverContent"]["modelTurn"]["parts"])["inlineData"]["data"] == noise["data"]
+    assert {:ok, active, [], [_]} = Duplex.server(s, frame.(128))
+    assert is_reference(active.timer)
+    assert {:ok, ^active, [], [_]} = Duplex.server(active, noise)
+  end
+
   test "only declared calls can receive a result, exactly once" do
     state = Duplex.new(%{"tools" => [%{"name" => "find"}]})
     call = %{"event_type" => "function_call", "name" => "find", "call_id" => "1"}

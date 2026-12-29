@@ -26,7 +26,7 @@ Dodo connects to [Google Live Interactions](https://aistudio.google.com/docs/liv
 
 Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD and forced function selection are unavailable. On `goAway`, reconnect with the latest valid [resumption handle](#keep-context-after-reconnecting) or start fresh.
 
-Dodo estimates `turnComplete` after a 900 ms gap in nonzero audio and model captions. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
+Dodo estimates `turnComplete` after a 900 ms gap in active audio and model captions. Duplex frames at or below −54 dBFS RMS do not start or extend a reply. Dodo still forwards every sample. Very quiet speech can fall below this threshold. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
 
 ## Keep context after reconnecting
 
@@ -198,7 +198,7 @@ Open **Conversations** and select the conversation to see when events occurred a
 | --- | --- |
 | `text_forwarded` | The router forwarded a `clientContent.turns[].parts[].text` part or a `realtimeInput.text` message. The event carries its `text`, the `source` (`clientContent` or `realtimeInput`) and, for `clientContent`, the boolean `turn_complete` when supplied. |
 | `input_transcript`, `output_transcript` | Gemini sent `text` transcribing the user or its reply. Consecutive fragments from the same speaker share an entry timed at the first fragment. |
-| `first_reply_audio` | The router received the first audio chunk of the reply. The timeline stores only the marker. |
+| `first_reply_audio` | The router detected the first reply audio. Full-duplex timing excludes digital silence and, for Duplex, low-level noise. |
 | `tool_call` | Gemini requested a function. Inspect its name, arguments and call ID when supplied. |
 | `tool_response` | The client sent a function result. Match it to the call by ID when available. |
 | `tool_call_cancellation` | Gemini cancelled the call with this ID. |

@@ -552,7 +552,10 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
       %{"event_type" => "interaction.create"} ->
         push(parent, [
           %{event_type: "interaction.created", interaction_id: "i"},
-          %{event_type: "output.audio.append", data: Base.encode64(:binary.copy(<<0>>, 48000))},
+          %{
+            event_type: "output.audio.append",
+            data: Base.encode64(:binary.copy(<<9, 0>>, 24000))
+          },
           %{event_type: "function_call", call_id: "search", name: "lookup", arguments: %{}}
         ])
 

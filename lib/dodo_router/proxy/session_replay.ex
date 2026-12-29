@@ -368,7 +368,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
   end
 
   defp event({:audio, pcm}, s) do
-    if s.bridge && VoiceGap.silent?(pcm) do
+    if s.bridge && VoiceGap.padding?(pcm, s.bridge) do
       # Preserve pauses inside generated audio without advancing the listener's speech meter.
       if s.size == 0 or s.size + byte_size(pcm) > 32 * 1024 * 1024 do
         s

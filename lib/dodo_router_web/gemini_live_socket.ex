@@ -8,6 +8,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     GeminiDuplex,
     GeminiLiveTimeline,
     VoiceEngine,
+    VoiceGap,
     VoiceTranscript
   }
 
@@ -298,6 +299,21 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   # Live sockets can cross a code upgrade before their first new observation.
   defp timeline(state), do: Map.get(state, :timeline, %GeminiLiveTimeline{})
 
+  # Keep all bytes in recordings and frame timing. Only suppress the first
+  # reply marker while the full-duplex output is still padding.
+  defp marker_content(
+         %{target: %{bridge: bridge}},
+         %{audio?: false},
+         %{"modelTurn" => %{"parts" => [%{"inlineData" => %{"data" => data}}]}} = content
+       )
+       when is_struct(bridge, GeminiDuplex) or is_struct(bridge, GPTLive) do
+    if VoiceGap.padding?(Base.decode64!(data, padding: false), bridge),
+      do: Map.delete(content, "modelTurn"),
+      else: content
+  end
+
+  defp marker_content(_, _, content), do: content
+
   defp observe_turn(message, state, at, bytes, raw \\ nil) do
     usage = message["usageMetadata"] || message["usage_metadata"]
     usage = if is_map(usage), do: usage, else: state.usage
@@ -325,7 +341,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     timeline =
       timeline
       |> GeminiLiveTimeline.received_tools(message, at)
-      |> GeminiLiveTimeline.received(content, input, output, at)
+      |> GeminiLiveTimeline.received(marker_content(state, timeline, content), input, output, at)
 
     state = Map.put(state, :audio, GeminiAudio.received(state[:audio], content))
 
@@ -408,7 +424,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         on_turn.(
           usage,
           status,
-          VoiceTranscript.finish(transcript),
+          VoiceGap,
+    VoiceTranscript.finish(transcript),
           GeminiLiveTimeline.finish(timeline, at)
         )
     end
