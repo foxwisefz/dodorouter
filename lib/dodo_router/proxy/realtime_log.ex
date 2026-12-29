@@ -170,6 +170,12 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     }
 
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
+
+    summary =
+      if context[:continuity],
+        do: Map.put(summary, "continuity", context.continuity),
+        else: summary
+
     summary = if timeline == [], do: summary, else: Map.put(summary, "timeline", timeline)
 
     summary =
@@ -264,7 +270,10 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         estimated_cost_usd:
           if(
             context[:provider_key_slug] == "openai-codex" and
-              context.final_model != "gpt-live-1.2", do: Decimal.new(0), else: cost),
+              context.final_model != "gpt-live-1.2",
+            do: Decimal.new(0),
+            else: cost
+          ),
         list_cost_usd: cost,
         response_body: Jason.encode!(summary)
       })

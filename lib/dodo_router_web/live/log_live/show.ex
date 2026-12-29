@@ -101,6 +101,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
       |> assign(:voice_transcript, voice_transcript(log))
+      |> assign(:voice_continuity, voice_continuity(log))
       |> assign(:voice_settings, if(log.call_type == "realtime", do: log.request_body))
       |> assign(:req_headers, req_headers)
       |> assign(:resp_headers, resp_headers)
@@ -965,6 +966,13 @@ defmodule DodoRouterWeb.LogLive.Show do
                     >
                       View session conversation <.icon name="hero-arrow-right" class="size-4" />
                     </.link>
+                    <p
+                      :if={@voice_continuity}
+                      id="voice-continuity"
+                      class="mb-3 rounded-lg bg-base-200 px-3 py-2 text-sm"
+                    >
+                      {@voice_continuity}
+                    </p>
                     <p :if={@voice_transcript == []} class="text-sm text-base-content/60">
                       No transcript was captured for this turn.
                     </p>
@@ -1197,6 +1205,24 @@ defmodule DodoRouterWeb.LogLive.Show do
     </section>
     """
   end
+
+  defp voice_continuity(%{call_type: "realtime", response_body: body}) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"continuity" => %{"status" => "native_resumed"}}} ->
+        "The provider accepted a reconnect. Individual turns may have been compacted."
+
+      {:ok, %{"continuity" => %{"status" => "context_sent", "turns" => n}}} when is_integer(n) ->
+        "Fresh connection. Dodo sent transcript context from #{n} earlier #{if n == 1, do: "turn", else: "turns"}. The provider has not confirmed recall."
+
+      {:ok, %{"continuity" => %{"status" => "fresh"}}} ->
+        "Fresh connection. No earlier transcript was sent by Dodo."
+
+      _ ->
+        nil
+    end
+  end
+
+  defp voice_continuity(_), do: nil
 
   defp voice_transcript(%{call_type: "realtime", final_provider: provider, response_body: body})
        when provider in ["google", "openai"] and is_binary(body) do

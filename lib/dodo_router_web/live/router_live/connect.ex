@@ -199,6 +199,15 @@ defmodule DodoRouterWeb.RouterLive.Connect do
             Live audio and tool examples
           </a>
         </p>
+        <p :if={@format == "gemini_live"} class="mt-2 text-sm">
+          Reconnecting? A session ID groups logs only. Enable Google resumption or request an encrypted transcript checkpoint before the call.
+          <a
+            class="link link-primary"
+            href="https://www.dodorouter.com/docs/api/gemini-live/#keep-context-after-reconnecting"
+          >
+            Keep context across reconnects
+          </a>
+        </p>
         <p :if={@format == "chat_audio"}>
           Choose a Chat Completions audio model such as <code>gpt-audio-1.5</code>.
           <a

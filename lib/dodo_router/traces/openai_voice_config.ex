@@ -92,7 +92,7 @@ defmodule DodoRouter.Traces.OpenAIVoiceConfig do
   defp schema(value), do: value
 
   # VoiceSource emits each complete call immediately followed by its result.
-  defp history(turns) do
+  def history(turns) do
     turns
     |> Enum.with_index()
     |> Enum.map(fn

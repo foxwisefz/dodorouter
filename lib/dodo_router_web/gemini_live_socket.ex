@@ -12,7 +12,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   }
 
   alias DodoRouterWeb.{GeminiLiveResumption, GeminiStreamTiming, RealtimeRelay}
-  alias DodoRouterWeb.LiveBridgeSocket
+  alias DodoRouterWeb.{LiveBridgeSocket, VoiceContinuity}
   require Logger
 
   defdelegate setup(upstream, model, setup, opcode), to: VoiceEngine
@@ -28,7 +28,12 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
            Jason.decode(data),
          {:ok, setup, resume_target} <- GeminiLiveResumption.unwrap(setup, router_id),
          {:ok, upstream, frames, on_turn, target} <- connect.(setup, opcode, resume_target) do
+      {continuity, target} =
+        if is_map(target), do: Map.pop(target, :continuity), else: {nil, target}
+
       state = %{
+        continuity: continuity,
+        continuity_update: VoiceContinuity.ready(continuity),
         upstream: upstream,
         router_id: router_id,
         target: target,
@@ -47,6 +52,12 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           RealtimeRelay.relay(frames, state, &on_data/2)
       end
     else
+      {:error, :invalid_checkpoint} ->
+        {:stop, :normal,
+         {1008,
+          "Use the same session and user with a valid transcript checkpoint. Omit native handles when restoring."},
+         nil}
+
       {:error, :backend_required} ->
         {:stop, :normal,
          {1008, "Set a GPT-Live tool backend in Edit route or omit function declarations."}, nil}
@@ -80,6 +91,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     case Jason.decode(data) do
       {:ok, %{"setup" => _}} ->
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
+
+      {:ok, %{"dodoEnd" => true} = msg} when map_size(msg) == 1 and is_map(state.target) ->
+        {:stop, :normal, {1000, "Ended"},
+         %{state | target: Map.delete(state.target, :duplex_resume)}}
 
       {:ok, msg} when is_map(msg) ->
         if match?(%{target: %{bridge: _}}, state) do
@@ -205,6 +220,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     observe_start? or observe_audio? or String.contains?(data, @observed_fields)
   end
 
+  defp on_data({_, {:duplex, id, status}}, %{target: %{duplex_resume: resume}} = state) do
+    update =
+      GeminiLiveResumption.wrap(
+        %{"newHandle" => id, "resumable" => true},
+        state.router_id,
+        resume
+      )
+
+    emit(
+      [
+        %{"setupComplete" => %{}, "dodoContinuity" => %{"status" => status}},
+        %{"sessionResumptionUpdate" => update}
+      ],
+      state
+    )
+  end
+
   defp on_data({_, data}, %{target: %{bridge: _}} = state) do
     with {:ok, state, messages} <- LiveBridgeSocket.server(state, data) do
       emit(messages, state)
@@ -212,14 +244,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   end
 
   defp on_data({opcode, data} = frame, state) do
-    if observe?(data, state) do
+    if state[:continuity_update] || observe?(data, state) do
       at = GeminiLiveTimeline.clock()
 
       with {:ok, message} when is_map(message) <- Jason.decode(data) do
         state = observe_turn(message, state, at, byte_size(data))
         update = Map.take(message, ["sessionResumptionUpdate", "session_resumption_update"])
 
-        if map_size(update) == 0 do
+        if map_size(update) == 0 and is_nil(state[:continuity_update]) do
           {:ok, frame, state}
         else
           secured =
@@ -227,7 +259,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
               {k, GeminiLiveResumption.wrap(v, state.router_id, state.target)}
             end)
 
-          {:ok, {opcode, Jason.encode!(Map.merge(message, secured))}, state}
+          {message, state} = attach_update(Map.merge(message, secured), state)
+          {:ok, {opcode, Jason.encode!(message)}, state}
         end
       else
         _ -> :error
@@ -243,10 +276,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {usage, wire} = Map.pop(message, "_openai_usage")
         data = Jason.encode!(wire)
         state = observe_turn(wire, state, GeminiLiveTimeline.clock(), byte_size(data), usage)
-        {{state.target.opcode, data}, state}
+
+        if state[:continuity_update] do
+          {wire, state} = attach_update(wire, state)
+          {{state.target.opcode, Jason.encode!(wire)}, state}
+        else
+          {{state.target.opcode, data}, state}
+        end
       end)
 
     {:emit, frames, state}
+  end
+
+  defp attach_update(message, state) do
+    case Map.pop(state, :continuity_update) do
+      {nil, state} -> {message, state}
+      {update, state} -> {Map.put(message, "dodoContinuity", update), state}
+    end
   end
 
   # Live sockets can cross a code upgrade before their first new observation.
@@ -304,6 +350,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           %GeminiStreamTiming{} = timing -> %{state | timing: timing}
           _ -> state
         end
+
+      state = VoiceContinuity.capture(state, transcript, interrupted)
 
       Map.merge(state, %{
         request_id: nil,
@@ -384,7 +432,18 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @impl true
   def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
     state = GeminiStreamTiming.flush(state)
-    live = VoiceEngine.finalize(state.upstream, state.target.bridge)
+
+    live =
+      if state.target[:duplex_resume] do
+        DodoRouter.Proxy.RealtimeConnection.send_frame(
+          state.upstream,
+          {:text, Jason.encode!(%{event_type: "interaction.disconnect"})}
+        )
+
+        state.target.bridge
+      else
+        VoiceEngine.finalize(state.upstream, state.target.bridge)
+      end
 
     if state[:request_id] do
       {_, frame} = GeminiDuplex.boundary(live, "socket_close")

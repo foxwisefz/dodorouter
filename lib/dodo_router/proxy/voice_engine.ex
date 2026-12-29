@@ -86,16 +86,78 @@ defmodule DodoRouter.Proxy.VoiceEngine do
 
   def target(session, opcode, :openai, _), do: %{bridge: LiveBridge.new(session), opcode: opcode}
 
-  def connect_duplex(_, _, %{"tool_choice" => "required"}), do: {:error, :unsupported_setup}
+  def connect_duplex(url, headers, session),
+    do: connect_duplex(url, headers, session, [], nil, false)
 
-  def connect_duplex(url, headers, session) do
+  def connect_duplex(url, headers, _, [], id, true) when is_binary(id) do
+    handshake(
+      url,
+      headers,
+      %{"event_type" => "interaction.connect", "id" => id},
+      {"interaction.connected", id}
+    )
+  end
+
+  def connect_duplex(_, _, %{"tool_choice" => "required"}, _, _, _),
+    do: {:error, :unsupported_setup}
+
+  def connect_duplex(url, headers, session, history, nil, detach) do
     Fidelity.record_body_rewrite(
       "setup",
       "Gemini Live Interactions Duplex. Continuous 16 kHz input, default voice and automatic speech timing. Turn ends are estimated."
     )
 
-    handshake(url, headers, GeminiDuplex.setup(session), "interaction.created")
+    config = GeminiDuplex.setup(session)
+
+    config =
+      if history == [],
+        do: config,
+        else: Map.merge(config, %{"input_mode" => "silent", "input" => history_text(history)})
+
+    ack = if detach, do: {"interaction.created", nil}, else: "interaction.created"
+    handshake(url, headers, config, ack)
   end
+
+  defp history_text(turns) do
+    Enum.map_join(turns, "\n", fn %{"role" => role, "parts" => [%{"text" => text}]} ->
+      role <> ": " <> text
+    end)
+  end
+
+  def seed({:ok, {conn, frames}}, _, []), do: {:ok, {conn, frames}}
+
+  def seed({:ok, {conn, frames}}, protocol, history) do
+    writes =
+      case protocol do
+        :gemini ->
+          [%{clientContent: %{turns: history, turnComplete: true}}]
+
+        :openai ->
+          for item <- DodoRouter.Traces.OpenAIVoiceConfig.history(history),
+              do: %{type: "conversation.item.create", item: item}
+
+        :gpt_live ->
+          history_text(history)
+          |> String.codepoints()
+          |> Enum.chunk_every(100)
+          |> Enum.map(fn chunk ->
+            %{type: "session.thinking.append", delegation_id: nil, content: Enum.join(chunk)}
+          end)
+      end
+
+    Enum.reduce_while(writes, {:ok, {conn, frames}}, fn msg, {:ok, {active, _}} ->
+      case RealtimeConnection.send_frame(active, {:text, Jason.encode!(msg)}) do
+        {:ok, next} ->
+          {:cont, {:ok, {next, frames}}}
+
+        _ ->
+          RealtimeConnection.close(active)
+          {:halt, {:error, :setup_rejected}}
+      end
+    end)
+  end
+
+  def seed(error, _, _), do: error
 
   def connect_live(url, headers, session, backend) do
     with {:ok, config} <- GPTLive.setup(session, backend) do
@@ -159,6 +221,14 @@ defmodule DodoRouter.Proxy.VoiceEngine do
 
   defp await_ready(conn, [{op, bytes} | rest], deadline, ack) when op in [:text, :binary] do
     case Jason.decode(bytes) do
+      {:ok, %{"event_type" => "interaction.created", "interaction_id" => id}}
+      when ack == {"interaction.created", nil} and is_binary(id) ->
+        {:ok, conn, [{:text, {:duplex, id, "fresh"}} | rest]}
+
+      {:ok, %{"event_type" => "interaction.connected"}}
+      when is_tuple(ack) and elem(ack, 0) == "interaction.connected" ->
+        {:ok, conn, [{:text, {:duplex, elem(ack, 1), "native_resumed"}} | rest]}
+
       {:ok, %{"event_type" => "interaction.created"}} when ack == "interaction.created" ->
         {:ok, conn, [{:text, :ready} | rest]}
 

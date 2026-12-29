@@ -282,10 +282,16 @@ defmodule DodoRouterWeb.LogLiveTest do
             final_provider: provider,
             call_type: "realtime",
             session_id: "voice-lesson",
-            response_body: Jason.encode!(%{status: "completed", transcript: transcript})
+            response_body:
+              Jason.encode!(%{
+                status: "completed",
+                transcript: transcript,
+                continuity: %{status: "context_sent", turns: 2}
+              })
           })
 
         {:ok, view, _html} = live(conn, ~p"/logs/#{log.id}")
+        assert has_element?(view, "#voice-continuity", "2 earlier turns")
         assert has_element?(view, "#voice-transcript-output dt", speaker)
         assert has_element?(view, "#voice-transcript-output dd", transcript["output"])
 

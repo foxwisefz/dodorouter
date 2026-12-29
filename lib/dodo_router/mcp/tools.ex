@@ -340,7 +340,7 @@ defmodule DodoRouter.MCP.Tools do
           "Live OpenAI Realtime including Gemini-bridged traffic uses provider openai for API keys and eligible Codex OAuth connections. Codex plan turns report zero marginal cost. Compare list_cost_usd where priced. " <>
           "For GPT-Live 1.2 via Gemini, response_body.bridge is gemini_live_to_gpt_live. Inspect usage.seconds (incremental), boundary (inferred output_gap or socket_close), finalized and backend_tokens. These are not native turn boundaries. For Gemini clients served by OpenAI Realtime, response_body.bridge is gemini_live_to_openai. Inspect request_body.setup, timeline and accumulated response_body.usage across tool rounds. " <>
           "Gemini Live response_body.stream_timing pairs columns with frames for upstream arrival, dispatch and local send offsets in microseconds, PCM duration, mailbox depth and pending socket bytes. Check dropped. Local writes do not confirm receipt. " <>
-          "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
+          "For reconnects, response_body.continuity.status distinguishes fresh, native_resumed and context_sent. turns counts transcript turns sent at setup, never confirmed recall. For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
           "truncation_flags identifies clipped sides. " <>

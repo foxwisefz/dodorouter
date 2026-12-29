@@ -24,9 +24,39 @@ In **Routing**, select the provider connection and model. Use **Custom…** for 
 
 Dodo connects to [Google Live Interactions](https://aistudio.google.com/docs/live-api/duplex) with storage disabled. Send continuous 16 kHz mono PCM16, including silence during tool calls. Stream the 24 kHz output to a shallow playback buffer. **Silence counts toward billable time.** Close the socket promptly when finished.
 
-Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD, forced function selection and session resumption are unavailable. A `goAway` requires a fresh session.
+Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD and forced function selection are unavailable. On `goAway`, reconnect with the latest valid [resumption handle](#keep-context-after-reconnecting) or start fresh.
 
 Dodo estimates `turnComplete` after a 900 ms gap in nonzero audio and model captions. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
+
+## Keep context after reconnecting
+
+Choose the recovery method before the first call. Use the same router, a stable `X-Session-ID` (or the route's configured session header) and the same `X-Dodo-User-Id` across connections. A session ID groups logs. It never loads earlier messages by itself.
+
+### Resume a Google session
+
+Set `"sessionResumption": {}` in `setup` and keep the latest `sessionResumptionUpdate.newHandle` on your backend. After a disconnect reconnect with `"sessionResumption": {"handle":"<opaque value>"}`. Dodo pins the reconnect to the original model and connection. Never send provider-issued handles directly.
+
+For **Gemini Live Duplex 1**, enabling resumption makes a socket close detach the interaction. Send `{"dodoEnd":true}` before closing to end it permanently. [Google expires idle or detached Duplex interactions after 60 seconds](https://aistudio.google.com/docs/live-api/live-interactions). Reconnect promptly with the same setup and tool declarations. The provider keeps its original configuration. A successful reattach reports `native_resumed`. It cannot prove the provider retained every turn. Do not depend on an outstanding tool round surviving a disconnect. Without resumption enabled, closing completes the interaction.
+
+### Restore recent transcript context on any model
+
+To recover even if the provider session is gone, opt in on the first connection. You can also enable Google resumption in that setup. Transcription can incur provider charges.
+
+```json
+{"setup":{"model":"models/default","inputAudioTranscription":{},"outputAudioTranscription":{},"dodoContinuity":{"mode":"checkpoint"}}}
+```
+
+Keep the latest `dodoContinuity.checkpoint` from a completed turn. Treat it as a credential. The encrypted token contains up to ten recent transcript turns (12 KiB total) and expires after one hour. It excludes interrupted model text, audio, tool results and in-flight work. Missing, truncated or oversized transcripts can produce `turn_omitted`. Keep the last usable token in that case.
+
+To open a **fresh session**, resend your normal instructions, tools and audio settings, omit the native handle and replace the continuity field as follows.
+
+```json
+{"dodoContinuity":{"mode":"restore","checkpoint":"<opaque value>"}}
+```
+
+Dodo sends the transcript to the selected provider before returning `setupComplete`. This can move conversation text across providers if you change the route. No automatic fallback occurs on a rejected checkpoint. Check close code 1008 for missing, expired or mismatched credentials. To deliberately start over, omit the checkpoint and any native handle.
+
+Inspect `dodoContinuity.status` on the setup response or open the turn log's **Conversation** tab. `context_sent` means Dodo supplied the transcript to a fresh connection. It does not guarantee the model used it. `fresh` means no context was supplied by Dodo. `native_resumed` means a provider reattachment was accepted. These describe the connection, not the client's playback or the application's durable memory.
 
 ## Switch to GPT-Live 1.2
 

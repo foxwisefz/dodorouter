@@ -65,6 +65,126 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     %{user: user, principal: principal, router: router, router_key: router_key, url: url}
   end
 
+  test "Duplex detaches, pins reconnect to the original session and completes explicitly", ctx do
+    add_step(ctx, "gemini-live-duplex-1", "d-key")
+    headers = [{"authorization", "Bearer " <> ctx.router_key}, {"x-session-id", "learn"}]
+    {:ok, c} = RealtimeConnection.connect(ctx.url, headers)
+    c = send_json(c, %{setup: %{sessionResumption: %{}}})
+    assert_receive {:upstream_frame, pid, :text, create}, 2000
+    assert Jason.decode!(create)["event_type"] == "interaction.create"
+    reply(pid, %{event_type: "interaction.created", interaction_id: "private-id"})
+    {c, events} = read_json(c, "newHandle")
+    refute Jason.encode!(events) =~ "private-id"
+    handle = List.last(events)["sessionResumptionUpdate"]["newHandle"]
+    RealtimeConnection.close(c)
+    assert_receive {:upstream_frame, ^pid, :text, detach}, 2000
+    assert Jason.decode!(detach)["event_type"] == "interaction.disconnect"
+    {:ok, next} = RealtimeConnection.connect(ctx.url, headers)
+    next = send_json(next, %{setup: %{sessionResumption: %{handle: handle}}})
+    assert_receive {:upstream_frame, pid2, :text, connect}, 2000
+
+    assert Jason.decode!(connect) == %{
+             "event_type" => "interaction.connect",
+             "id" => "private-id"
+           }
+
+    reply(pid2, %{event_type: "interaction.connected"})
+    {next, events} = read_json(next, "newHandle")
+    assert Jason.encode!(events) =~ "native_resumed"
+    next = send_json(next, %{dodoEnd: true})
+    assert_receive {:upstream_frame, ^pid2, :text, complete}, 2000
+    assert Jason.decode!(complete)["event_type"] == "interaction.complete"
+    reply(pid2, %{event_type: "interaction.completed"})
+    RealtimeConnection.close(next)
+  end
+
+  test "restore requires an encrypted checkpoint bound to this conversation, before dialing",
+       ctx do
+    add_step(ctx, "gemini-live-1", "key")
+    headers = [{"authorization", "Bearer " <> ctx.router_key}, {"x-session-id", "lesson"}]
+    {:ok, c} = RealtimeConnection.connect(ctx.url, headers)
+    c = send_json(c, %{setup: %{dodoContinuity: %{mode: "checkpoint"}}})
+    assert_receive {:upstream_frame, pid, :text, create}, 2000
+    refute create =~ "dodoContinuity"
+    reply(pid, %{setupComplete: %{}})
+
+    reply(pid, %{
+      serverContent: %{
+        inputTranscription: %{text: "Teach me"},
+        outputTranscription: %{text: "Spoon"},
+        turnComplete: true
+      }
+    })
+
+    {c, events} = read_json(c, "checkpoint")
+    token = List.last(events)["dodoContinuity"]["checkpoint"]
+    assert is_binary(token)
+    refute token =~ "Spoon"
+    RealtimeConnection.close(c)
+    restore = %{setup: %{dodoContinuity: %{mode: "restore", checkpoint: token}}}
+    {:ok, bad} = RealtimeConnection.connect(ctx.url, [hd(headers), {"x-session-id", "other"}])
+    bad = send_json(bad, restore)
+    assert {:ok, _, [{:close, 1008, _}]} = RealtimeConnection.recv(bad, 2000)
+    refute_receive {:upstream_frame, _, _, _}, 50
+    RealtimeConnection.close(bad)
+    {:ok, next} = RealtimeConnection.connect(ctx.url, headers)
+    next = send_json(next, restore)
+    assert_receive {:upstream_frame, pid2, :text, setup}, 2000
+    refute setup =~ token
+    assert Jason.decode!(setup)["setup"]["historyConfig"]["initialHistoryInClientContent"]
+    reply(pid2, %{setupComplete: %{}})
+    assert_receive {:upstream_frame, ^pid2, :text, history}, 2000
+    assert history =~ "Spoon"
+    {next, _} = read_json(next, "context_sent")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+    reply(pid2, %{serverContent: %{outputTranscription: %{text: "Hi"}, turnComplete: true}})
+    assert_receive {:log_created, log}, 2000
+
+    assert Jason.decode!(log.response_body)["continuity"] == %{
+             "status" => "context_sent",
+             "turns" => 1
+           }
+
+    refute inspect(log) =~ token
+    refute inspect(log) =~ "Spoon"
+    RealtimeConnection.close(next)
+  end
+
+  test "Realtime seeds both prior speakers before returning ready and never leaks the token",
+       ctx do
+    add_step(ctx, "gpt-realtime-2.1", "sk-test", "openai")
+
+    token =
+      Phoenix.Token.encrypt(
+        DodoRouterWeb.Endpoint,
+        "voice-transcript-checkpoint-v1",
+        {{ctx.router.id, "lesson", nil}, [%{"input" => "Teach", "output" => "Spoon"}]}
+      )
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [
+        {"authorization", "Bearer " <> ctx.router_key},
+        {"x-session-id", "lesson"}
+      ])
+
+    c = send_json(c, %{setup: %{dodoContinuity: %{mode: "restore", checkpoint: token}}})
+    assert_receive {:upstream_frame, pid, :text, json}, 2000
+    refute json =~ token
+    reply(pid, %{type: "session.updated"})
+
+    for {role, text} <- [{"user", "Teach"}, {"assistant", "Spoon"}] do
+      assert_receive {:upstream_frame, ^pid, :text, history}, 2000
+
+      assert %{
+               "type" => "conversation.item.create",
+               "item" => %{"role" => ^role, "content" => [%{"text" => ^text}]}
+             } = Jason.decode!(history)
+    end
+
+    {c, _} = read_json(c, "context_sent")
+    RealtimeConnection.close(c)
+  end
+
   test "Duplex uses Live Interactions with audio, overlapping captions and matching tool IDs",
        ctx do
     add_step(ctx, "gemini-live-duplex-1", "google-secret")
