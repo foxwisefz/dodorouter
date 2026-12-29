@@ -1,12 +1,26 @@
 defmodule DodoRouterWeb.LiveBridgeSocket do
-  @moduledoc "OpenAI transport for Gemini Live clients. Owned by the downstream WebSocket process."
-  alias DodoRouter.Proxy.{Fidelity, GPTLive, LiveBridge, RealtimeConnection}
+  @moduledoc "Provider transports for Live clients. Owned by the downstream WebSocket process."
+  alias DodoRouter.Proxy.{Fidelity, GeminiDuplex, GPTLive, LiveBridge, RealtimeConnection}
   alias DodoRouterWeb.RealtimeRelay
+
+  def target(session, opcode, :duplex, _),
+    do: %{bridge: GeminiDuplex.new(session), opcode: opcode}
 
   def target(session, opcode, :gpt_live, backend),
     do: %{bridge: GPTLive.new(session, backend), opcode: opcode}
 
   def target(session, opcode, :openai, _), do: %{bridge: LiveBridge.new(session), opcode: opcode}
+
+  def connect_duplex(_, _, %{"tool_choice" => "required"}), do: {:error, :unsupported_setup}
+
+  def connect_duplex(url, headers, session) do
+    Fidelity.record_body_rewrite(
+      "setup",
+      "Gemini Live Interactions Duplex. Continuous 16 kHz input, default voice and automatic speech timing. Turn ends are estimated."
+    )
+
+    handshake(url, headers, GeminiDuplex.setup(session), "interaction.created")
+  end
 
   def connect_live(url, headers, session, backend) do
     with {:ok, config} <- GPTLive.setup(session, backend) do
@@ -31,8 +45,12 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
   end
 
   defp handshake(url, headers, session, command, ack) do
+    handshake(url, headers, %{"type" => command, "session" => session}, ack)
+  end
+
+  defp handshake(url, headers, message, ack) do
     with {:ok, upstream} <- RealtimeConnection.connect(url, headers) do
-      update = Jason.encode!(%{"type" => command, "session" => session})
+      update = Jason.encode!(message)
       deadline = System.monotonic_time(:millisecond) + 10_000
 
       with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:text, update}),
@@ -66,6 +84,9 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
 
   defp await_ready(conn, [{op, bytes} | rest], deadline, ack) when op in [:text, :binary] do
     case Jason.decode(bytes) do
+      {:ok, %{"event_type" => "interaction.created"}} when ack == "interaction.created" ->
+        {:ok, conn, [{:text, :ready} | rest]}
+
       {:ok, %{"type" => ^ack}} ->
         {:ok, conn, [{:text, :ready} | rest]}
 
@@ -82,7 +103,7 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
   def client(state, message) do
     bridge = state.target.bridge
 
-    adapter = if match?(%GPTLive{}, bridge), do: GPTLive, else: LiveBridge
+    adapter = bridge.__struct__
 
     case adapter.client(bridge, message) do
       {:ok, ^bridge, [], []}
@@ -99,17 +120,23 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
   def server(state, data) do
     with {:ok, event} when is_map(event) <- Jason.decode(data) do
       bridge = state.target.bridge
-      adapter = if match?(%GPTLive{}, bridge), do: GPTLive, else: LiveBridge
+      adapter = bridge.__struct__
       apply_transition(state, adapter.server(bridge, event))
     else
       _ -> :error
     end
   end
 
-  def finalize(_, %GPTLive{closed: true} = live), do: live
+  def finalize(_, %{closed: true} = live), do: live
 
   def finalize(conn, live) do
-    case RealtimeConnection.send_frame(conn, {:text, Jason.encode!(%{"type" => "session.close"})}) do
+    message =
+      case live do
+        %GPTLive{} -> %{"type" => "session.close"}
+        %GeminiDuplex{} -> %{"event_type" => "interaction.complete"}
+      end
+
+    case RealtimeConnection.send_frame(conn, {:text, Jason.encode!(message)}) do
       {:ok, conn} -> drain(conn, live, System.monotonic_time(:millisecond) + 1500)
       :error -> live
     end
@@ -123,10 +150,9 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
       live =
         Enum.reduce(frames, live, fn
           {:text, bytes}, acc ->
-            with {:ok, %{"type" => type} = msg}
-                 when type in ["session.usage.updated", "session.closed", "response.event"] <-
-                   Jason.decode(bytes),
-                 {:ok, next, [], []} <- GPTLive.server(acc, msg) do
+            with {:ok, msg} when is_map(msg) <- Jason.decode(bytes),
+                 true <- accounting?(acc, msg),
+                 {:ok, next, [], []} <- acc.__struct__.server(acc, msg) do
               next
             else
               _ -> acc
@@ -141,6 +167,17 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
       _ -> live
     end
   end
+
+  defp accounting?(%GPTLive{}, msg),
+    do: msg["type"] in ["session.usage.updated", "session.closed", "response.event"]
+
+  defp accounting?(%GeminiDuplex{}, msg),
+    do:
+      msg["event_type"] in [
+        "interaction.status_update",
+        "interaction.completed",
+        "interaction.cancelled"
+      ]
 
   defp apply_transition(_, :error), do: :error
 

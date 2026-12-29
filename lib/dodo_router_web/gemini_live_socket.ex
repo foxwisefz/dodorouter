@@ -5,6 +5,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   alias DodoRouter.Proxy.{
     GPTLive,
     GeminiAudio,
+    GeminiDuplex,
     GeminiLiveTimeline,
     RealtimeConnection,
     VoiceTranscript
@@ -98,7 +99,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
          {1008, "Set a GPT-Live tool backend in Edit route or omit function declarations."}, nil}
 
       {:error, :unsupported_setup} ->
-        {:stop, :normal, {1008, "Unsupported Gemini Live setup for OpenAI Realtime."}, nil}
+        {:stop, :normal, {1008, "Unsupported Live setup for the selected model."}, nil}
 
       {:error, :upstream_unavailable} ->
         {:stop, :normal, {1011, "Gemini Live setup failed."}, nil}
@@ -169,7 +170,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:ok, state}
 
       :error ->
-        {:stop, :normal, {1008, "Unsupported Gemini Live input for OpenAI Realtime."}, state}
+        {:stop, :normal, {1008, "Unsupported Live input for the selected model."}, state}
 
       stop ->
         stop
@@ -200,17 +201,16 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(_message, %{connect: _} = state), do: {:ok, state}
   def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
 
-  def handle_info(
-        {:timeout, ref, :gpt_live_gap},
-        %{target: %{bridge: %GPTLive{timer: ref} = live}} = state
-      ) do
+  def handle_info({:timeout, ref, kind}, %{target: %{bridge: %{timer: ref} = live}} = state)
+      when kind in [:gpt_live_gap, :duplex_gap] and is_reference(ref) do
     state = GeminiStreamTiming.begin_batch(state)
-    {live, frame} = GPTLive.boundary(live, "output_gap")
+    {live, frame} = live.__struct__.boundary(live, "output_gap")
     {:emit, frames, state} = emit([frame], put_in(state.target.bridge, live))
     GeminiStreamTiming.dispatch({:push, frames, state})
   end
 
-  def handle_info({:timeout, _, :gpt_live_gap}, state), do: {:ok, state}
+  def handle_info({:timeout, _, kind}, state) when kind in [:gpt_live_gap, :duplex_gap],
+    do: {:ok, state}
 
   def handle_info(message, %{timing: _} = state) do
     RealtimeRelay.handle_info(message, GeminiStreamTiming.begin_batch(state), &on_data/2)
@@ -429,6 +429,18 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp normalize_keys(value), do: value
 
   @impl true
+  def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
+    state = GeminiStreamTiming.flush(state)
+    live = LiveBridgeSocket.finalize(state.upstream, state.target.bridge)
+
+    if state[:request_id] do
+      {_, frame} = GeminiDuplex.boundary(live, "socket_close")
+      observe_turn(frame, Map.delete(state, :timing), GeminiLiveTimeline.clock(), 0)
+    end
+
+    RealtimeRelay.terminate(reason, state)
+  end
+
   def terminate(reason, %{target: %{bridge: %GPTLive{}}} = state) do
     state = GeminiStreamTiming.flush(state)
     live = LiveBridgeSocket.finalize(state.upstream, state.target.bridge)

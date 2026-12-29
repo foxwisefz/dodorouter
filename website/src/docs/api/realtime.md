@@ -13,7 +13,7 @@ For GPT-Live-1.2 use the [Gemini Live audio bridge](/docs/api/gemini-live/#switc
 
 Already using a Gemini Live client? [Connect it to OpenAI Realtime](/docs/api/gemini-live/#switch-to-openai-realtime) through its existing Gemini WebSocket URL.
 
-For Google Gemini models, connect with the Google Gen AI SDK through the router’s native Gemini Live endpoint. [Gemini Live audio](/docs/api/gemini-live/).
+For a shared Google and OpenAI voice protocol, connect to [Live voice](/docs/api/gemini-live/) at `/v1/live`.
 
 ## Send a clip and save the spoken reply
 

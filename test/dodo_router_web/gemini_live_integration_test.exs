@@ -8,7 +8,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
   alias DodoRouter.MCP.Tools
   alias DodoRouter.Proxy.RealtimeConnection
 
-  @path "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+  @path "/v1/live"
   @primary "gemini-2.5-flash-native-audio-preview-12-2025"
   @backup "gemini-3.1-flash-live-preview"
   @setup_complete ~s({"setupComplete":{}})
@@ -29,6 +29,14 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
     Application.put_env(:dodo_router, :gpt_live_url, "ws://127.0.0.1:#{port}/v1/live/sessions")
     on_exit(fn -> Application.delete_env(:dodo_router, :gpt_live_url) end)
+
+    Application.put_env(
+      :dodo_router,
+      :duplex_url,
+      "ws://127.0.0.1:#{port}/v1beta/interactions/live"
+    )
+
+    on_exit(fn -> Application.delete_env(:dodo_router, :duplex_url) end)
     old_openai = Application.fetch_env(:dodo_router, :openai_realtime_url)
     Application.put_env(:dodo_router, :openai_realtime_url, "ws://127.0.0.1:#{port}/v1/realtime")
 
@@ -55,6 +63,72 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     url = "ws://127.0.0.1:#{port}/r/#{router.slug}" <> @path
     principal = Principal.from_oauth(%{scope: ["logs:read", "logs:read_bodies"]}, user)
     %{user: user, principal: principal, router: router, router_key: router_key, url: url}
+  end
+
+  test "Duplex uses Live Interactions with audio, overlapping captions and matching tool IDs",
+       ctx do
+    add_step(ctx, "gemini-live-duplex-1", "google-secret")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    c =
+      send_json(c, %{
+        setup: %{model: "models/default", tools: [%{functionDeclarations: [%{name: "lookup"}]}]}
+      })
+
+    assert_receive {:dial, "/v1beta/interactions/live", "", headers}, 2000
+    assert {"x-goog-api-key", "google-secret"} in headers
+    refute inspect(headers) =~ ctx.router_key
+    assert_receive {:upstream_frame, pid, :text, json}, 2000
+
+    assert %{
+             "event_type" => "interaction.create",
+             "model" => "gemini-live-duplex-1",
+             "store" => false,
+             "tools" => [%{"name" => "lookup"}]
+           } = Jason.decode!(json)
+
+    reply(pid, %{event_type: "interaction.created", interaction_id: "abc"})
+    {c, _} = read_json(c, "setupComplete")
+    c = send_json(c, Jason.decode!(@input))
+    assert_receive {:upstream_frame, ^pid, :text, audio}, 2000
+    assert %{"event_type" => "input.audio.append", "data" => "AAEC/w=="} = Jason.decode!(audio)
+    reply(pid, %{event_type: "function_call", name: "lookup", call_id: "c1", arguments: %{}})
+    {c, _} = read_json(c, "toolCall")
+
+    c =
+      send_json(c, %{
+        toolResponse: %{functionResponses: [%{id: "c1", name: "lookup", response: %{ok: true}}]}
+      })
+
+    assert_receive {:upstream_frame, ^pid, :text, result}, 2000
+
+    assert %{"event_type" => "function_result", "call_id" => "c1", "name" => "lookup"} =
+             Jason.decode!(result)
+
+    for source <- ["user", "model"],
+        do:
+          reply(pid, %{
+            event_type: "output.transcript.start",
+            source: source,
+            transcript_id: source
+          })
+
+    for source <- ["user", "model"],
+        do:
+          reply(pid, %{event_type: "output.transcript.delta", transcript_id: source, text: source})
+
+    reply(pid, %{event_type: "output.audio.append", data: "AwQFBg=="})
+    {c, events} = read_json(c, "turnComplete")
+    assert Enum.any?(events, &(&1["serverContent"]["inputTranscription"]["text"] == "user"))
+    assert Enum.any?(events, &(&1["serverContent"]["outputTranscription"]["text"] == "model"))
+    assert Jason.decode!(@output) in events
+    assert_receive {:log_created, %{final_model: "gemini-live-duplex-1"}}, 2000
+    RealtimeConnection.close(c)
+    assert_receive {:upstream_frame, ^pid, :text, finish}, 2000
+    assert Jason.decode!(finish)["event_type"] == "interaction.complete"
   end
 
   test "SDK query authentication, setup fallback, binary audio and turn accounting reach MCP",

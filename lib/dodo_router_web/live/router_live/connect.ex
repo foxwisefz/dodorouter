@@ -8,7 +8,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     {"openai_responses", "OpenAI Responses"},
     {"anthropic", "Anthropic Messages"},
     {"openai_realtime", "OpenAI Realtime"},
-    {"gemini_live", "Gemini Live"},
+    {"gemini_live", "Live voice"},
     {"chat_audio", "Chat audio clips"}
   ]
   @live_formats ~w(openai_realtime gemini_live)
@@ -104,7 +104,6 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     assigns =
       assign(assigns,
         url: url,
-        socket_url: socket_url,
         url_label:
           cond do
             url == socket_url -> "WebSocket URL"
@@ -155,13 +154,6 @@ defmodule DodoRouterWeb.RouterLive.Connect do
       </div>
 
       <.url_row id="connect-url" label={@url_label} url={@url} />
-      <.url_row
-        :if={@socket_url && @socket_url != @url}
-        id="websocket-url"
-        label="WebSocket URL"
-        url={@socket_url}
-      />
-
       <div id="connect-credentials" class="space-y-1 text-sm text-base-content/75">
         <p>
           Set <code class="font-medium text-base-content">DODO_ROUTER_API_KEY</code>
@@ -199,12 +191,12 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           </a>
         </p>
         <p :if={@format == "gemini_live"}>
-          On a Google routing step, select an AI Studio key and a Live model such as
-          <code>gemini-4-live</code>
-          or <code>gemini-3.8-live</code>. To use GPT with the same client, put an OpenAI
-          Realtime step first using an API key or eligible Codex connection. Reconnect without a resumption handle.
+          Use one WebSocket for Gemini Live 1, Gemini Live Duplex 1, GPT-Realtime or GPT-Live 1.2.
+          Choose the model and provider connection in Routing, then reconnect.
+          Send continuous 16 kHz microphone audio including silence. Duplex and GPT-Live bill for connected time.
+          GPT-Live functions require a separately billed tool backend in Edit route.
           <a class="link link-primary" href="https://www.dodorouter.com/docs/api/gemini-live/">
-            Stream audio with Gemini Live
+            Live audio and tool examples
           </a>
         </p>
         <p :if={@format == "chat_audio"}>
@@ -309,10 +301,6 @@ defmodule DodoRouterWeb.RouterLive.Connect do
     """
   end
 
-  defp connection_url("gemini_live", "node", root), do: root
-  # The Google Python SDK forces TLS. Use a native WebSocket on plain HTTP instances.
-  defp connection_url("gemini_live", "python", "https://" <> _ = root), do: root
-
   defp connection_url(format, _language, root) when format in @live_formats do
     suffix =
       case format do
@@ -320,7 +308,7 @@ defmodule DodoRouterWeb.RouterLive.Connect do
           "/v1/realtime"
 
         "gemini_live" ->
-          "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+          "/v1/live"
       end
 
     uri = URI.new!(root <> suffix)
@@ -336,16 +324,10 @@ defmodule DodoRouterWeb.RouterLive.Connect do
   defp connection_url("anthropic", _language, root), do: root
   defp connection_url(_format, _language, root), do: root <> "/v1"
 
-  defp install_command("gemini_live", "python", "ws://" <> _),
+  defp install_command(format, "python", _url) when format in @live_formats,
     do: "python -m pip install websocket-client"
 
-  defp install_command("gemini_live", "python", _url), do: "python -m pip install google-genai"
-  defp install_command("gemini_live", "node", _url), do: "npm install @google/genai"
-
-  defp install_command("openai_realtime", "python", _url),
-    do: "python -m pip install websocket-client"
-
-  defp install_command("openai_realtime", "node", _url), do: "npm install ws"
+  defp install_command(format, "node", _url) when format in @live_formats, do: "npm install ws"
   defp install_command("anthropic", "python", _url), do: "python -m pip install anthropic"
   defp install_command("anthropic", "node", _url), do: "npm install @anthropic-ai/sdk"
   defp install_command(_format, "python", _url), do: "python -m pip install openai"

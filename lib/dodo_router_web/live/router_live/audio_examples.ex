@@ -62,7 +62,7 @@ defmodule DodoRouterWeb.RouterLive.AudioExamples do
     """
   end
 
-  def snippet("gemini_live", "python", "ws://" <> _rest = url) do
+  def snippet("gemini_live", "python", url) do
     """
     import json
     import os
@@ -81,39 +81,22 @@ defmodule DodoRouterWeb.RouterLive.AudioExamples do
     """
   end
 
-  def snippet("gemini_live", "python", url) do
-    """
-    import asyncio
-    import os
-    from google import genai
-
-    async def main():
-        client = genai.Client(
-            vertexai=False, api_key=os.environ["DODO_ROUTER_API_KEY"],
-            http_options={"base_url": "#{url}", "api_version": "v1beta"},
-        )
-        async with client.aio.live.connect(
-            model="default", config={"response_modalities": ["AUDIO"]}
-        ) as session:
-            print("Audio session ready", session.setup_complete)
-
-    asyncio.run(main())
-    """
-  end
-
   def snippet("gemini_live", "node", url) do
     """
-    import { GoogleGenAI, Modality } from '@google/genai';
+    import WebSocket from 'ws';
 
-    const client = new GoogleGenAI({
-      vertexai: false, apiKey: process.env.DODO_ROUTER_API_KEY,
-      httpOptions: { baseUrl: '#{url}', apiVersion: 'v1beta' }
+    const ws = new WebSocket('#{url}', {
+      headers: { Authorization: 'Bearer ' + process.env.DODO_ROUTER_API_KEY }
     });
-    const session = await client.live.connect({
-      model: 'default', config: { responseModalities: [Modality.AUDIO] },
-      callbacks: { onmessage: message => console.log(message) }
+    ws.on('open', () => ws.send(JSON.stringify({
+      setup: { model: 'models/default', generationConfig: { responseModalities: ['AUDIO'] } }
+    })));
+    ws.once('message', data => {
+      const reply = JSON.parse(data.toString());
+      console.log(reply);
+      ws.close();
     });
-    session.close();
+    ws.on('error', console.error);
     """
   end
 

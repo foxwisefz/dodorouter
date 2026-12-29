@@ -876,11 +876,18 @@ defmodule DodoRouterWeb.RouterLive.Show do
                       }
                       class="alert alert-info mt-2 text-sm"
                     >
-                      Use the Gemini Live audio endpoint. GPT-Live bills by session time and tool delegation may cost extra. Turn boundaries are estimated. Tool backend · {@router.gpt_live_backend ||
+                      Connect to <code>/v1/live</code>. GPT-Live bills by session time and tool delegation may cost extra. Turn boundaries are estimated. Tool backend · {@router.gpt_live_backend ||
                         "Off — choose Edit to enable tools."}
                       <span :if={step.provider == "openai-codex"}>
                         Codex access is unverified. Test in Playground first.
                       </span>
+                    </p>
+                    <p
+                      :if={step.provider == "google" and step.model == "gemini-live-duplex-1"}
+                      class="alert alert-info mt-2 text-sm"
+                    >
+                      Connect to <code>/v1/live</code>
+                      with continuous 16 kHz audio. Google charges for connected time, including silence. Turn boundaries are estimated.
                     </p>
                     <.step_traffic_indicator
                       :if={is_nil(@draft)}

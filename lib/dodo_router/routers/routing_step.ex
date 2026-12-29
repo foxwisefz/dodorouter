@@ -66,7 +66,7 @@ defmodule DodoRouter.Routers.RoutingStep do
   def live_transport_warning(provider, model)
       when provider in ["openai", "openai-codex"] and is_binary(model) do
     if String.starts_with?(String.trim(model), "gpt-live-") do
-      "GPT-Live version unavailable. Choose gpt-live-1.2 on the Gemini Live bridge or gpt-realtime-2.1 for OpenAI Realtime."
+      "GPT-Live version unavailable. Choose gpt-live-1.2 on /v1/live or gpt-realtime-2.1 for OpenAI Realtime."
     end
   end
 

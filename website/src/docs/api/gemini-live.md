@@ -1,17 +1,36 @@
 ---
-title: Gemini Live audio
-navTitle: Gemini Live audio
-description: Use a Gemini Live client with Google or OpenAI Realtime through one router.
+title: Live voice
+navTitle: Live voice
+description: Stream speech and tool calls to Google or OpenAI over one WebSocket.
 order: 8.3
 ---
 
-# Gemini Live audio
+# Live voice
 
-Add a **Google Gemini** provider key from Google AI Studio. In the router’s **Primary model and fallbacks**, select that key and a Live model such as `gemini-4-live` or `gemini-3.8-live`. Use **Custom…** if the model is missing from the picker. Your backend connects to DodoRouter with its **router API key**. DodoRouter supplies the Google key to the Gemini Developer API. [Router URL and key](/docs/api/#base-url-authentication) · [Google AI Studio’s Live API overview](https://aistudio.google.com/docs/live-api).
+Connect your backend to `wss://api.dodorouter.com/r/{router_slug}/v1/live` with `Authorization: Bearer <router key>`. For an [application key](/docs/api/application-routes/) use `/a/{application_id}/v1/live` and send `X-Dodo-Route` on upgrade.
+
+**Migrating from the Google URL?** Replace the entire WebSocket path after the route slug with `/v1/live`. The old path has been removed. Keep the Gemini Live JSON messages, session headers and capture preferences. Clients that automatically append Google's service path need a WebSocket transport with an explicit URL.
+
+In **Routing**, select the provider connection and model. Use **Custom…** for an ID missing from the picker. Reconnect without a checkpoint to switch. The first eligible voice step selects the protocol family for setup retries. An established conversation stays on its serving step.
+
+| Model | Connection | Speech timing |
+| --- | --- | --- |
+| `gemini-live-1`, `gemini-4-live` | Google AI Studio | Native Gemini turns |
+| `gemini-live-duplex-1` | Google AI Studio | Continuous, overlapping speech |
+| `gpt-realtime-2.1` | OpenAI or eligible Codex | Realtime responses |
+| `gpt-live-1.2` | OpenAI project with Live access | Continuous, overlapping speech |
+
+## Gemini Live Duplex 1
+
+Dodo connects to [Google Live Interactions](https://aistudio.google.com/docs/live-api/duplex) with storage disabled. Send continuous 16 kHz mono PCM16, including silence during tool calls. Stream the 24 kHz output to a shallow playback buffer. **Silence counts toward billable time.** Close the socket promptly when finished.
+
+Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD, forced function selection, replay and session resumption are unavailable. A `goAway` requires a fresh session.
+
+Dodo estimates `turnComplete` after a 900 ms gap in nonzero audio and model captions. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
 
 ## Switch to GPT-Live 1.2
 
-Keep your Gemini WebSocket URL, authentication, session ID and audio capture preferences. In **Routing** choose an OpenAI project connection with Live access and enter `gpt-live-1.2`. Review the change and reconnect. Codex OAuth can attempt the same handshake, but access is unverified. Test the model in **Playground** before changing production. OpenAI bills audio by connected time, including silence, at [the Live session rate](https://developers.openai.com/api/docs/models/gpt-live-1.2).
+Keep your `/v1/live` URL, authentication, session ID and audio capture preferences. In **Routing** choose an OpenAI project connection with Live access and enter `gpt-live-1.2`. Review the change and reconnect. Codex OAuth can attempt the same handshake, but access is unverified. Test the model in **Playground** before changing production. OpenAI bills audio by connected time, including silence, at [the Live session rate](https://developers.openai.com/api/docs/models/gpt-live-1.2).
 
 For functions, first open **Edit → GPT-Live tool backend** on the route. Enter a Responses model ID such as `gpt-6-luna` and save. OpenAI bills delegated work separately on the same connection. No backend is selected automatically. Without one, a setup requesting function calls closes with 1008 before dialing GPT-Live. Audio alone requires no backend. Dodo passes your instructions and function schemas to the delegated backend, returns Gemini `toolCall` messages and matches each `toolResponse` by ID. Your application authorizes and executes the functions. Stopping speech does not cancel delegated work.
 
@@ -21,7 +40,7 @@ Stream continuous mono PCM16 at 16 or 24 kHz, including silence. Output uses Mar
 
 ## Switch to OpenAI Realtime
 
-Keep the same Gemini WebSocket URL, router key and client messages. In **Primary model and fallbacks**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
+Keep the same `/v1/live` URL, router key and client messages. In **Primary model and fallbacks**, put an OpenAI API key or eligible OpenAI Codex OAuth connection with `gpt-realtime-2.1` ahead of Google Live steps, then open a fresh connection. To switch back, put `gemini-4-live` first and reconnect. The model in the setup message is a placeholder.
 
 **Check the order before sending audio.** On a fresh connection the first eligible voice step determines which provider receives instructions, speech and tool data. Setup retries stay within that provider. A connected call stays on one step. The [native OpenAI endpoint](/docs/api/realtime/) continues to select only OpenAI steps.
 
@@ -39,57 +58,53 @@ An empty `sessionResumption` is accepted. A valid Google checkpoint still target
 
 ## Send speech and save the reply
 
-To try the model with your microphone in the dashboard, select your Google key and Live model in the Playground. [Playground voice controls](/docs/dashboard/#try-a-live-voice-model).
-
-Install `google-genai` with `python -m pip install google-genai`. Set `DODO_ROUTER_URL` to the HTTPS router root, such as `https://api.dodorouter.com/r/my-agent`, and set `DODO_ROUTER_API_KEY`. This server-side Python example sends a spoken question from `input.wav` and saves Gemini’s answer to `reply.wav`.
+Install `python -m pip install websocket-client`. Set `DODO_ROUTER_API_KEY` and `DODO_LIVE_URL` to your router key and full WebSocket URL. This example streams up to 12 seconds of a mono 16 kHz PCM16 question, padding with silence, and saves the first 12 seconds of received audio. It opens a billable connection. Choose a model with voice activity detection or continuous audio.
 
 ```python
-import asyncio
-import os
-import wave
+import base64, json, os, threading, time, wave
+from contextlib import closing
+from websocket import create_connection, WebSocketTimeoutException
 
-from google import genai
-from google.genai import types
-
-async def main():
-    client = genai.Client(
-        vertexai=False,
-        api_key=os.environ["DODO_ROUTER_API_KEY"],
-        http_options={
-            "base_url": os.environ["DODO_ROUTER_URL"].rstrip("/"),
-            "api_version": "v1beta",
-        },
-    )
-    config = {
-        "response_modalities": ["AUDIO"],
-        "realtime_input_config": {"automatic_activity_detection": {"disabled": True}},
-    }
-    async with client.aio.live.connect(model="default", config=config) as session:
-        with wave.open("input.wav", "rb") as clip:
-            if (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) != (1, 2, 16000):
-                raise ValueError("Supply a mono, 16-bit PCM WAV file at 16 kHz")
-            await session.send_realtime_input(activity_start=types.ActivityStart())
-            while chunk := clip.readframes(1600):
-                audio = types.Blob(data=chunk, mime_type="audio/pcm;rate=16000")
-                await session.send_realtime_input(audio=audio)
-            await session.send_realtime_input(activity_end=types.ActivityEnd())
-
-        with wave.open("reply.wav", "wb") as reply:
-            reply.setparams((1, 2, 24000, 0, "NONE", "PCM"))
-            async for message in session.receive():
-                if message.data:
-                    reply.writeframesraw(message.data)
-
-asyncio.run(main())
+headers = {"Authorization": "Bearer " + os.environ["DODO_ROUTER_API_KEY"]}
+with closing(create_connection(os.environ["DODO_LIVE_URL"], header=headers, timeout=10)) as ws:
+    ws.send(json.dumps({"setup": {"model": "models/default",
+        "generationConfig": {"responseModalities": ["AUDIO"]}}}))
+    if "setupComplete" not in json.loads(ws.recv()):
+        raise RuntimeError("Live setup failed")
+    with wave.open("input.wav", "rb") as clip:
+        if clip.getparams()[:3] != (1, 2, 16000):
+            raise ValueError("Use mono 16 kHz PCM16")
+        audio = clip.readframes(12 * 16000)
+    start = time.monotonic()
+    def send_audio():
+        for i in range(120):
+            time.sleep(max(0, start + i / 10 - time.monotonic()))
+            chunk = audio[i*3200:(i+1)*3200].ljust(3200, bytes(1))
+            ws.send(json.dumps({"realtimeInput": {"audio": {
+                "mimeType": "audio/pcm;rate=16000",
+                "data": base64.b64encode(chunk).decode()}}}))
+    sender = threading.Thread(target=send_audio, daemon=True)
+    sender.start()
+    ws.settimeout(0.5)
+    with wave.open("reply.wav", "wb") as reply:
+        reply.setparams((1, 2, 24000, 0, "NONE", "PCM"))
+        while time.monotonic() - start < 12:
+            try:
+                event = json.loads(ws.recv())
+            except WebSocketTimeoutException:
+                continue
+            turn = event.get("serverContent", {}).get("modelTurn", {})
+            for part in turn.get("parts", []):
+                if "inlineData" in part:
+                    reply.writeframesraw(base64.b64decode(part["inlineData"]["data"]))
+    sender.join()
 ```
-
-For microphone conversations, send PCM chunks as you capture them and play the returned mono, 24 kHz PCM as it arrives. Gemini’s default voice activity detection recognizes pauses and interruptions. The example uses manual activity boundaries so the entire file counts as one turn. [Google’s server-side SDK tutorial](https://aistudio.google.com/docs/live-api/get-started-sdk) · [Audio and turn detection](https://aistudio.google.com/docs/live-api/capabilities).
 
 ## WebSocket clients
 
-Open `wss://api.dodorouter.com/r/{router_slug}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`. A server-side client can send its router key in `Authorization: Bearer …` or `x-goog-api-key`. The route also accepts the Google JavaScript SDK’s `key` query parameter. Keep the router key on your server and redact that parameter in reverse-proxy access logs.
+Open `wss://api.dodorouter.com/r/{router_slug}/v1/live`. A server-side client can send its router key in `Authorization: Bearer …` or `x-goog-api-key`. The route also accepts the `key` query parameter. Keep the router key on your server and redact that parameter in reverse-proxy access logs.
 
-Send `setup` as the first JSON message. On Google steps, DodoRouter selects the model from the routing step and preserves the session options, including voice, transcription and tools. Wait for `setupComplete` before sending `realtimeInput`. Audio chunks travel as base64 inside JSON. Use `serverContent.interrupted` to clear pending playback when the user interrupts. [Gemini Live protocol reference](https://ai.google.dev/api/live).
+Send `setup` as the first JSON message. On native Google steps, DodoRouter selects the model from the routing step and preserves the session options, including voice, transcription and tools. Wait for `setupComplete` before sending `realtimeInput`. Audio chunks travel as base64 inside JSON. Use `serverContent.interrupted` to clear pending playback when the user interrupts. [Gemini Live protocol reference](https://ai.google.dev/api/live).
 
 ## Save audio for playback
 
@@ -102,7 +117,7 @@ X-Dodo-Capture-Audio: output
 | Value | Saved with each turn |
 | --- | --- |
 | `input` | Microphone audio forwarded to Gemini |
-| `output` | Reply audio received from Gemini |
+| `output` | Reply audio received from the model |
 | `both` | Separate microphone and reply clips |
 
 If your client cannot set headers, add `dodo_capture_audio=output` to the WebSocket query instead. Use exactly one option. Missing, duplicate or unsupported values leave capture off. DodoRouter consumes the option locally. Choose again on each connection, including when resuming a session. Transcription settings are independent.

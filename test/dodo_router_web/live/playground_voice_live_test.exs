@@ -20,9 +20,15 @@ defmodule DodoRouterWeb.PlaygroundVoiceLiveTest do
     for {key, model, protocol} <- [
           {google, "gemini-3.8-live", "gemini"},
           {google, "gemini-4-live", "gemini"},
+          {google, "gemini-live-1", "gemini"},
+          {google, "gemini-live-duplex-1", "gemini"},
           {openai, "gpt-realtime-2.1", "openai"}
         ] do
       pick(view, key, model)
+
+      if model == "gemini-live-duplex-1",
+        do: assert(has_element?(view, "#playground-voice-panel", "including silence"))
+
       assert has_element?(view, ~s(#playground-model-options option[value="#{model}"]))
       assert has_element?(view, "#playground-chat-panel[hidden]")
       assert has_element?(view, "#playground-voice-panel:not([hidden]) #playground-start-voice")

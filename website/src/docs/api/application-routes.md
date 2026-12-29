@@ -38,6 +38,6 @@ Send a shared session ID on all participating routers. The default header is `X-
 
 ## Compatibility and errors
 
-The same paths under `/v1`, `/ws` and `/recordings` work under both roots. For [Gemini Live](/docs/api/gemini-live/) and OpenAI Realtime, send the route header during the WebSocket upgrade. The connection keeps its selected route. If your SDK cannot send custom headers, use the dedicated `/r/{router_slug}` root with the same application key. Omit `X-Dodo-Route` on that root. A conflicting or repeated route header with an application key returns HTTP 401. The key identifies the application on dedicated URLs.
+The same paths under `/v1` and `/recordings` work under both roots. For [Live voice](/docs/api/gemini-live/) and OpenAI Realtime, send the route header during the WebSocket upgrade. The connection keeps its selected route. If your SDK cannot send custom headers, use the dedicated `/r/{router_slug}` root with the same application key. Omit `X-Dodo-Route` on that root. A conflicting or repeated route header with an application key returns HTTP 401. The key identifies the application on dedicated URLs.
 
 The application path returns HTTP 401 for a missing, repeated or incorrect route header, an unknown application, a router outside the application or a mismatched or revoked key. There is no default route. DodoRouter consumes the header before forwarding. Removing membership prevents new requests with that application key on both URL forms. Revoke the router key separately to disable direct access through the router URL.

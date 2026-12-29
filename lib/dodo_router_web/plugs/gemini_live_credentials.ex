@@ -1,5 +1,5 @@
 defmodule DodoRouterWeb.Plugs.GeminiLiveCredentials do
-  @moduledoc "Consumes Google SDK credentials on the native Gemini Live route."
+  @moduledoc "Consumes optional Google-style credentials and capture preferences on /v1/live."
   import Plug.Conn
 
   def init(opts), do: opts

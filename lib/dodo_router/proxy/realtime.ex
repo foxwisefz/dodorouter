@@ -42,6 +42,8 @@ defmodule DodoRouter.Proxy.Realtime do
   def protocol("openai", model) when is_binary(model),
     do: if(Regex.match?(@openai_model, model), do: :openai)
 
+  def protocol("google", "gemini-live-duplex-1"), do: :duplex
+
   def protocol("google", model) when is_binary(model),
     do: if(Regex.match?(@gemini_model, model), do: :gemini)
 
@@ -49,7 +51,7 @@ defmodule DodoRouter.Proxy.Realtime do
 
   def playground_protocol(provider, model) do
     case protocol(provider, model) do
-      :gpt_live -> :gemini
+      family when family in [:gpt_live, :duplex] -> :gemini
       other -> other
     end
   end
@@ -67,7 +69,7 @@ defmodule DodoRouter.Proxy.Realtime do
 
         owner == router.user_id and
           (family == requested_protocol or
-             (requested_protocol == :gemini and family in [:openai, :gpt_live]))
+             (requested_protocol == :gemini and family in [:openai, :gpt_live, :duplex]))
 
       _ ->
         false
@@ -100,14 +102,26 @@ defmodule DodoRouter.Proxy.Realtime do
     connect_steps(
       steps,
       fn step ->
-        if protocol(step.provider, step.model) == :gpt_live,
-          do: live,
-          else: realtime <> "?" <> URI.encode_query(%{"model" => step.model})
+        case protocol(step.provider, step.model) do
+          :duplex ->
+            Application.get_env(
+              :dodo_router,
+              :duplex_url,
+              "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
+            )
+
+          :gpt_live ->
+            live
+
+          :openai ->
+            realtime <> "?" <> URI.encode_query(%{"model" => step.model})
+        end
       end,
       fn step, url, token ->
         auth = [{"authorization", "Bearer " <> token}]
 
         case protocol(step.provider, step.model) do
+          :duplex -> dial.(:duplex, url, [{"x-goog-api-key", token}])
           :gpt_live -> dial.(:gpt_live, url, auth)
           :openai -> dial.(:openai, url, Adapter.build_forwarded_headers(headers, auth))
         end
@@ -170,8 +184,8 @@ defmodule DodoRouter.Proxy.Realtime do
           attempts = previous ++ [Map.put(attempt, :status, "success")]
           {:halt, {:ok, connection, step, attempts}}
 
-        {:error, :backend_required} ->
-          {:halt, {:error, :backend_required}}
+        {:error, reason} when reason in [:backend_required, :unsupported_setup] ->
+          {:halt, {:error, reason}}
 
         {:error, reason} ->
           failed =

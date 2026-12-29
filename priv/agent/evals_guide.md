@@ -312,13 +312,10 @@ GPT-Live 1.2 is available through the Gemini Live audio bridge. Select `gpt-live
 
 A [Gemini Live client](https://www.dodorouter.com/docs/api/gemini-live/#switch-to-openai-realtime) can use an OpenAI Realtime step first on the router. Reconnect without a checkpoint. In `list_logs`, use provider `openai`. With body access, `get_log` reports `response_body.bridge` as `gemini_live_to_openai`, the client’s `request_body.setup`, the translated timeline and OpenAI `response_body.usage` across tool rounds. Count usage once. The Gemini-compatible totals describe the same tokens. Frame timing describes translated messages.
 
-To send native Gemini Live traffic, configure a Google routing step with an AI Studio
-key and a Live model. Point the Google Gen AI SDK at the router root
-(`https://api.dodorouter.com/r/<slug>`) with API version `v1beta` and the
-router's proxy API key. [SDK audio example](https://www.dodorouter.com/docs/api/gemini-live/).
+Use [Live voice](https://www.dodorouter.com/docs/api/gemini-live/) at `wss://api.dodorouter.com/r/<slug>/v1/live` or `/a/<application_id>/v1/live` with the route header. Send the proxy key as Bearer and use Gemini Live JSON frames. The old Google SDK service path is gone. Select Google `gemini-live-1` for native turns or `gemini-live-duplex-1` for overlapping audio. Duplex requires continuous 16 kHz PCM including billable silence. Its 900 ms gaps infer boundaries. Read `response_body.usageMetadata.cumulativeUsage` as snapshots, never sum them. Duplex is unavailable for replay.
 
 For a URL and client example specific to a router, open **Connect your app**
-on its dashboard page. Choose **OpenAI Realtime** or **Gemini Live** for a
+on its dashboard page. Choose **OpenAI Realtime** or **Live voice** for a
 voice WebSocket, or **Chat audio clips** for audio over Chat Completions.
 
 An operator can try the same speech models in the dashboard Playground.

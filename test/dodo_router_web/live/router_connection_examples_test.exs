@@ -84,9 +84,7 @@ defmodule DodoRouterWeb.RouterConnectionExamplesTest do
 
     for {format, path, guide} <- [
           {"openai_realtime", "/v1/realtime", "realtime"},
-          {"gemini_live",
-           "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
-           "gemini-live"}
+          {"gemini_live", "/v1/live", "gemini-live"}
         ] do
       for client <- ~w(websocket python node) do
         example = select_example(ctx.view, format, client)
@@ -95,22 +93,9 @@ defmodule DodoRouterWeb.RouterConnectionExamplesTest do
         assert has_element?(ctx.view, "#connect a[href$='/docs/api/#{guide}/']")
         assert example =~ "DODO_ROUTER_API_KEY"
 
-        google_sdk? =
-          format == "gemini_live" and
-            (client == "node" or
-               (client == "python" and String.starts_with?(ctx.router_url, "https://")))
-
-        if google_sdk? do
-          assert has_element?(ctx.view, "#connect-url-label", "SDK base URL")
-          assert copied_text(ctx.view, "#copy-connect-url") == ctx.router_url
-          assert copied_text(ctx.view, "#copy-websocket-url") == ws_root <> path
-          assert example =~ ctx.router_url
-          assert example =~ "v1beta"
-        else
-          assert has_element?(ctx.view, "#connect-url-label", "WebSocket URL")
-          assert copied_text(ctx.view, "#copy-connect-url") == ws_root <> path
-          assert example =~ ws_root <> path
-        end
+        assert has_element?(ctx.view, "#connect-url-label", "WebSocket URL")
+        assert copied_text(ctx.view, "#copy-connect-url") == ws_root <> path
+        assert example =~ ws_root <> path
       end
     end
   end

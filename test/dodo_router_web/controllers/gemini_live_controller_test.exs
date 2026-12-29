@@ -9,7 +9,19 @@ defmodule DodoRouterWeb.GeminiLiveControllerTest do
   setup do
     user = AccountsFixtures.user_fixture()
     {router, key} = RoutersFixtures.router_fixture(user)
-    %{user: user, router: router, key: key, path: "/r/#{router.slug}/ws/#{@method}"}
+    %{user: user, router: router, key: key, path: "/r/#{router.slug}/v1/live"}
+  end
+
+  test "no retired Google URL for routers or applications", ctx do
+    for prefix <- ["/r/#{ctx.router.slug}", "/a/#{Ecto.UUID.generate()}"] do
+      assert :error ==
+               Phoenix.Router.route_info(
+                 DodoRouterWeb.Router,
+                 "GET",
+                 prefix <> "/ws/#{@method}",
+                 "localhost"
+               )
+    end
   end
 
   test "accepts SDK query or header credentials and Bearer after slug validation", ctx do

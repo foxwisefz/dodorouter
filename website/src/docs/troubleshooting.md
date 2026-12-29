@@ -56,7 +56,7 @@ Server logs identify the save stage, HTTP status when available and failure cate
 
 ### Audio requests fail during setup
 
-For Gemini Live, set the Google Gen AI SDK base URL to the router root, use API version `v1beta` and supply the router key to the SDK. Check that a Google routing step has an AI Studio key with access to the configured Live model. On a raw WebSocket, send one `setup` message and wait for `setupComplete` before streaming audio. [Gemini Live setup](/docs/api/gemini-live/).
+Getting 404 with Gemini Live? Replace the Google service path with `/v1/live` and use a direct WebSocket client. Copy the full URL from **Connect your app → Live voice**. For Duplex, keep sending 16 kHz PCM during pauses or the conversation can stall.
 
 For `gpt-realtime-2.1`, use the router’s `/v1/realtime` WebSocket URL. HTTP `426` means the server needs a WebSocket upgrade. HTTP `400` can mean the chain lacks an eligible OpenAI Realtime step, or that the request supplied an unsupported option such as an idempotency key. If the socket opens and reports `upstream_unavailable`, check the provider key and the model access on each eligible step. [Realtime setup](/docs/api/realtime/).
 

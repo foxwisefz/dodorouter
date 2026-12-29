@@ -25,12 +25,12 @@ Send an application key or existing route key as `Authorization: Bearer …` or 
 | OpenAI Chat Completions | `$DODO_ROUTER_URL/v1` | `/chat/completions` |
 | OpenAI Responses | `$DODO_ROUTER_URL/v1` | `/responses` |
 | OpenAI Realtime WebSocket | Router root with `wss://` scheme | `/v1/realtime` |
-| Google Gen AI SDK (Gemini Live) | `$DODO_ROUTER_URL`, API version `v1beta` | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
+| Live voice | WebSocket root with `wss://` | `/v1/live` |
 | [ElevenLabs speech](/docs/api/speech/) | `$DODO_ROUTER_URL/v1` | `/audio/speech` |
 | [Application events](/docs/api/events/) | `$DODO_ROUTER_URL/v1` | `/events` or `/traces` for OTLP JSON |
 | Anthropic Messages | `$DODO_ROUTER_URL` | `/v1/messages` |
 
-Open your router’s **Connect your app** panel to copy the URL and a matching client example. Choose **OpenAI Realtime** or **Gemini Live** for a voice WebSocket, or **Chat audio clips** for audio over Chat Completions. [Run a Python or Node.js example](/docs/api/sdks/).
+Open your router’s **Connect your app** panel to copy the URL and a matching client example. Choose **OpenAI Realtime** or **Live voice** for a voice WebSocket, or **Chat audio clips** for audio over Chat Completions. [Run a Python or Node.js example](/docs/api/sdks/).
 
 ## Verify your connection with the models list
 
@@ -58,7 +58,7 @@ Append these paths to `DODO_ROUTER_URL`. Each uses the router API key.
 | POST | `/v1/audio/speech/cancel` | [Interrupt active synthesis](/docs/api/speech/#interrupt-a-live-request) by cancellation UUID. |
 | POST | `/v1/responses` | Send text or typed input items. [Responses](/docs/api/responses/) |
 | GET (WebSocket upgrade) | `/v1/realtime` | Exchange live audio with an OpenAI Realtime model. [Realtime audio](/docs/api/realtime/) |
-| GET (WebSocket upgrade) | `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | Stream speech with the Google Gen AI SDK. [Gemini Live audio](/docs/api/gemini-live/) |
+| GET (WebSocket upgrade) | `/v1/live` | [Stream voice and tools with Google or OpenAI](/docs/api/gemini-live/) |
 | GET | `/v1/models` | List this router's model entry. |
 | POST | `/recordings/start` | Start a capture window. [Recordings API](/docs/api/recordings/) |
 | GET | `/recordings/active` | Read the active capture window. |

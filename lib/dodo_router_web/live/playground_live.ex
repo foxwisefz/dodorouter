@@ -601,7 +601,12 @@ defmodule DodoRouterWeb.PlaygroundLive do
               ]
 
             "google" ->
-              [{"gemini-4-live", "Live voice"}, {"gemini-3.8-live", "Live voice"}]
+              [
+                {"gemini-live-1", "Live voice"},
+                {"gemini-live-duplex-1", "Full-duplex voice"},
+                {"gemini-4-live", "Live voice"},
+                {"gemini-3.8-live", "Live voice"}
+              ]
 
             _ ->
               []
@@ -1222,6 +1227,10 @@ defmodule DodoRouterWeb.PlaygroundLive do
           <p class="break-all font-mono text-xs text-base-content/60">{@model}</p>
         </div>
       </div>
+      <p :if={@model == "gemini-live-duplex-1"} class="text-sm">
+        Gemini can speak and listen at the same time. Google charges for connected time, including silence.
+        End the conversation when finished. Turn boundaries are estimated.
+      </p>
       <p :if={@model == "gpt-live-1.2"} class="text-sm">
         OpenAI charges for connected time, including silence. Disconnect when finished. Turn boundaries are inferred from output pauses.
       </p>
