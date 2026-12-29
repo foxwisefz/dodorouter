@@ -46,9 +46,11 @@ The router has zero routing steps. Add at least one on the router's page under P
 
 Open the step under **Primary model and fallbacks**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Provider connections**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
 
-### "Failed to store API key securely" when adding a provider key
+### ChatGPT authorized but the connection was not saved
 
-Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are invalid. See the callout in [Self-hosting](/docs/self-hosting/).
+If the storage token expired, the server administrator needs to renew the Infisical machine identity token, update `INFISICAL_TOKEN` and restart DodoRouter with the updated environment. For denied access, check `INFISICAL_PROJECT_ID`, the environment and folder write permissions. See [Self-hosting](/docs/self-hosting/). Retry the connection once storage works. An existing label conflict can be resolved by renaming the conflicting connection.
+
+Server logs identify the save stage, HTTP status when available and failure category. Never include credentials in support messages.
 
 ## Request and provider errors
 
