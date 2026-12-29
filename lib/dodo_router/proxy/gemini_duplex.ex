@@ -1,5 +1,6 @@
 defmodule DodoRouter.Proxy.GeminiDuplex do
   @moduledoc "Translate the Live audio contract to Google's full-duplex Live Interactions socket."
+  alias DodoRouter.Proxy.VoiceGap
   defstruct allowed: [], pending: %{}, speakers: %{}, timer: nil, usage: nil, closed: false
 
   defp tools(%{"tool_choice" => "none"}), do: []
@@ -121,19 +122,19 @@ defmodule DodoRouter.Proxy.GeminiDuplex do
   def server(s, %{"event_type" => "output.transcript.delta", "text" => text} = event)
       when is_binary(text) do
     case s.speakers[event["transcript_id"]] || event["source"] do
-      "user" -> content(s, %{"inputTranscription" => %{"text" => text}})
-      "model" -> content(arm(s), %{"outputTranscription" => %{"text" => text}})
-      _ -> ok(s)
+      "user" ->
+        content(s, %{"inputTranscription" => %{"text" => text}})
+
+      "model" ->
+        content(VoiceGap.arm(s, :duplex_gap), %{"outputTranscription" => %{"text" => text}})
+
+      _ ->
+        ok(s)
     end
   end
 
   def server(s, %{"event_type" => "output.audio.append", "data" => data}) when is_binary(data) do
-    blob = %{"mimeType" => "audio/pcm;rate=24000", "data" => data}
-    # Duplex streams silence too. Silent packets must not postpone the caption boundary forever.
-    with {:ok, pcm} <- Base.decode64(data) do
-      s = if pcm == :binary.copy(<<0>>, byte_size(pcm)), do: s, else: arm(s)
-      content(s, %{"modelTurn" => %{"parts" => [%{"inlineData" => blob}]}})
-    end
+    VoiceGap.audio(s, data, :duplex_gap)
   end
 
   def server(s, %{"event_type" => "interaction.requires_reconnection"}),
@@ -149,11 +150,6 @@ defmodule DodoRouter.Proxy.GeminiDuplex do
   def server(s, _), do: ok(s)
 
   defp content(s, fields), do: ok(s, [], [%{"serverContent" => fields}])
-
-  defp arm(s) do
-    if s.timer, do: Process.cancel_timer(s.timer)
-    %{s | timer: :erlang.start_timer(900, self(), :duplex_gap)}
-  end
 
   def boundary(s, reason) do
     usage = %{"boundary" => reason, "cumulativeUsage" => s.usage}

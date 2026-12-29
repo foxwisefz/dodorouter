@@ -22,6 +22,19 @@ defmodule DodoRouter.Proxy.GPTLiveTest do
       "toolResponse" => %{"functionResponses" => [%{"id" => id, "response" => %{"ok" => true}}]}
     }
 
+  test "continuous silence is forwarded but does not start or postpone a turn" do
+    {:ok, session} = LiveSetup.convert(%{})
+    s = GPTLive.new(session, nil)
+    silence = %{"type" => "session.output_audio.delta", "delta" => "AAAAAA=="}
+    assert {:ok, ^s, [], [_]} = GPTLive.server(s, silence)
+    assert {:ok, active, [], [_]} = GPTLive.server(s, %{silence | "delta" => "AAE="})
+    assert {:ok, ^active, [], [_]} = GPTLive.server(active, silence)
+    ref = active.timer
+    assert_receive {:timeout, ^ref, :gpt_live_gap}, 1600
+    {done, _} = GPTLive.boundary(active, "output_gap")
+    assert {:ok, ^done, [], [_]} = GPTLive.server(done, silence)
+  end
+
   test "only declared functions run, once, with correctly matched parallel results" do
     {:ok, session} =
       LiveSetup.convert(%{"tools" => [%{"functionDeclarations" => [%{"name" => "search"}]}]})

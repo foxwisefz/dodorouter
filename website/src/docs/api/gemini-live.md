@@ -36,7 +36,7 @@ For functions, first open **Edit → GPT-Live tool backend** on the route. Enter
 
 Stream continuous mono PCM16 at 16 or 24 kHz, including silence. Output uses Marin at 24 kHz. Dodo maps transcript deltas and treats text messages as context, without forcing speech. Keep context appends under 500 tokens. GPT-Live controls speech timing. Manual turn triggers, Gemini VAD settings, provider resumption, video and native OpenAI Live clients are unsupported.
 
-[GPT-Live has no per-response end signal](https://developers.openai.com/api/docs/guides/live-migration). Dodo sends a compatibility `turnComplete` after 900 ms without output audio or captions. A long pause can split one answer. Track playback and interruptions in your application. Check `response_body.usage.boundary` for `output_gap` or `socket_close`. Seconds are incremental, and a final accounting record may contain no speech. A missing final usage event leaves totals provisional. Tool-enabled costs are unpriced. GPT-Live is not a replay target.
+[GPT-Live has no per-response end signal](https://developers.openai.com/api/docs/guides/live-migration). Dodo sends a compatibility `turnComplete` after 900 ms without nonzero output audio or model captions. A long pause can split one answer. Track playback and interruptions in your application. Check `response_body.usage.boundary` for `output_gap` or `socket_close`. Seconds are incremental, and a final accounting record may contain no speech. A missing final usage event leaves totals provisional. Tool-enabled costs are unpriced. GPT-Live is not a replay target.
 
 ## Switch to OpenAI Realtime
 

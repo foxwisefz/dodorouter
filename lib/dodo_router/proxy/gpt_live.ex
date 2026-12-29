@@ -2,6 +2,8 @@ defmodule DodoRouter.Proxy.GPTLive do
   @moduledoc "Gemini audio and function events on a full-duplex OpenAI Live session."
   alias DodoRouter.Proxy.LiveBridge
 
+  alias DodoRouter.Proxy.VoiceGap
+
   defstruct [
     :input,
     :allowed,
@@ -143,13 +145,15 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   def server(s, %{"type" => "session.output_audio.delta", "delta" => data})
       when is_binary(data) do
-    blob = %{"mimeType" => "audio/pcm;rate=24000", "data" => data}
-    output(s, %{"modelTurn" => %{"parts" => [%{"inlineData" => blob}]}})
+    VoiceGap.audio(s, data, :gpt_live_gap)
   end
 
   def server(s, %{"type" => "session.output_transcript.delta", "delta" => text})
       when is_binary(text),
-      do: output(s, %{"outputTranscription" => %{"text" => text}})
+      do:
+        ok(VoiceGap.arm(s, :gpt_live_gap), [], [
+          %{"serverContent" => %{"outputTranscription" => %{"text" => text}}}
+        ])
 
   def server(s, %{"type" => "session.input_transcript.delta", "delta" => text})
       when is_binary(text),
@@ -208,12 +212,6 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   # GPT-Live doesn't signal utterance boundaries. Only split on output gaps,
   # never cancel speech or a delegated action based on microphone activity.
-  defp output(s, fields) do
-    if s.timer, do: Process.cancel_timer(s.timer)
-    timer = :erlang.start_timer(900, self(), :gpt_live_gap)
-    ok(%{s | timer: timer}, [], [%{"serverContent" => fields}])
-  end
-
   def boundary(s, reason) do
     usage = %{
       "seconds" => s.seconds - s.reported,
