@@ -203,9 +203,12 @@ defmodule DodoRouterWeb.RouterLive.Setup do
           {:ok, key} ->
             {:noreply, choose_model(socket, key)}
 
-          _ ->
-            {:noreply,
-             assign(socket, device: nil, message: "Could not save the ChatGPT connection.")}
+          {:error, reason} ->
+            message =
+              "ChatGPT authorized, but the connection was not saved. " <>
+                DodoRouter.Providers.CredentialError.report(reason)
+
+            {:noreply, assign(socket, device: nil, message: message)}
         end
 
       _ ->

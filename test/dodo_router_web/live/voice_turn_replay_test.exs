@@ -59,6 +59,16 @@ defmodule DodoRouterWeb.VoiceTurnReplayTest do
     assert has_element?(view, "#voice-turn-form option[value='disabled']")
     assert has_element?(view, "#voice-turn-form option[value='minimal']")
     assert has_element?(view, "#live-trial-form")
+    assert has_element?(view, "#voice-session-form option[value='gemini-live-duplex-1']")
+    assert has_element?(view, "#voice-session-form option[value='gpt-live-1.2']")
+
+    view
+    |> form("#voice-session-form",
+      session_replay: %{provider_key_id: ctx.key.id, model: "gemini-live-duplex-1"}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#voice-session-error", "complete")
   end
 
   test "selecting a turn changes the audio preview and recorded model, keeping explicit overrides",

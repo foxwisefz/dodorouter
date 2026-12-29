@@ -91,14 +91,10 @@ defmodule DodoRouterWeb.Router do
         get "/realtime", RealtimeProxyController, :connect
       end
 
-      # Google SDKs send their router key as a query parameter or Google header.
-      # Normalize it here, then apply the ordinary proxy authorization pipeline.
-      scope "/ws" do
+      # Normalize optional Live credentials before the same route and billing checks.
+      scope "/v1" do
         pipe_through [:gemini_live_credentials, :proxy_api]
-
-        get "/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
-            RealtimeProxyController,
-            :gemini
+        get "/live", RealtimeProxyController, :live
       end
 
       # Recordings API - start/stop server-side request capture

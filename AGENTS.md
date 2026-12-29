@@ -19,7 +19,7 @@ The proxy supports **OpenAI**, **Anthropic** and **Gemini Live** clients. Each p
 - `POST /r/:router_slug/v1/messages` — Anthropic-compatible messages (streaming and sync)
 - `GET /r/:router_slug/v1/models` — OpenAI-compatible models list
 - `GET /r/:router_slug/v1/realtime` — OpenAI Realtime speech-to-speech WebSocket. Setup uses configured OpenAI Realtime steps. A connected conversation stays on its serving step.
-- `GET /r/:router_slug/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` — native Gemini Live on the Gemini Developer API. The Google Gen AI SDK uses the router root as its base URL. The Gemini credentials plug accepts its header or query key and passes the router key through the usual proxy authentication and billing checks.
+- `GET /r/:router_slug/v1/live` — Gemini-compatible WebSocket for native Google Live, Google Live Interactions Duplex, OpenAI Realtime and GPT-Live. Also available at `/a/:application_id/v1/live` with the route header. Apply the Live credentials plug before proxy authentication and billing.
 
 The Anthropic endpoint converts incoming Anthropic-format requests to OpenAI format internally, dispatches through the same proxy pipeline, then converts the response back to Anthropic format. This is handled by `AnthropicFormat` and `AnthropicProxyController`. Streaming uses SSE events in Anthropic's format.
 

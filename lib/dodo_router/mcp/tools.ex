@@ -135,8 +135,8 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "Realtime rows report saved OpenAI Realtime or Gemini Live turns and setup failures. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
-          "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
+          "Realtime rows include /v1/live and /v1/realtime turns and setup failures. GPT-Live and Gemini Live Duplex 1 infer boundaries after 900 ms without nonzero audio or model captions. Duplex usage snapshots are cumulative. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
+          "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay on Gemini Live, Gemini Duplex, GPT Realtime or GPT-Live with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>
@@ -338,9 +338,9 @@ defmodule DodoRouter.MCP.Tools do
           "For native xAI Responses, read request_body.tools and tool_choice, response_body.output for calls and URL annotations, usage.server_side_tool_usage_details for x_posts_fetched and x_users_fetched, and dodo_stream_events (check dodo_stream_events_truncated). " <>
           "For ElevenLabs speech, inspect request_body.voice_settings and response_body.status, output_format, characters (input), character_cost (provider units when reported) and provider_request_id. " <>
           "Live OpenAI Realtime including Gemini-bridged traffic uses provider openai for API keys and eligible Codex OAuth connections. Codex plan turns report zero marginal cost. Compare list_cost_usd where priced. " <>
-          "For Gemini clients served by OpenAI, response_body.bridge is gemini_live_to_openai. Inspect request_body.setup, timeline and accumulated response_body.usage across tool rounds. " <>
+          "For GPT-Live 1.2 via Gemini, response_body.bridge is gemini_live_to_gpt_live. Inspect usage.seconds (incremental), boundary (inferred output_gap or socket_close), finalized and backend_tokens. These are not native turn boundaries. For Gemini clients served by OpenAI Realtime, response_body.bridge is gemini_live_to_openai. Inspect request_body.setup, timeline and accumulated response_body.usage across tool rounds. " <>
           "Gemini Live response_body.stream_timing pairs columns with frames for upstream arrival, dispatch and local send offsets in microseconds, PCM duration, mailbox depth and pending socket bytes. Check dropped. Local writes do not confirm receipt. " <>
-          "For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
+          "For reconnects, response_body.continuity.status distinguishes fresh, native_resumed and context_sent. turns counts transcript turns sent at setup, never confirmed recall. For realtime turns, response_body holds status and reported usage (OpenAI usage or Gemini usageMetadata). " <>
           "Read transcript.input for the user's speech and transcript.output for the model's reply when supplied. " <>
           "OpenAI input transcription can arrive after the turn is logged. Each side is capped at 64 KiB per turn. " <>
           "truncation_flags identifies clipped sides. " <>
@@ -348,7 +348,7 @@ defmodule DodoRouter.MCP.Tools do
           "With logs:read_bodies, new Gemini Live turns and voice replays include response_body.timeline in router-observed order. " <>
           "Optional Gemini and replay response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
-          "Events carry a UTC at timestamp and offset_ms from the first event in the turn. " <>
+          "Events carry a UTC at timestamp and offset_ms from the first event in the turn. For GPT-Live and Gemini Duplex, turn_completed can mark an inferred pause or socket_close. Check usage.boundary or usageMetadata.boundary. A billing-only close record is not another spoken turn. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
           "Read Gemini tool definitions and options in request_body.setup.tools and toolConfig. gemini_tools_truncated flags incomplete tool settings. " <>
           "Read the Gemini Live setup prompt in request_body.setup.systemInstruction.parts[].text with body access. " <>

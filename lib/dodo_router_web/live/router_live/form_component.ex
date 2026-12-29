@@ -50,6 +50,16 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
         </p>
         <.input
           :if={@action == :edit}
+          field={@form[:gpt_live_backend]}
+          type="text"
+          label="GPT-Live tool backend"
+          placeholder="Off · e.g. gpt-6-luna"
+        />
+        <p :if={@action == :edit} class="text-xs text-base-content/70 -mt-2">
+          Enter an OpenAI Responses model ID to enable function calls on GPT-Live. The same connection is billed separately for delegated work. Leave blank for audio without tools.
+        </p>
+        <.input
+          :if={@action == :edit}
           field={@form[:speech_provider_key_id]}
           type="select"
           label="Speech synthesis"
@@ -97,7 +107,7 @@ defmodule DodoRouterWeb.RouterLive.FormComponent do
     save_router(
       socket,
       socket.assigns.action,
-      Map.take(router_params, ~w(name session_header speech_provider_key_id))
+      Map.take(router_params, ~w(name session_header speech_provider_key_id gpt_live_backend))
     )
   end
 

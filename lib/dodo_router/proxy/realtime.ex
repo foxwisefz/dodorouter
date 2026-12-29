@@ -2,10 +2,8 @@ defmodule DodoRouter.Proxy.Realtime do
   @moduledoc "Selects configured speech-to-speech models for native OpenAI and Gemini WebSockets."
 
   alias DodoRouter.{OpenAICodexOAuth, Providers, Routers}
-  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection}
+  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection, VoiceEngine}
 
-  @openai_endpoint "wss://api.openai.com/v1/realtime"
-  @gemini_endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   # The audio modality also covers Chat Completions, transcription and translation
   # models. Those models cannot serve a speech-to-speech Realtime session.
   @openai_model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
@@ -34,15 +32,27 @@ defmodule DodoRouter.Proxy.Realtime do
   def serving_provider(slug), do: slug
 
   @doc "Native voice protocol available for this provider key slug and model, or nil."
+  def protocol(provider, "gpt-live-1.2") when provider in ["openai", "openai-codex"],
+    do: :gpt_live
+
   def protocol("openai-codex", model), do: protocol("openai", model)
 
   def protocol("openai", model) when is_binary(model),
     do: if(Regex.match?(@openai_model, model), do: :openai)
 
+  def protocol("google", "gemini-live-duplex-1"), do: :duplex
+
   def protocol("google", model) when is_binary(model),
     do: if(Regex.match?(@gemini_model, model), do: :gemini)
 
   def protocol(_key_slug, _model), do: nil
+
+  def playground_protocol(provider, model) do
+    case protocol(provider, model) do
+      family when family in [:gpt_live, :duplex] -> :gemini
+      other -> other
+    end
+  end
 
   def steps(router, requested_protocol \\ :openai) do
     router
@@ -57,7 +67,7 @@ defmodule DodoRouter.Proxy.Realtime do
 
         owner == router.user_id and
           (family == requested_protocol or
-             (requested_protocol == :gemini and family == :openai))
+             (requested_protocol == :gemini and family in [:openai, :gpt_live, :duplex]))
 
       _ ->
         false
@@ -65,11 +75,9 @@ defmodule DodoRouter.Proxy.Realtime do
   end
 
   def connect(steps, client_headers, dial \\ &RealtimeConnection.connect/2) do
-    endpoint = Application.get_env(:dodo_router, :openai_realtime_url, @openai_endpoint)
-
     connect_steps(
       steps,
-      fn step -> endpoint <> "?" <> URI.encode_query(%{"model" => step.model}) end,
+      &VoiceEngine.endpoint(:openai, &1.model),
       fn _step, url, api_key ->
         headers =
           Adapter.build_forwarded_headers(client_headers, [
@@ -81,8 +89,24 @@ defmodule DodoRouter.Proxy.Realtime do
     )
   end
 
+  def connect_bridge(steps, headers, dial) do
+    connect_steps(
+      steps,
+      &VoiceEngine.endpoint(protocol(&1.provider, &1.model), &1.model),
+      fn step, url, token ->
+        auth = [{"authorization", "Bearer " <> token}]
+
+        case protocol(step.provider, step.model) do
+          :duplex -> dial.(:duplex, url, [{"x-goog-api-key", token}])
+          :gpt_live -> dial.(:gpt_live, url, auth)
+          :openai -> dial.(:openai, url, Adapter.build_forwarded_headers(headers, auth))
+        end
+      end
+    )
+  end
+
   def connect_gemini(steps, client_headers, target, setup) do
-    endpoint = Application.get_env(:dodo_router, :gemini_live_url, @gemini_endpoint)
+    endpoint = VoiceEngine.endpoint(:gemini, nil)
 
     steps
     |> resume_steps(target)
@@ -135,6 +159,9 @@ defmodule DodoRouter.Proxy.Realtime do
         {:ok, connection} ->
           attempts = previous ++ [Map.put(attempt, :status, "success")]
           {:halt, {:ok, connection, step, attempts}}
+
+        {:error, reason} when reason in [:backend_required, :unsupported_setup] ->
+          {:halt, {:error, reason}}
 
         {:error, reason} ->
           failed =

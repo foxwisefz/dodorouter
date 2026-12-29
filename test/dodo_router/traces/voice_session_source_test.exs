@@ -20,7 +20,7 @@ defmodule DodoRouter.Traces.VoiceSessionSourceTest do
     log =
       LogsFixtures.log_with_session(router, "kids", %{
         call_type: "realtime",
-        final_provider: "google",
+        final_provider: opts[:provider] || "google",
         end_user_id: opts[:user],
         request_body:
           Jason.encode!(%{setup: %{tools: [%{functionDeclarations: [%{name: "search"}]}]}}),
@@ -49,6 +49,39 @@ defmodule DodoRouter.Traces.VoiceSessionSourceTest do
     })
 
     log.id
+  end
+
+  test "whole sessions include Live bridge inputs when the route switched provider", %{
+    scope: scope,
+    router: router
+  } do
+    first = clip(router, 1000)
+    second = clip(router, 2000, provider: "openai")
+
+    assert {:ok, %{pcm: [%{log_id: ^first}, %{log_id: ^second}]}} =
+             VoiceSource.load_session(scope, "kids", [router.id])
+  end
+
+  test "GPT-Live socket accounting has a completion marker without another microphone turn", %{
+    scope: s,
+    router: r
+  } do
+    id = clip(r, 1000, provider: "openai")
+    alias DodoRouter.Proxy.GeminiLiveTimeline
+    {events, []} = GeminiLiveTimeline.finish(%GeminiLiveTimeline{}, GeminiLiveTimeline.clock())
+
+    LogsFixtures.log_with_session(r, "kids", %{
+      call_type: "realtime",
+      final_provider: "openai",
+      response_body:
+        Jason.encode!(%{
+          bridge: "gemini_live_to_gpt_live",
+          usage: %{boundary: "socket_close"},
+          timeline: events
+        })
+    })
+
+    assert {:ok, %{pcm: [%{log_id: ^id}]}} = VoiceSource.load_session(s, "kids", [r.id])
   end
 
   test "uses first microphone timestamps, preserves gaps and starts with empty context", %{

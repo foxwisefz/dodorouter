@@ -2,62 +2,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @moduledoc false
   @behaviour WebSock
 
-  alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
+  alias DodoRouter.Proxy.{
+    GPTLive,
+    GeminiAudio,
+    GeminiDuplex,
+    GeminiLiveTimeline,
+    VoiceEngine,
+    VoiceTranscript
+  }
+
   alias DodoRouterWeb.{GeminiLiveResumption, GeminiStreamTiming, RealtimeRelay}
-  alias DodoRouterWeb.LiveBridgeSocket
+  alias DodoRouterWeb.{LiveBridgeSocket, VoiceContinuity}
   require Logger
 
-  @setup_timeout 10_000
+  defdelegate setup(upstream, model, setup, opcode), to: VoiceEngine
 
   @impl true
   def init(initial), do: {:ok, initial}
-
-  # A successful HTTP upgrade only opens Google's transport. The configured
-  # model can still reject setup. Keep each attempt private until setupComplete.
-  def setup(upstream, model, setup, opcode) do
-    model = "models/" <> String.trim_leading(model, "models/")
-    payload = Jason.encode!(%{"setup" => Map.put(setup, "model", model)})
-    deadline = System.monotonic_time(:millisecond) + @setup_timeout
-
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {opcode, payload}),
-         {:ok, _, _} = accepted <- await_setup(upstream, deadline) do
-      accepted
-    else
-      _ ->
-        RealtimeConnection.close(upstream)
-        {:error, :setup_rejected}
-    end
-  end
-
-  defp await_setup(upstream, deadline) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    with true <- remaining > 0,
-         {:ok, upstream, frames} <- RealtimeConnection.recv(upstream, remaining) do
-      accept_setup(frames, upstream, deadline)
-    end
-  end
-
-  defp accept_setup([], upstream, deadline), do: await_setup(upstream, deadline)
-
-  defp accept_setup([{:ping, ping} | rest], upstream, deadline) do
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:pong, ping}) do
-      accept_setup(rest, upstream, deadline)
-    end
-  end
-
-  defp accept_setup([{:pong, _} | rest], upstream, deadline),
-    do: accept_setup(rest, upstream, deadline)
-
-  defp accept_setup([{opcode, data} | _] = frames, upstream, _) when opcode in [:text, :binary] do
-    case Jason.decode(data) do
-      {:ok, %{"setupComplete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
-      {:ok, %{"setup_complete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
-      _ -> :error
-    end
-  end
-
-  defp accept_setup(_, _, _), do: :error
 
   @impl true
   def handle_in(_frame, nil), do: {:ok, nil}
@@ -67,7 +28,12 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
            Jason.decode(data),
          {:ok, setup, resume_target} <- GeminiLiveResumption.unwrap(setup, router_id),
          {:ok, upstream, frames, on_turn, target} <- connect.(setup, opcode, resume_target) do
+      {continuity, target} =
+        if is_map(target), do: Map.pop(target, :continuity), else: {nil, target}
+
       state = %{
+        continuity: continuity,
+        continuity_update: VoiceContinuity.ready(continuity),
         upstream: upstream,
         router_id: router_id,
         target: target,
@@ -86,8 +52,18 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           RealtimeRelay.relay(frames, state, &on_data/2)
       end
     else
+      {:error, :invalid_checkpoint} ->
+        {:stop, :normal,
+         {1008,
+          "Use the same session and user with a valid transcript checkpoint. Omit native handles when restoring."},
+         nil}
+
+      {:error, :backend_required} ->
+        {:stop, :normal,
+         {1008, "Set a GPT-Live tool backend in Edit route or omit function declarations."}, nil}
+
       {:error, :unsupported_setup} ->
-        {:stop, :normal, {1008, "Unsupported Gemini Live setup for OpenAI Realtime."}, nil}
+        {:stop, :normal, {1008, "Unsupported Live setup for the selected model."}, nil}
 
       {:error, :upstream_unavailable} ->
         {:stop, :normal, {1011, "Gemini Live setup failed."}, nil}
@@ -115,6 +91,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     case Jason.decode(data) do
       {:ok, %{"setup" => _}} ->
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
+
+      {:ok, %{"dodoEnd" => true} = msg} when map_size(msg) == 1 and is_map(state.target) ->
+        {:stop, :normal, {1000, "Ended"},
+         %{state | target: Map.delete(state.target, :duplex_resume)}}
 
       {:ok, msg} when is_map(msg) ->
         if match?(%{target: %{bridge: _}}, state) do
@@ -158,7 +138,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:ok, state}
 
       :error ->
-        {:stop, :normal, {1008, "Unsupported Gemini Live input for OpenAI Realtime."}, state}
+        {:stop, :normal, {1008, "Unsupported Live input for the selected model."}, state}
 
       stop ->
         stop
@@ -188,6 +168,17 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(_message, nil), do: {:ok, nil}
   def handle_info(_message, %{connect: _} = state), do: {:ok, state}
   def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
+
+  def handle_info({:timeout, ref, kind}, %{target: %{bridge: %{timer: ref} = live}} = state)
+      when kind in [:gpt_live_gap, :duplex_gap] and is_reference(ref) do
+    state = GeminiStreamTiming.begin_batch(state)
+    {live, frame} = live.__struct__.boundary(live, "output_gap")
+    {:emit, frames, state} = emit([frame], put_in(state.target.bridge, live))
+    GeminiStreamTiming.dispatch({:push, frames, state})
+  end
+
+  def handle_info({:timeout, _, kind}, state) when kind in [:gpt_live_gap, :duplex_gap],
+    do: {:ok, state}
 
   def handle_info(message, %{timing: _} = state) do
     RealtimeRelay.handle_info(message, GeminiStreamTiming.begin_batch(state), &on_data/2)
@@ -229,6 +220,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     observe_start? or observe_audio? or String.contains?(data, @observed_fields)
   end
 
+  defp on_data({_, {:duplex, id, status}}, %{target: %{duplex_resume: resume}} = state) do
+    update =
+      GeminiLiveResumption.wrap(
+        %{"newHandle" => id, "resumable" => true},
+        state.router_id,
+        resume
+      )
+
+    emit(
+      [
+        %{"setupComplete" => %{}, "dodoContinuity" => %{"status" => status}},
+        %{"sessionResumptionUpdate" => update}
+      ],
+      state
+    )
+  end
+
   defp on_data({_, data}, %{target: %{bridge: _}} = state) do
     with {:ok, state, messages} <- LiveBridgeSocket.server(state, data) do
       emit(messages, state)
@@ -236,14 +244,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   end
 
   defp on_data({opcode, data} = frame, state) do
-    if observe?(data, state) do
+    if state[:continuity_update] || observe?(data, state) do
       at = GeminiLiveTimeline.clock()
 
       with {:ok, message} when is_map(message) <- Jason.decode(data) do
         state = observe_turn(message, state, at, byte_size(data))
         update = Map.take(message, ["sessionResumptionUpdate", "session_resumption_update"])
 
-        if map_size(update) == 0 do
+        if map_size(update) == 0 and is_nil(state[:continuity_update]) do
           {:ok, frame, state}
         else
           secured =
@@ -251,7 +259,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
               {k, GeminiLiveResumption.wrap(v, state.router_id, state.target)}
             end)
 
-          {:ok, {opcode, Jason.encode!(Map.merge(message, secured))}, state}
+          {message, state} = attach_update(Map.merge(message, secured), state)
+          {:ok, {opcode, Jason.encode!(message)}, state}
         end
       else
         _ -> :error
@@ -267,10 +276,23 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {usage, wire} = Map.pop(message, "_openai_usage")
         data = Jason.encode!(wire)
         state = observe_turn(wire, state, GeminiLiveTimeline.clock(), byte_size(data), usage)
-        {{state.target.opcode, data}, state}
+
+        if state[:continuity_update] do
+          {wire, state} = attach_update(wire, state)
+          {{state.target.opcode, Jason.encode!(wire)}, state}
+        else
+          {{state.target.opcode, data}, state}
+        end
       end)
 
     {:emit, frames, state}
+  end
+
+  defp attach_update(message, state) do
+    case Map.pop(state, :continuity_update) do
+      {nil, state} -> {message, state}
+      {update, state} -> {Map.put(message, "dodoContinuity", update), state}
+    end
   end
 
   # Live sockets can cross a code upgrade before their first new observation.
@@ -328,6 +350,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
           %GeminiStreamTiming{} = timing -> %{state | timing: timing}
           _ -> state
         end
+
+      state = VoiceContinuity.capture(state, transcript, interrupted)
 
       Map.merge(state, %{
         request_id: nil,
@@ -406,6 +430,48 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp normalize_keys(value), do: value
 
   @impl true
+  def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
+    state = GeminiStreamTiming.flush(state)
+
+    live =
+      if state.target[:duplex_resume] do
+        DodoRouter.Proxy.RealtimeConnection.send_frame(
+          state.upstream,
+          {:text, Jason.encode!(%{event_type: "interaction.disconnect"})}
+        )
+
+        state.target.bridge
+      else
+        VoiceEngine.finalize(state.upstream, state.target.bridge)
+      end
+
+    if state[:request_id] do
+      {_, frame} = GeminiDuplex.boundary(live, "socket_close")
+      observe_turn(frame, Map.delete(state, :timing), GeminiLiveTimeline.clock(), 0)
+    end
+
+    RealtimeRelay.terminate(reason, state)
+  end
+
+  def terminate(reason, %{target: %{bridge: %GPTLive{}}} = state) do
+    state = GeminiStreamTiming.flush(state)
+    live = VoiceEngine.finalize(state.upstream, state.target.bridge)
+
+    if state[:request_id] || live.seconds > live.reported || map_size(live.tokens) > 0 do
+      {_, frame} = GPTLive.boundary(live, "socket_close")
+      # This is a log boundary only. Do not report a dispatch to a closed client.
+      observe_turn(
+        frame,
+        Map.delete(state, :timing),
+        GeminiLiveTimeline.clock(),
+        0,
+        frame["_openai_usage"]
+      )
+    end
+
+    RealtimeRelay.terminate(reason, state)
+  end
+
   def terminate(reason, state),
     do: RealtimeRelay.terminate(reason, GeminiStreamTiming.flush(state))
 end

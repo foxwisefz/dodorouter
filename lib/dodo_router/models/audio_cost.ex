@@ -4,6 +4,13 @@ defmodule DodoRouter.Models.AudioCost do
   Returns nil when the provider or catalog omits a necessary breakdown.
   """
 
+  # GPT-Live 1.2 audio is $0.05 per minute. Delegated Responses work has
+  # a separate bill, so leave the combined estimate unknown.
+  def estimate(_, :gpt_live, %{"seconds" => seconds, "backend" => nil})
+      when is_number(seconds) and seconds > 0 do
+    Decimal.div(Decimal.new(to_string(seconds)), Decimal.new(1200))
+  end
+
   def estimate(model, :realtime, usage) when is_map(usage) do
     cost(
       model,

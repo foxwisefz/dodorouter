@@ -3,10 +3,10 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   alias DodoRouter.{Playground, Replays, Routers}
   alias DodoRouter.Proxy.{Realtime, RealtimeLog}
-  alias DodoRouterWeb.{Endpoint, GeminiLiveSocket, RealtimeSocket}
+  alias DodoRouterWeb.{Endpoint, GeminiLiveSocket, RealtimeSocket, VoiceContinuity}
 
   def connect(conn, _params), do: websocket(conn, :openai)
-  def gemini(conn, _params), do: websocket(conn, :gemini)
+  def live(conn, _params), do: websocket(conn, :gemini)
 
   # This dashboard route uses cookies. GET upgrades bypass Plug's CSRF
   # token check, so require an actual same-origin browser handshake.
@@ -44,7 +44,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
          %{} = router <- Routers.get_router(user, router_id),
          {:ok, step} <- Replays.build_step(user, router.id, key_id, model),
          protocol when protocol in [:openai, :gemini] <-
-           Realtime.protocol(step.provider_key.provider_slug, model) || :unsupported do
+           Realtime.playground_protocol(step.provider_key.provider_slug, model) || :unsupported do
       context = %{
         router: Map.take(router, [:id, :name, :slug, :user_id]),
         router_id: router.id,
@@ -61,7 +61,15 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       # to this surface so a Playground turn cannot resume production traffic.
       mode = DodoRouterWeb.Plugs.GeminiLiveCredentials.capture_mode(conn, "capture_audio", [])
       conn = assign(conn, :gemini_audio, mode)
-      upgrade_socket(conn, [step], protocol, context, [], "playground:" <> router.id)
+
+      upgrade_socket(
+        conn,
+        [step],
+        protocol,
+        Map.put(context, :gpt_live_backend, router.gpt_live_backend),
+        [],
+        "playground:" <> router.id
+      )
     else
       :error ->
         error(conn, 400, "Choose a router and provider key.")
@@ -105,7 +113,9 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   defp upgrade(conn, _router, [], protocol) do
     family =
-      if protocol == :openai, do: "OpenAI Realtime", else: "Google Gemini Live or OpenAI Realtime"
+      if protocol == :openai,
+        do: "OpenAI Realtime",
+        else: "Google Gemini Live, GPT-Live or OpenAI Realtime"
 
     error(
       conn,
@@ -136,7 +146,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
            %{
              connect: connect,
              router_id: resumption_scope,
-             bridge_first: Realtime.serving_provider(hd(steps).provider) == "openai",
+             bridge_first: bridge_family(hd(steps)) != :gemini,
              audio: audio,
              timing: DodoRouterWeb.GeminiStreamTiming.new(conn.adapter)
            }}
@@ -165,35 +175,154 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   # Pick a family before dialing. Never send a Google resumption token to
   # another provider, or transfer a conversation after setup has succeeded.
-  defp connect_gemini([%{provider: provider} | _] = steps, headers, context, nil, setup, opcode)
-       when provider in ["openai", "openai-codex"] do
+  defp bridge_family(step) do
+    case Realtime.protocol(step.provider, step.model) do
+      :gpt_live -> :openai
+      family -> family
+    end
+  end
+
+  defp connect_gemini([first | _] = steps, headers, context, target, setup, opcode) do
+    family =
+      case target do
+        nil -> bridge_family(first)
+        %{model: "gemini-live-duplex-1"} -> :duplex
+        _ -> :gemini
+      end
+
+    steps =
+      Enum.filter(steps, fn step ->
+        bridge_family(step) == family and
+          (is_nil(target) or
+             (target.provider_key_id == step.provider_key_id and target.model == step.model))
+      end)
+
+    with {:ok, setup, continuity} <- VoiceContinuity.prepare(setup, target, context),
+         [_ | _] <- steps do
+      history = VoiceContinuity.history(continuity)
+
+      summary =
+        cond do
+          continuity ->
+            VoiceContinuity.ready(continuity)
+
+          target ->
+            %{"status" => "native_resumed"}
+
+          family == :duplex and is_map(setup["sessionResumption"] || setup["session_resumption"]) ->
+            %{"status" => "fresh"}
+
+          true ->
+            nil
+        end
+
+      context = Map.put(context, :continuity, summary)
+
+      result =
+        if family == :gemini do
+          native_google(steps, headers, context, target, setup, opcode, history)
+        else
+          translated(steps, headers, context, setup, opcode, history, target)
+        end
+
+      case result do
+        {:ok, conn, frames, reporter, serving} ->
+          {:ok, conn, frames, reporter, Map.put(serving, :continuity, continuity)}
+
+        other ->
+          other
+      end
+    else
+      [] -> {:error, :resume_failed}
+      error -> error
+    end
+  end
+
+  defp translated(steps, headers, context, setup, opcode, history, resume) do
     alias DodoRouter.Proxy.LiveSetup
-    alias DodoRouterWeb.LiveBridgeSocket
+    alias DodoRouter.Proxy.VoiceEngine
 
-    with {:ok, session} <- LiveSetup.convert(setup) do
-      dial = &LiveBridgeSocket.connect(&1, &2, session)
+    config = setup["sessionResumption"] || setup["session_resumption"]
+    detach = bridge_family(hd(steps)) == :duplex and is_map(config)
+    binding = VoiceContinuity.native_binding(context)
 
-      case Realtime.connect(
-             Enum.filter(steps, &(Realtime.serving_provider(&1.provider) == "openai")),
+    with true <- is_nil(resume) or (detach and resume[:binding] == binding),
+         {:ok, session} <- LiveSetup.convert(setup) do
+      dial = fn
+        :duplex, url, auth ->
+          VoiceEngine.connect_duplex(
+            url,
+            auth,
+            session,
+            history,
+            if(resume, do: config["handle"]),
+            detach
+          )
+
+        :openai, url, auth ->
+          VoiceEngine.connect(url, auth, session) |> VoiceEngine.seed(:openai, history)
+
+        :gpt_live, url, auth ->
+          VoiceEngine.connect_live(url, auth, session, context[:gpt_live_backend])
+          |> VoiceEngine.seed(:gpt_live, history)
+      end
+
+      case Realtime.connect_bridge(
+             steps,
              headers,
              dial
            ) do
         {:ok, {upstream, frames}, step, attempts} ->
           context = serving_context(context, step, attempts)
-          target = LiveBridgeSocket.target(session, opcode)
+
+          target =
+            VoiceEngine.target(
+              session,
+              opcode,
+              Realtime.protocol(step.provider, step.model),
+              context[:gpt_live_backend]
+            )
+
+          target =
+            if detach do
+              Map.put(target, :duplex_resume, %{
+                model: step.model,
+                provider_key_id: step.provider_key_id,
+                binding: binding
+              })
+            else
+              target
+            end
+
           {:ok, upstream, frames, RealtimeLog.gemini_reporter(context, setup), target}
+
+        {:error, reason} when reason in [:backend_required, :unsupported_setup] ->
+          {:error, reason}
 
         {:error, attempts} ->
           connection_failure(context, attempts)
       end
     else
+      false -> {:error, :resume_failed}
       :error -> {:error, :unsupported_setup}
     end
   end
 
-  defp connect_gemini(steps, headers, context, target, setup, opcode) do
-    steps = Enum.filter(steps, &(&1.provider == "google"))
-    configure = &GeminiLiveSocket.setup(&1, &2, setup, opcode)
+  defp native_google(steps, headers, context, target, setup, opcode, history) do
+    config =
+      if history == [],
+        do: setup,
+        else:
+          setup
+          |> Map.delete("history_config")
+          |> Map.put("historyConfig", %{"initialHistoryInClientContent" => true})
+
+    configure = fn conn, model ->
+      with {:ok, upstream, frames} <- GeminiLiveSocket.setup(conn, model, config, opcode),
+           {:ok, {conn, frames}} <-
+             DodoRouter.Proxy.VoiceEngine.seed({:ok, {upstream, frames}}, :gemini, history),
+           do: {:ok, conn, frames}
+    end
 
     case Realtime.connect_gemini(steps, headers, target, configure) do
       {:ok, {upstream, frames}, step, attempts} ->
@@ -243,6 +372,12 @@ defmodule DodoRouterWeb.RealtimeProxyController do
       router: Map.take(router, [:id, :name, :slug, :user_id]),
       router_id: router.id,
       request_headers: DodoRouter.Traces.Headers.encode(conn.req_headers),
+      gpt_live_backend: router.gpt_live_backend,
+      explicit_session:
+        match?(
+          [id] when is_binary(id) and byte_size(id) in 1..256,
+          get_req_header(conn, session_header)
+        ),
       session_id: List.first(get_req_header(conn, session_header)) || Ecto.UUID.generate(),
       session_name: List.first(get_req_header(conn, name_header)),
       end_user_id: conn.assigns.end_user_id

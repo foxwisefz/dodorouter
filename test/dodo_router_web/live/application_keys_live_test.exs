@@ -114,7 +114,7 @@ defmodule DodoRouterWeb.ApplicationKeysLiveTest do
     assert json_response(
              get(
                gemini,
-               "/a/#{c.app.id}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+               "/a/#{c.app.id}/v1/live"
              ),
              426
            )

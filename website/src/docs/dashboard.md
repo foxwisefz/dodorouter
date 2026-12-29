@@ -7,6 +7,8 @@ order: 11
 
 # Dashboard guide
 
+Select a route and choose **Edit → GPT-Live tool backend** to enable [GPT-Live function calls](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Leaving it blank disables function calls for GPT-Live. Delegation uses the route’s OpenAI connection and incurs separate charges.
+
 Open an application to see **Overview**, **Conversations**, **Experiments**, **Routing** and **Costs**. **Providers** manages connections shared across your applications. **Settings** contains account details, keys and connected agents.
 
 Your first signed-in visit creates **My application** if you have no applications yet. Choose **Edit application** to rename it, then **Set up a route**. With multiple applications, choose one on the home screen.
@@ -75,9 +77,9 @@ Open a route to configure its **Primary model and fallbacks**, connect your app 
 
 In **Connect your app**, choose the API and client, then copy the URL and example. Set `DODO_ROUTER_API_KEY` to an active key for this router. **Check your URL and key** verifies authentication with zero model tokens. [First-request walkthrough](/docs/quickstart/).
 
-For a Gemini Live client, put the desired Google Live or OpenAI Realtime step first in **Primary model and fallbacks**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
+For a Live voice client, put the desired Google Live, GPT-Live or OpenAI Realtime step first in **Primary model and fallbacks**. Reconnect without a checkpoint to [switch providers](/docs/api/gemini-live/#switch-to-openai-realtime).
 
-For a live voice session, select **OpenAI Realtime** or **Gemini Live**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Gemini Live also shows the router root when the example uses the Google Gen AI SDK. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
+For a live voice session, select **OpenAI Realtime** or **Live voice**. Both show your router’s WebSocket URL and examples for the terminal, Python and Node.js. Live voice uses `/v1/live` for Google and OpenAI. Change the routing step and reconnect to switch providers. For a spoken reply saved as a WAV file, select **Chat audio clips**. [OpenAI Realtime](/docs/api/realtime/) · [Gemini Live](/docs/api/gemini-live/) · [Chat audio input and output](/docs/api/chat-completions/#audio-input-and-output).
 
 Keep the page open to follow **Inspect failure** or **View trace** directly to your request. The final setup milestone requires a successful client request, including one served by a fallback. Playground turns, evaluations and dashboard replays are tracked separately.
 
@@ -116,6 +118,8 @@ the fallback is explicitly labelled UTC; stored and API timestamps remain UTC.
 Combine **Route**, **Time range**, **Status** and **Favorites only** to investigate live proxy traffic. The list shows up to 100 requests and the total number of completed requests matching your filters. When requests are still running, the header shows how many visible rows are in flight. With a router selected, **Failed or recovered** also shows which providers and models were involved. The URL preserves your filters so you can bookmark the view or return to it after inspecting a request. Use the star on a row to save it.
 
 Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Try a change** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
+
+On a reconnected call, **Conversation** shows whether the provider resumed its session or Dodo sent transcript history to a new one. [Enable voice recovery](/docs/api/gemini-live/#keep-context-after-reconnecting).
 
 For a voice turn, open **Conversation** to read any transcript the provider supplied. **You** identifies the user’s speech and **OpenAI** or **Gemini** identifies the reply. Either speaker can appear on its own. Older turns and turns without captured text show a message explaining that no transcript was captured. [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs) · [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).
 
@@ -209,9 +213,13 @@ Open **Routing → Try it** for a conversation thread you can point at any confi
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 
+## Replay the whole conversation
+
+Open a conversation with saved microphone audio and expand **Replay the whole conversation**. Choose a matching connection and model and select **Run paid session replay**. The provider receives microphone clips and initial instructions. Tools are disabled. Inspect the new timeline for audio and timing. For experimental tools or simulated listener behavior use [continuous MCP replay](/docs/conversation-replay/#continuous-replay-with-live-tools).
+
 ### Try a live voice model
 
-Choose a **Google Gemini** key with `gemini-4-live` or `gemini-3.8-live` or an **OpenAI** key or eligible **OpenAI Codex** connection with `gpt-realtime-2.1`. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
+Choose a **Google Gemini** key with `gemini-live-1`, `gemini-live-duplex-1` or `gemini-4-live`, an **OpenAI** key with `gpt-live-1.2`, or an **OpenAI** key or eligible **OpenAI Codex** connection with `gpt-realtime-2.1`. Duplex and GPT-Live charge for connected time, including silence. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).
 
 The session uses the key and model in the picker. The **System prompt** applies when you start a conversation. Changing the model, key or logging router ends the active connection. **Recent voice turns** links to the request log and shows token counts and estimated cost when available. Open a turn to read any transcript the provider supplied. Audio is not saved by default.
 

@@ -61,7 +61,7 @@ defmodule DodoRouterWeb.ApplicationProxyTest do
 
   test "shared controllers enforce billing and normalize the Gemini handshake", c do
     gemini =
-      c.root <> "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+      c.root <> "/v1/live"
 
     conn =
       c.conn

@@ -74,11 +74,15 @@ defmodule DodoRouter.Traces.VoiceReplay do
          {:ok, key_id} <- Ecto.UUID.cast(args["provider_key_id"]),
          %{provider_slug: slug} = key <- Providers.get_provider_key(scope.user, key_id),
          provider = Realtime.serving_provider(slug),
-         protocol when protocol in [:gemini, :openai] <- Realtime.protocol(provider, model),
+         protocol
+         when protocol in [:gemini, :openai] or
+                (kind == :session and protocol in [:duplex, :gpt_live]) <-
+           Realtime.protocol(provider, model),
+         true <- protocol == :gpt_live or is_nil(args["gpt_live_backend"]),
          {:ok, source} <- load(kind, scope, args, allowed),
          {:ok, setup, mode, history, warnings} <- configure(protocol, source, args),
          setup =
-           if(kind == :session,
+           if(kind == :session and protocol in [:gemini, :openai],
              do: DodoRouter.Proxy.SessionProtocol.setup(provider, setup),
              else: setup
            ),
@@ -106,7 +110,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
 
       _ ->
         {:error,
-         "Choose Gemini Live with a Google connection or GPT Realtime with an OpenAI or Codex connection you own."}
+         "Choose a matching Google or OpenAI connection. Duplex and GPT-Live require whole-session replay. Only GPT-Live accepts gpt_live_backend."}
     end
   end
 
@@ -133,6 +137,37 @@ defmodule DodoRouter.Traces.VoiceReplay do
   end
 
   defp check_functions(_, _, _, _), do: :ok
+
+  defp configure(protocol, source, args) when protocol in [:duplex, :gpt_live] do
+    backend = args["gpt_live_backend"]
+
+    with true <-
+           is_nil(args["voice"]) and is_nil(args["thinking_level"]) and
+             args["setup"] in [nil, %{}],
+         {:ok, session, mode, _, _} <- OpenAIVoiceConfig.build(source, args) do
+      cond do
+        protocol == :gpt_live and session["tools"] != [] and
+            not (is_binary(backend) and byte_size(backend) in 1..128 and
+                     Regex.match?(~r/^[a-zA-Z0-9._-]+$/, backend)) ->
+          {:error,
+           "Set gpt_live_backend explicitly for separately billed GPT-Live tools, or use tool_mode disabled."}
+
+        true ->
+          session =
+            if protocol == :gpt_live and session["tools"] != [],
+              do: Map.put(session, "gpt_live_backend", backend),
+              else: session
+
+          {:ok, session, mode, [],
+           [
+             "Full-duplex replay uses provider voice defaults, automatic speech timing and inferred turns. Connected silence is billable."
+           ]}
+      end
+    else
+      false -> {:error, "Omit voice, thinking_level and setup for full-duplex replay."}
+      error -> error
+    end
+  end
 
   defp configure(:openai, source, args), do: OpenAIVoiceConfig.build(source, args)
 
@@ -479,7 +514,20 @@ defmodule DodoRouter.Traces.VoiceReplay do
     segments = Map.get(result, :usage_segments, [usage])
 
     {cost, warnings} =
-      price(run.provider, Models.get_model_by_id(run.provider, run.model), segments)
+      case Realtime.protocol(run.provider, run.model) do
+        :duplex ->
+          {nil, ["Duplex usage is cumulative. Duration pricing unavailable."]}
+
+        :gpt_live ->
+          if usage["finalized"] && is_nil(usage["backend"]) do
+            {AudioCost.estimate(nil, :gpt_live, usage), []}
+          else
+            {nil, ["GPT-Live usage is provisional or includes separately billed delegation."]}
+          end
+
+        _ ->
+          price(run.provider, Models.get_model_by_id(run.provider, run.model), segments)
+      end
 
     openai? = run.provider == "openai"
 
@@ -514,7 +562,8 @@ defmodule DodoRouter.Traces.VoiceReplay do
           tool_mode: run.tool_mode
         }),
       response_body: Jason.encode!(summary),
-      estimated_cost_usd: if(slug == "openai-codex", do: Decimal.new(0), else: cost),
+      estimated_cost_usd:
+        if(slug == "openai-codex" and run.model != "gpt-live-1.2", do: Decimal.new(0), else: cost),
       list_cost_usd: cost,
       prompt_tokens: usage["promptTokenCount"] || usage["input_tokens"],
       completion_tokens: usage["responseTokenCount"] || usage["output_tokens"],

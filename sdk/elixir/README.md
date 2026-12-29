@@ -108,3 +108,21 @@ DodoVoiceReplay.run(openai_args, mcp, handler)
 The helper sets `tool_mode` to `live`. It polls every 250 ms, runs calls in order and submits one complete batch per round ID. Keep the entire batch within 64 KiB. Its 25-second round deadline includes the submission and leaves time for network delay within the server’s 30-second window. The helper stops after 120 seconds overall. To shorten these limits, pass `poll_ms`, `round_ms` or `timeout_ms` as keyword options to `run/4`.
 
 Model calls can change across experiments. Allow only intended actions and validate arguments before passing them to your backend. Disable automatic retries for paid starts and tool submissions. A local timeout cannot undo work already started remotely. Inspect the replay ID before starting a new experiment.
+
+**Full-duplex session replay.** Choose Google `gemini-live-duplex-1` or OpenAI `gpt-live-1.2` in `replay_voice_session` or Elixir `run_session`. Historical and counterfactual modes use the same continuous adapters as live calls. To enable GPT-Live functions supply `"gpt_live_backend": "gpt-6-luna"` explicitly. Delegation is billed separately. Production settings are never inherited. For a control use `tool_mode: "disabled"` through MCP. Use `system_prompt` for instructions and omit `voice`, `thinking_level` and `setup` on these two models. They bill connected time, including silence and tool waits. Digital silence does not count as an answer. Turn ends are inferred after 900 ms. Overlap alone does not cancel tools or establish an interruption. Usage is a final session snapshot when available. Missing prices mean unknown cost. Single-turn replay uses the turn-based models only.
+
+
+For example, with a recording that includes function declarations, the following starts one paid GPT-Live replay. Use an isolated handler. The backend model is an explicit choice for this run.
+
+```elixir
+args = %{
+  "session_id" => session_id,
+  "provider_key_id" => openai_key_id,
+  "model" => "gpt-live-1.2",
+  "gpt_live_backend" => backend_model_id
+}
+
+DodoVoiceReplay.run_session(args, mcp, handler)
+```
+
+To compare Gemini Duplex, use a Google connection, change the model to `gemini-live-duplex-1`, omit `gpt_live_backend` and start with a fresh handler. Each call starts a new paid session.

@@ -339,7 +339,8 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
         undo =
           if version == hd(socket.assigns.history) and
-               RoutingVersion.after_snapshot(version) == socket.assigns.baseline, do: version.id
+               RoutingVersion.after_snapshot(version) == socket.assigns.baseline,
+             do: version.id
 
         {:noreply, assign(staged, :restoring, undo)}
     end
@@ -861,6 +862,32 @@ defmodule DodoRouterWeb.RouterLive.Show do
                     </div>
                     <p class="mt-1 text-xs text-base-content/60">
                       {@prices[{step.provider, step.model}]}
+                    </p>
+                    <p
+                      :if={warning = RoutingStep.live_transport_warning(step.provider, step.model)}
+                      id={"unsupported-live-#{step.id}"}
+                      class="alert alert-warning mt-2 text-sm"
+                    >
+                      {warning}
+                    </p>
+                    <p
+                      :if={
+                        step.model == "gpt-live-1.2" and step.provider in ["openai", "openai-codex"]
+                      }
+                      class="alert alert-info mt-2 text-sm"
+                    >
+                      Connect to <code>/v1/live</code>. GPT-Live bills by session time and tool delegation may cost extra. Turn boundaries are estimated. Tool backend · {@router.gpt_live_backend ||
+                        "Off — choose Edit to enable tools."}
+                      <span :if={step.provider == "openai-codex"}>
+                        Codex access is unverified. Test in Playground first.
+                      </span>
+                    </p>
+                    <p
+                      :if={step.provider == "google" and step.model == "gemini-live-duplex-1"}
+                      class="alert alert-info mt-2 text-sm"
+                    >
+                      Connect to <code>/v1/live</code>
+                      with continuous 16 kHz audio. Google charges for connected time, including silence. Turn boundaries are estimated.
                     </p>
                     <.step_traffic_indicator
                       :if={is_nil(@draft)}
@@ -1818,6 +1845,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     provider
     |> normalize_models_provider()
     |> Models.offerable_model_ids(Registry.available_models(provider))
+    |> Enum.reject(&RoutingStep.live_transport_warning(provider, &1))
     |> Enum.uniq()
   end
 

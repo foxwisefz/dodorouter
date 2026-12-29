@@ -143,13 +143,19 @@ defmodule DodoRouter.Traces.Tools do
      "Latest 20 saved assessments with suspected memory issues, token usage, list costs and human reviews for this conversation.",
      @memory_read ++ ["evals:read"], ["session_id"], %{"session_id" => @id}},
     {"replay_voice_turn", "Replay one recorded voice question",
-     "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
+     "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and turn-based Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. For gemini-live-duplex-1 or gpt-live-1.2 use replay_voice_session instead. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
      @voice_write, ~w(session_id log_id provider_key_id model), @voice_args},
     {"replay_voice_session", "Replay a continuous voice session",
-     "Paid. Stream up to ten minutes of saved Gemini microphone clips with original timing into one fresh Gemini Live or OpenAI Realtime session per call. Sends audio, setup and new tool results to the chosen provider. No original answers or history. Poll get_voice_replay during live searches and submit each current round within 30 seconds. Speech may cancel pending rounds. Use an isolated application backend. Historical mode keeps recorded input. For counterfactual mode supply listener rules to choose recorded follow-ups based on simulated playout. No device playback evidence.",
+     "Paid. Stream up to ten minutes of saved 16 kHz Live microphone clips with original timing into a fresh Gemini Live, gemini-live-duplex-1, OpenAI Realtime or gpt-live-1.2 session. Use one router and listener. Live tools are the default and require saved function declarations. For gpt-live-1.2 supply a separately billed gpt_live_backend for live tools or set tool_mode to disabled. Full duplex bills silence, estimates turns and accepts system_prompt but no voice, thinking_level or setup overrides. Sends audio, setup and new tool results to the chosen provider. No original answers or history. Poll get_voice_replay during live searches and submit each current round within 30 seconds. Speech may cancel pending rounds. Use an isolated application backend. Historical mode keeps recorded input. For counterfactual mode supply listener rules to choose recorded follow-ups based on simulated playout. No device playback evidence.",
      @voice_write, ~w(session_id provider_key_id model),
      @voice_args
      |> Map.delete("log_id")
+     |> Map.put("gpt_live_backend", %{
+       "type" => "string",
+       "maxLength" => 128,
+       "description" =>
+         "Required separately billed Responses model for GPT-Live live tools only. Never inherited from production."
+     })
      |> Map.put("mode", %{
        "type" => "string",
        "enum" => ~w(historical counterfactual),
@@ -174,7 +180,7 @@ defmodule DodoRouter.Traces.Tools do
        "audio_id" => %{"type" => "string", "minLength" => 1, "maxLength" => 128}
      }},
     {"get_voice_replay", "Read a voice experiment",
-     "Poll by replay_id. An open application playback_window includes step, offset_ms, deadline_ms and active_audio_id. Completed counterfactual runs return mode, listener assumptions and simulated listener_decision events. Continuous runs include timeline with input offsets, interruptions, tool activity and generated audio positions on completion. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
+     "Poll by replay_id. An open application playback_window includes step, offset_ms, deadline_ms and active_audio_id. Completed counterfactual runs return mode, listener assumptions and simulated listener_decision events. Continuous runs include timeline with input offsets, interruptions, tool activity and generated audio positions on completion. Returns target provider and model, status, warnings and outstanding calls, or generated log_id, transcript, combined usage, usage_segments, timing and estimated cost_usd. On completion provider_key_slug identifies the connection type. Codex Realtime plan runs report cost_usd zero and list_cost_usd at API rates when known. Check warnings for excluded tokens. Use get_audio with router, log_id as id and side output to listen. Never starts another request.",
      ~w(logs:read logs:read_bodies), ["replay_id"], %{"replay_id" => @uuid}},
     {"submit_voice_tool_results", "Respond to a live voice experiment",
      "Continue one paid replay. Send the complete pending round once, with one result per call ID and JSON object responses. Limit 64 KiB. Only use experimental backends.",

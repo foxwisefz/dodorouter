@@ -8,6 +8,8 @@ order: 17
 
 # Agent access over MCP
 
+For GPT-Live 1.2, inspect `get_log` with body access. The `gemini_live_to_gpt_live` bridge reports incremental seconds, inferred boundaries and delegated token counts in `response_body.usage`. See [GPT-Live](/docs/api/gemini-live/#switch-to-gpt-live-1-2).
+
 The dashboard groups automated reviews, blind comparisons and replays under **Experiments**. The API keeps its existing tool names. Create custom stage definitions through MCP and open the returned private review URL. [Compare experiences](/docs/pipeline-experiments/) covers both dashboard and agent workflows.
 
 Connect an agent to DodoRouter's **MCP server** to inspect request logs, look up a session's spend or benchmark a candidate model on your traffic. The server is at `/mcp` on your DodoRouter instance. Sign in with OAuth and choose the permissions the agent can use. To send the coding client's own model calls through DodoRouter, configure its proxy connection separately. [Coding client integrations](/docs/integrations/).
@@ -116,7 +118,7 @@ The limit travels with the connection — reconnecting or refreshing keeps it, a
 | `rate_pipeline_run` | Record an automated score | `evals:write` + `logs:read` |
 | `list_experiments` | Page through text forks and application simulations, newest first. | `logs:read` |
 | `get_experiment` | Read measurements and log IDs by experiment `id`. Requires access to all source routers. | `logs:read` |
-| `replay_voice_session` | Paid historical or counterfactual replay of a complete Gemini microphone track on Gemini Live or OpenAI Realtime with fresh history and live application tools. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
+| `replay_voice_session` | Paid historical or counterfactual replay of a complete Live voice microphone track on Gemini Live, Duplex, GPT Realtime or GPT-Live with fresh history and live application tools. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `replay_voice_turn` | Replay a Gemini microphone turn with earlier context on Gemini Live or OpenAI Realtime. Provider charges apply. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
 | `get_voice_replay` | Read pending function calls or results by `replay_id`. | `logs:read` + `logs:read_bodies` |
 | `report_voice_playback` | Report simulated playback to the current listener step in an application-driven voice replay. | `logs:read` + `logs:read_bodies` + `logs:read_audio` + `evals:write` |
@@ -201,13 +203,28 @@ Use `offset` and `limit` for event lists. The default is 50 and the maximum is 1
 
 To study a policy change, [export the recording or run a paid model fork](/docs/conversation-replay/). The export contains no audio bytes. No tool can infer device playback from synthesis alone.
 
-### Replay a Gemini Live question
+### Replay a voice conversation or one Gemini Live question
 
 [Example configuration and Elixir integration](/docs/conversation-replay/#replay-one-gemini-live-turn)
 
 For a completed continuous voice replay, use `voice-replay-<replay_id>` as the session ID for `get_session_timeline`. The replay request starts at zero in a standalone session. Microphone clips retain their durations. `get_interruption_history` includes each `interrupted` marker. Inspect related `tool_cancelled` events on the full timeline. They do not add a second interruption. Simulated playback does not establish device playback.
 
-For a paid **continuous** experiment, confirm permission to send the recording, instructions and tool data to each provider. Call `replay_voice_session` once per candidate with the same `session_id`, a matching `provider_key_id` and `model`. Omit `log_id`. Each run starts empty using the first microphone setup and streams up to ten minutes of saved Gemini input from one router and listener. Each candidate generates its own replies and searches. Use a separate experimental backend state per candidate. The default `tool_mode` is `live` and needs function declarations. Choose `disabled` for a control run.
+
+**Voice reconnection evidence.** Call `get_log` with body access and inspect `response_body.continuity` for `status` and optional `turns`. A native reconnect (`native_resumed`) confirms reattachment. A transcript restore (`context_sent`) means Dodo sent earlier context to a fresh connection. Neither proves the model recalled a particular fact. An absent field is unknown. A client can explicitly opt into [encrypted transcript checkpoints or Google resumption](https://www.dodorouter.com/docs/api/gemini-live/#keep-context-after-reconnecting). Never request or share the token through MCP.
+
+For a paid microphone-only trial call `replay_voice_session` with the following arguments after confirming permission. Replace the two placeholders with a session containing timed 16 kHz microphone clips and an OpenAI project connection with Live access.
+
+```json
+{"session_id":"<session>","provider_key_id":"<connection UUID>","model":"gpt-live-1.2","tool_mode":"disabled"}
+```
+
+For Google Duplex choose a Google connection and `gemini-live-duplex-1`. Poll `get_voice_replay` with the returned `replay_id`. Use a whole session for both targets, even when the source contains just one question.
+
+When investigating the original call, inspect `get_log` for `response_body.usage.boundary` on GPT-Live or `response_body.usageMetadata.boundary` on Gemini Duplex. A `socket_close` log with only usage and a `turn_completed` marker is an accounting entry. Exclude it from spoken turn counts.
+
+**Full-duplex session replay.** Choose Google `gemini-live-duplex-1` or OpenAI `gpt-live-1.2` in `replay_voice_session` or Elixir `run_session`. Historical and counterfactual modes use the same continuous adapters as live calls. To enable GPT-Live functions supply `"gpt_live_backend": "gpt-6-luna"` explicitly. Delegation is billed separately. Production settings are never inherited. For a control use `tool_mode: "disabled"` through MCP. Use `system_prompt` for instructions and omit `voice`, `thinking_level` and `setup` on these two models. They bill connected time, including silence and tool waits. Digital silence does not count as an answer. Turn ends are inferred after 900 ms. Overlap alone does not cancel tools or establish an interruption. Usage is a final session snapshot when available. Missing prices mean unknown cost. Single-turn replay uses the turn-based models only.
+
+For a paid **continuous** experiment, confirm permission to send the recording, instructions and tool data to each provider. Call `replay_voice_session` once per candidate with the same `session_id`, a matching `provider_key_id` and `model`. Omit `log_id`. Each run starts empty using the first microphone setup and streams up to ten minutes of saved Live voice input from one router and listener. Each candidate generates its own replies and searches. Use a separate experimental backend state per candidate. The default `tool_mode` is `live` and needs function declarations. Choose `disabled` for a control run.
 
 Poll `get_voice_replay` throughout the run, including while searching. In `waiting_for_tools`, validate names and arguments, execute only permitted calls and send the current batch through `submit_voice_tool_results` within 30 seconds. Speech can invalidate a round. Drop old results if the round changes or disappears. Never retry a paid start automatically. In default historical mode check that the `microphone` log IDs and offsets in both timelines match. Compare `tool_call`, `tool_cancelled`, `interrupted`, `first_reply_audio`, transcripts and list cost. Use `get_audio` on each generated log with side `output`. Historical mode fixes listener timing. Generated audio and estimated queued milliseconds do not establish what a listener heard.
 

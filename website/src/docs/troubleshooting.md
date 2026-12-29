@@ -12,6 +12,10 @@ Start with the HTTP status and the endpoint your client called. If the request r
 
 ## Connection and authentication
 
+### Voice stopped connecting after choosing GPT-Live
+
+Use the [Gemini Live bridge](/docs/api/gemini-live/#switch-to-gpt-live-1-2) for `gpt-live-1.2`. A native Realtime client needs a Realtime step such as `gpt-realtime-2.1`. For Gemini clients, a close code of 1008 mentioning the backend means the setup declared functions without an explicit backend. Choose **Edit → GPT-Live tool backend** or omit tools. Check Live access with an OpenAI project key if setup fails on Codex.
+
 ### MCP refresh returns `invalid_grant`
 
 [Reconnect the MCP client](/docs/agent-access/#reconnecting-after-the-oauth-upgrade)
@@ -42,15 +46,17 @@ The router has zero routing steps. Add at least one on the router's page under P
 
 Open the step under **Primary model and fallbacks**. The key picker lists credentials for that provider and plan. For a z.ai or Moonshot coding step, add a coding subscription key on **Provider connections**, or edit the step to use the standard API with a standard key. If an older step already has a mismatched key, **Router setup** points to the assignment that needs attention.
 
-### "Failed to store API key securely" when adding a provider key
+### ChatGPT authorized but the connection was not saved
 
-Self-hosted only: `INFISICAL_TOKEN` / `INFISICAL_PROJECT_ID` aren't set or are invalid. See the callout in [Self-hosting](/docs/self-hosting/).
+If the storage token expired, the server administrator needs to renew the Infisical machine identity token, update `INFISICAL_TOKEN` and restart DodoRouter with the updated environment. For denied access, check `INFISICAL_PROJECT_ID`, the environment and folder write permissions. See [Self-hosting](/docs/self-hosting/). Retry the connection once storage works. An existing label conflict can be resolved by renaming the conflicting connection.
+
+Server logs identify the save stage, HTTP status when available and failure category. Never include credentials in support messages.
 
 ## Request and provider errors
 
 ### Audio requests fail during setup
 
-For Gemini Live, set the Google Gen AI SDK base URL to the router root, use API version `v1beta` and supply the router key to the SDK. Check that a Google routing step has an AI Studio key with access to the configured Live model. On a raw WebSocket, send one `setup` message and wait for `setupComplete` before streaming audio. [Gemini Live setup](/docs/api/gemini-live/).
+Getting 404 with Gemini Live? Replace the Google service path with `/v1/live` and use a direct WebSocket client. Copy the full URL from **Connect your app → Live voice**. For Duplex, keep sending 16 kHz PCM during pauses or the conversation can stall.
 
 For `gpt-realtime-2.1`, use the router’s `/v1/realtime` WebSocket URL. HTTP `426` means the server needs a WebSocket upgrade. HTTP `400` can mean the chain lacks an eligible OpenAI Realtime step, or that the request supplied an unsupported option such as an idempotency key. If the socket opens and reports `upstream_unavailable`, check the provider key and the model access on each eligible step. [Realtime setup](/docs/api/realtime/).
 
@@ -206,6 +212,16 @@ Inspect each attempt in the request's Trace: the last fallback's error can be
 different from the initial provider's rejection. A final `developer`-role error
 does not explain an earlier Responses `invalid_type` error. A fallback to a
 different API format may still be incompatible with native Responses items.
+
+## A voice reconnect lost context
+
+Check **Conversation** in the first log after the reconnect. The same session ID groups the calls even if the provider started fresh. For [transcript recovery](/docs/api/gemini-live/#keep-context-after-reconnecting), keep the latest usable checkpoint on your backend, enable transcription and reuse the same route, session ID and end-user identity. A rejected checkpoint can close the socket with code 1008. Check its one-hour expiry and omit any native handle when restoring it. Starting over without either loses earlier context.
+
+## A voice replay cannot start
+
+Use **Replay the whole conversation** or MCP `replay_voice_session` for Gemini Duplex and GPT-Live. Verify that the source has complete timed 16 kHz microphone clips for a single route and listener. Reply audio alone cannot reconstruct a missing microphone track. Enable [microphone recording](/docs/api/gemini-live/#save-audio-for-playback) before the next call.
+
+MCP defaults to live tools. Supply saved function declarations and an isolated handler, or use `"tool_mode":"disabled"` for a microphone-only run. GPT-Live tools also require an explicit `gpt_live_backend` on the experiment. The live route setting does not carry over. If a paid start timed out, check the replay ID before retrying.
 
 ## Gemini Live setup fails on an OpenAI step
 

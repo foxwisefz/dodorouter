@@ -1,7 +1,7 @@
 defmodule DodoRouterWeb.ProvidersLive.Index do
   use DodoRouterWeb, :live_view
 
-  alias DodoRouter.Providers.KeyVerifier
+  alias DodoRouter.Providers.{CredentialError, KeyVerifier}
 
   alias DodoRouter.Evaluations
   alias DodoRouter.Providers
@@ -179,8 +179,8 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
           socket = put_flash(socket, :error, error_msg)
           {:noreply, socket}
 
-        {:error, {:secret_storage_failed, _reason}} ->
-          socket = put_flash(socket, :error, "Failed to store API key securely")
+        {:error, {:secret_storage_failed, _} = reason} ->
+          socket = put_flash(socket, :error, CredentialError.report(reason))
           {:noreply, socket}
 
         {:error, _other} ->
@@ -355,11 +355,15 @@ defmodule DodoRouterWeb.ProvidersLive.Index do
 
             {:noreply, socket}
 
-          {:error, _reason} ->
+          {:error, reason} ->
             {:noreply,
              socket
              |> assign(codex_device: nil, codex_timer: nil)
-             |> put_flash(:error, "Failed to store credentials")}
+             |> put_flash(
+               :error,
+               "ChatGPT authorized, but the connection was not saved. " <>
+                 CredentialError.report(reason)
+             )}
         end
 
       {:pending, _reason} ->

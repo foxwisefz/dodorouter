@@ -5,11 +5,10 @@ defmodule DodoRouter.Proxy.SessionReplay do
   frames so a slow search cannot pause the recorded listener.
   """
   alias DodoRouter.Proxy.{RealtimeConnection, SessionProtocol, VoiceListener, VoiceTranscript}
+  alias DodoRouter.Proxy.{Realtime, VoiceEngine, VoiceGap, GPTLive, GeminiDuplex}
   require Mint.HTTP
 
   @closed "Voice session disconnected before replay finished."
-  @google "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-  @openai "wss://api.openai.com/v1/realtime"
 
   # Route reports to the socket owner, including when a different cluster
   # node receives the MCP request. No queued event can rewrite a past decision.
@@ -20,19 +19,24 @@ defmodule DodoRouter.Proxy.SessionReplay do
   end
 
   def run(provider, key, model, setup, clips, tools, policy \\ nil, replay_id \\ nil) do
-    {url, headers} =
-      case provider do
-        "google" ->
-          {Application.get_env(:dodo_router, :gemini_live_url, @google),
-           [{"x-goog-api-key", key}]}
+    protocol = Realtime.protocol(provider, model)
+    url = VoiceEngine.endpoint(protocol, model)
+    backend = setup["gpt_live_backend"]
 
-        "openai" ->
-          {Application.get_env(:dodo_router, :openai_realtime_url, @openai) <>
-             "?" <> URI.encode_query(%{model: model}), [{"authorization", "Bearer " <> key}]}
+    headers =
+      if provider == "google",
+        do: [{"x-goog-api-key", key}],
+        else: [{"authorization", "Bearer " <> key}]
+
+    connection =
+      case protocol do
+        :duplex -> VoiceEngine.connect_duplex(url, headers, setup)
+        :gpt_live -> VoiceEngine.connect_live(url, headers, setup, backend)
+        _ -> with {:ok, conn} <- RealtimeConnection.connect(url, headers), do: {:ok, {conn, []}}
       end
 
-    case RealtimeConnection.connect(url, headers) do
-      {:ok, conn} ->
+    case connection do
+      {:ok, {conn, initial_frames}} ->
         try do
           state = initial(provider, clips, tools, policy)
 
@@ -40,12 +44,17 @@ defmodule DodoRouter.Proxy.SessionReplay do
             :yes = :global.register_name({__MODULE__, replay_id}, self())
           end
 
-          case provider do
-            "openai" ->
+          case protocol do
+            kind when kind in [:duplex, :gpt_live] ->
+              bridge = VoiceEngine.target(setup, :text, protocol, backend).bridge
+              [{:text, :ready} | rest] = initial_frames
+              frames(conn, rest, event(:ready, %{state | bridge: bridge}))
+
+            :openai ->
               loop(send_json(conn, %{type: "session.update", session: setup}), state)
 
-            "google" ->
-              case DodoRouterWeb.GeminiLiveSocket.setup(conn, model, setup, :text) do
+            :gemini ->
+              case DodoRouter.Proxy.VoiceEngine.setup(conn, model, setup, :text) do
                 {:ok, conn, [_ | rest]} -> frames(conn, rest, event(:ready, state))
                 _ -> {:error, "Gemini Live rejected continuous replay setup."}
               end
@@ -101,6 +110,8 @@ defmodule DodoRouter.Proxy.SessionReplay do
       last_input_ms: if(listener, do: listener.from, else: nil),
       delay: if(policy, do: policy["playback_delay_ms"], else: 0),
       provider: provider,
+      bridge: nil,
+      queued: [],
       tools: tools,
       pcm: pcm,
       sent: 0,
@@ -130,12 +141,21 @@ defmodule DodoRouter.Proxy.SessionReplay do
     at = now()
     due = if s.started && s.pcm, do: s.started + div(s.sent, 32), else: s.deadline
 
+    due = if s.bridge && s.ended, do: min(due, s.started + div(s.sent, 32)), else: due
+
     cond do
       at >= s.deadline ->
         fail("Continuous replay timed out.")
 
       s.round && at >= s.round.expires ->
         fail("Timed out waiting for live tool results.")
+
+      s.ended && !s.round && !s.active && at >= finish_at(s) ->
+        finish(final_usage(conn, s))
+
+      s.ended && s.bridge && at >= due ->
+        {conn, s} = send_audio(conn, s, <<0::10240>>, <<>>)
+        loop(conn, %{s | sent: s.sent + 1280})
 
       at >= due ->
         case s.pcm do
@@ -158,13 +178,13 @@ defmodule DodoRouter.Proxy.SessionReplay do
             })
 
           "" ->
-            conn = send_all(conn, SessionProtocol.finish(s.provider))
+            conn = if s.bridge, do: conn, else: send_all(conn, SessionProtocol.finish(s.provider))
             loop(conn, %{s | pcm: nil, ended: at})
 
           pcm ->
             n = min(1280, byte_size(pcm))
             <<chunk::binary-size(n), rest::binary>> = pcm
-            conn = send_json(conn, SessionProtocol.audio(s.provider, chunk, rest))
+            {conn, s} = send_audio(conn, s, chunk, rest)
             loop(conn, %{s | pcm: rest, sent: s.sent + n})
         end
 
@@ -174,9 +194,6 @@ defmodule DodoRouter.Proxy.SessionReplay do
       !s.round && at >= s.heartbeat ->
         s.tools.(:heartbeat)
         loop(conn, %{s | heartbeat: at + 60_000})
-
-      s.ended && !s.round && !s.active && at >= finish_at(s) ->
-        finish(s)
 
       true ->
         wake = min(due, if(s.round, do: s.round.poll, else: s.heartbeat))
@@ -215,6 +232,15 @@ defmodule DodoRouter.Proxy.SessionReplay do
 
           error ->
             GenServer.reply(from, error)
+            loop(conn, s)
+        end
+
+      {:timeout, timer, kind} when kind in [:duplex_gap, :gpt_live_gap] ->
+        case s.bridge do
+          %{timer: ^timer} = bridge ->
+            loop(conn, event(:done, %{s | bridge: %{bridge | timer: nil}}))
+
+          _ ->
             loop(conn, s)
         end
 
@@ -258,7 +284,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
             s
         end
 
-      s = Enum.reduce(SessionProtocol.events(s.provider, msg), s, &event/2)
+      s = provider_events(s, msg)
       frames(send_all(conn, s.outbound), rest, %{s | outbound: []})
     else
       _ -> fail("Invalid voice session frame.")
@@ -266,6 +292,52 @@ defmodule DodoRouter.Proxy.SessionReplay do
   end
 
   defp frames(_, _, _), do: fail(@closed)
+
+  defp provider_events(%{bridge: nil} = s, msg),
+    do: Enum.reduce(SessionProtocol.events(s.provider, msg), s, &event/2)
+
+  defp provider_events(s, msg) do
+    case VoiceEngine.server(s.bridge, msg) do
+      {:ok, bridge, [], messages} ->
+        Enum.reduce(messages, %{s | bridge: bridge}, fn m, state ->
+          if m["goAway"], do: fail("Full-duplex provider requested reconnection.")
+          Enum.reduce(SessionProtocol.events("google", m), state, &event/2)
+        end)
+
+      _ ->
+        fail("The provider rejected the full-duplex replay.")
+    end
+  end
+
+  defp send_audio(conn, %{bridge: nil} = s, chunk, rest),
+    do: {send_json(conn, SessionProtocol.audio(s.provider, chunk, rest)), s}
+
+  defp send_audio(conn, s, chunk, rest),
+    do: bridge_write(conn, s, SessionProtocol.audio("google", chunk, rest))
+
+  defp bridge_write(conn, s, message) do
+    case VoiceEngine.client(s.bridge, message) do
+      {:ok, next, writes, []} -> {send_all(conn, writes), %{s | bridge: next}}
+      _ -> fail("Unsupported audio or mismatched full-duplex tool result.")
+    end
+  end
+
+  defp final_usage(_, %{bridge: nil} = s), do: s
+
+  defp final_usage(conn, s) do
+    usage =
+      case VoiceEngine.finalize(conn, s.bridge) do
+        %GPTLive{} = live ->
+          {_, frame} = GPTLive.boundary(live, "socket_close")
+          frame["_openai_usage"]
+
+        %GeminiDuplex{usage: usage} ->
+          usage
+      end
+
+    %{s | snapshot: usage}
+  end
+
   defp send_all(conn, list), do: Enum.reduce(list, conn, &send_json(&2, &1))
   defp send_json(conn, msg), do: write(conn, {:text, Jason.encode!(msg)})
 
@@ -296,6 +368,23 @@ defmodule DodoRouter.Proxy.SessionReplay do
   end
 
   defp event({:audio, pcm}, s) do
+    if s.bridge && VoiceGap.silent?(pcm) do
+      # Preserve pauses inside generated audio without advancing the listener's speech meter.
+      if s.size == 0 or s.size + byte_size(pcm) > 32 * 1024 * 1024 do
+        s
+      else
+        %{s | audio: [pcm | s.audio], size: s.size + byte_size(pcm)}
+      end
+    else
+      audible(s, pcm)
+    end
+  end
+
+  defp event(:interrupted, s), do: interrupt(s)
+  defp event({:cancel, ids}, s), do: cancel_ids(s, ids)
+  defp event({:calls, calls}, s), do: start_calls(s, calls)
+
+  defp audible(s, pcm) do
     if s.size + byte_size(pcm) > 32 * 1024 * 1024,
       do: fail("Voice replay output exceeded 32 MiB.")
 
@@ -321,7 +410,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
     }
   end
 
-  defp event(:interrupted, s) do
+  defp interrupt(s) do
     at = elapsed(s)
     interrupted = s.active || s.round || s.pending_ms > at || s.provider == "google"
 
@@ -359,11 +448,16 @@ defmodule DodoRouter.Proxy.SessionReplay do
     })
   end
 
-  defp event({:cancel, ids}, s) do
+  defp cancel_ids(s, ids) do
     if s.round && Enum.any?(s.round.calls, &(&1["id"] in ids)), do: cancel(s), else: s
   end
 
-  defp event({:calls, calls}, s) do
+  defp start_calls(%{bridge: b, round: r} = s, calls) when not is_nil(b) and not is_nil(r) do
+    if length(s.queued) >= 128, do: fail("Too many concurrent tool calls.")
+    %{s | queued: s.queued ++ calls}
+  end
+
+  defp start_calls(s, calls) do
     if s.round, do: fail("Overlapping tool rounds are unsupported.")
     if s.rounds >= 128, do: fail("Voice replay exceeded 128 tool rounds.")
 
@@ -394,20 +488,32 @@ defmodule DodoRouter.Proxy.SessionReplay do
 
       replies ->
         s.tools.(:clear)
-        conn = send_all(conn, SessionProtocol.replies(s.provider, replies))
+
+        {conn, s} =
+          if s.bridge do
+            [message] = SessionProtocol.replies("google", replies)
+            bridge_write(conn, s, message)
+          else
+            {send_all(conn, SessionProtocol.replies(s.provider, replies)), s}
+          end
 
         s =
           Enum.reduce(replies, s, fn reply, acc ->
             record(acc, "tool_response", Map.take(reply, ~w(id name)))
           end)
 
-        loop(conn, %{
+        next = %{
           s
           | round: nil,
-            active: true,
+            active: is_nil(s.bridge) or not is_nil(s.bridge.timer),
             last_done: nil,
             listener: VoiceListener.results(s.listener, replies)
-        })
+        }
+
+        next =
+          if next.queued == [], do: next, else: start_calls(%{next | queued: []}, next.queued)
+
+        loop(conn, next)
     end
   end
 

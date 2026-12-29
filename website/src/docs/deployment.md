@@ -7,6 +7,17 @@ order: 18
 
 # Deployment
 
+## Cut over live voice clients
+
+This release removes the Google WebSocket service path. Coordinate the change with every caller before deploying. Clients that append the Google path automatically need a transport that accepts an explicit URL.
+
+1. Prepare the [Live voice](/docs/api/gemini-live/) URL in each client. Use `/r/{router_slug}/v1/live` or `/a/{application_id}/v1/live` with `X-Dodo-Route`. Preserve the authorization and session headers. The native OpenAI Realtime endpoint stays at `/v1/realtime`.
+2. Allow active calls to finish. Apply the normal migrations, including `20261230000100_add_gpt_live_backend`, before starting the new version. The new field starts empty. Configure a separately billed backend explicitly for GPT-Live routes that receive functions.
+3. Switch clients and check the WebSocket upgrade, `setupComplete`, reply audio and the resulting conversation log. A provider test can incur charges. Check that the edge forwards upgrade headers on both new paths.
+4. Refresh MCP discovery. Confirm `tools/list` exposes `gpt_live_backend` on `replay_voice_session` and `get_guide` mentions `gemini-live-duplex-1`. These checks make no model calls.
+
+If you roll back to a release that predates `/v1/live`, restore the previous client URL and a compatible routing step together. A transcript checkpoint cannot be restored by a version without checkpoint support.
+
 ## Security checks
 
 The **Security scans** workflow checks the current checkout for secrets with Gitleaks, the Hex lockfile with MixAudit and the website lockfile with npm audit. Review the run summary and individual step logs on pull requests to main. Findings are advisory on PRs. Monday and manual runs fail if a scan reports findings or cannot finish. Release and deployment workflows run independently.
