@@ -7,7 +7,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     GeminiAudio,
     GeminiDuplex,
     GeminiLiveTimeline,
-    RealtimeConnection,
+    VoiceEngine,
     VoiceTranscript
   }
 
@@ -15,57 +15,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   alias DodoRouterWeb.LiveBridgeSocket
   require Logger
 
-  @setup_timeout 10_000
+  defdelegate setup(upstream, model, setup, opcode), to: VoiceEngine
 
   @impl true
   def init(initial), do: {:ok, initial}
-
-  # A successful HTTP upgrade only opens Google's transport. The configured
-  # model can still reject setup. Keep each attempt private until setupComplete.
-  def setup(upstream, model, setup, opcode) do
-    model = "models/" <> String.trim_leading(model, "models/")
-    payload = Jason.encode!(%{"setup" => Map.put(setup, "model", model)})
-    deadline = System.monotonic_time(:millisecond) + @setup_timeout
-
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {opcode, payload}),
-         {:ok, _, _} = accepted <- await_setup(upstream, deadline) do
-      accepted
-    else
-      _ ->
-        RealtimeConnection.close(upstream)
-        {:error, :setup_rejected}
-    end
-  end
-
-  defp await_setup(upstream, deadline) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    with true <- remaining > 0,
-         {:ok, upstream, frames} <- RealtimeConnection.recv(upstream, remaining) do
-      accept_setup(frames, upstream, deadline)
-    end
-  end
-
-  defp accept_setup([], upstream, deadline), do: await_setup(upstream, deadline)
-
-  defp accept_setup([{:ping, ping} | rest], upstream, deadline) do
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:pong, ping}) do
-      accept_setup(rest, upstream, deadline)
-    end
-  end
-
-  defp accept_setup([{:pong, _} | rest], upstream, deadline),
-    do: accept_setup(rest, upstream, deadline)
-
-  defp accept_setup([{opcode, data} | _] = frames, upstream, _) when opcode in [:text, :binary] do
-    case Jason.decode(data) do
-      {:ok, %{"setupComplete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
-      {:ok, %{"setup_complete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
-      _ -> :error
-    end
-  end
-
-  defp accept_setup(_, _, _), do: :error
 
   @impl true
   def handle_in(_frame, nil), do: {:ok, nil}
@@ -431,7 +384,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   @impl true
   def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
     state = GeminiStreamTiming.flush(state)
-    live = LiveBridgeSocket.finalize(state.upstream, state.target.bridge)
+    live = VoiceEngine.finalize(state.upstream, state.target.bridge)
 
     if state[:request_id] do
       {_, frame} = GeminiDuplex.boundary(live, "socket_close")
@@ -443,7 +396,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
   def terminate(reason, %{target: %{bridge: %GPTLive{}}} = state) do
     state = GeminiStreamTiming.flush(state)
-    live = LiveBridgeSocket.finalize(state.upstream, state.target.bridge)
+    live = VoiceEngine.finalize(state.upstream, state.target.bridge)
 
     if state[:request_id] || live.seconds > live.reported || map_size(live.tokens) > 0 do
       {_, frame} = GPTLive.boundary(live, "socket_close")

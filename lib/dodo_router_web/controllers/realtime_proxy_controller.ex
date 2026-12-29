@@ -195,18 +195,18 @@ defmodule DodoRouterWeb.RealtimeProxyController do
 
   defp translated(steps, headers, context, setup, opcode) do
     alias DodoRouter.Proxy.LiveSetup
-    alias DodoRouterWeb.LiveBridgeSocket
+    alias DodoRouter.Proxy.VoiceEngine
 
     with {:ok, session} <- LiveSetup.convert(setup) do
       dial = fn
         :duplex, url, auth ->
-          LiveBridgeSocket.connect_duplex(url, auth, session)
+          VoiceEngine.connect_duplex(url, auth, session)
 
         :openai, url, auth ->
-          LiveBridgeSocket.connect(url, auth, session)
+          VoiceEngine.connect(url, auth, session)
 
         :gpt_live, url, auth ->
-          LiveBridgeSocket.connect_live(url, auth, session, context[:gpt_live_backend])
+          VoiceEngine.connect_live(url, auth, session, context[:gpt_live_backend])
       end
 
       case Realtime.connect_bridge(
@@ -218,7 +218,7 @@ defmodule DodoRouterWeb.RealtimeProxyController do
           context = serving_context(context, step, attempts)
 
           target =
-            LiveBridgeSocket.target(
+            VoiceEngine.target(
               session,
               opcode,
               Realtime.protocol(step.provider, step.model),

@@ -2,10 +2,8 @@ defmodule DodoRouter.Proxy.Realtime do
   @moduledoc "Selects configured speech-to-speech models for native OpenAI and Gemini WebSockets."
 
   alias DodoRouter.{OpenAICodexOAuth, Providers, Routers}
-  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection}
+  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection, VoiceEngine}
 
-  @openai_endpoint "wss://api.openai.com/v1/realtime"
-  @gemini_endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   # The audio modality also covers Chat Completions, transcription and translation
   # models. Those models cannot serve a speech-to-speech Realtime session.
   @openai_model ~r/\Agpt-(?:realtime(?:-(?:mini|\d)[\w.-]*)?|4o(?:-mini)?-realtime-preview(?:-[\d-]+)?)\z/
@@ -77,11 +75,9 @@ defmodule DodoRouter.Proxy.Realtime do
   end
 
   def connect(steps, client_headers, dial \\ &RealtimeConnection.connect/2) do
-    endpoint = Application.get_env(:dodo_router, :openai_realtime_url, @openai_endpoint)
-
     connect_steps(
       steps,
-      fn step -> endpoint <> "?" <> URI.encode_query(%{"model" => step.model}) end,
+      &VoiceEngine.endpoint(:openai, &1.model),
       fn _step, url, api_key ->
         headers =
           Adapter.build_forwarded_headers(client_headers, [
@@ -94,29 +90,9 @@ defmodule DodoRouter.Proxy.Realtime do
   end
 
   def connect_bridge(steps, headers, dial) do
-    live =
-      Application.get_env(:dodo_router, :gpt_live_url, "wss://api.openai.com/v1/live/sessions")
-
-    realtime = Application.get_env(:dodo_router, :openai_realtime_url, @openai_endpoint)
-
     connect_steps(
       steps,
-      fn step ->
-        case protocol(step.provider, step.model) do
-          :duplex ->
-            Application.get_env(
-              :dodo_router,
-              :duplex_url,
-              "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
-            )
-
-          :gpt_live ->
-            live
-
-          :openai ->
-            realtime <> "?" <> URI.encode_query(%{"model" => step.model})
-        end
-      end,
+      &VoiceEngine.endpoint(protocol(&1.provider, &1.model), &1.model),
       fn step, url, token ->
         auth = [{"authorization", "Bearer " <> token}]
 
@@ -130,7 +106,7 @@ defmodule DodoRouter.Proxy.Realtime do
   end
 
   def connect_gemini(steps, client_headers, target, setup) do
-    endpoint = Application.get_env(:dodo_router, :gemini_live_url, @gemini_endpoint)
+    endpoint = VoiceEngine.endpoint(:gemini, nil)
 
     steps
     |> resume_steps(target)

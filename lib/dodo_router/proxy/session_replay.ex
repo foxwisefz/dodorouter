@@ -8,8 +8,6 @@ defmodule DodoRouter.Proxy.SessionReplay do
   require Mint.HTTP
 
   @closed "Voice session disconnected before replay finished."
-  @google "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-  @openai "wss://api.openai.com/v1/realtime"
 
   # Route reports to the socket owner, including when a different cluster
   # node receives the MCP request. No queued event can rewrite a past decision.
@@ -23,12 +21,11 @@ defmodule DodoRouter.Proxy.SessionReplay do
     {url, headers} =
       case provider do
         "google" ->
-          {Application.get_env(:dodo_router, :gemini_live_url, @google),
-           [{"x-goog-api-key", key}]}
+          {DodoRouter.Proxy.VoiceEngine.endpoint(:gemini, model), [{"x-goog-api-key", key}]}
 
         "openai" ->
-          {Application.get_env(:dodo_router, :openai_realtime_url, @openai) <>
-             "?" <> URI.encode_query(%{model: model}), [{"authorization", "Bearer " <> key}]}
+          {DodoRouter.Proxy.VoiceEngine.endpoint(:openai, model),
+           [{"authorization", "Bearer " <> key}]}
       end
 
     case RealtimeConnection.connect(url, headers) do
@@ -45,7 +42,7 @@ defmodule DodoRouter.Proxy.SessionReplay do
               loop(send_json(conn, %{type: "session.update", session: setup}), state)
 
             "google" ->
-              case DodoRouterWeb.GeminiLiveSocket.setup(conn, model, setup, :text) do
+              case DodoRouter.Proxy.VoiceEngine.setup(conn, model, setup, :text) do
                 {:ok, conn, [_ | rest]} -> frames(conn, rest, event(:ready, state))
                 _ -> {:error, "Gemini Live rejected continuous replay setup."}
               end

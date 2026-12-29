@@ -24,7 +24,7 @@ defmodule DodoRouter.Proxy.GeminiDuplexTest do
 
   test "reject forced tool selection before opening a billable connection" do
     assert {:error, :unsupported_setup} =
-             DodoRouterWeb.LiveBridgeSocket.connect_duplex("invalid", [], %{
+             DodoRouter.Proxy.VoiceEngine.connect_duplex("invalid", [], %{
                "tool_choice" => "required",
                "tools" => []
              })

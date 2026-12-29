@@ -3,14 +3,12 @@ defmodule DodoRouter.Proxy.OpenAIReplay do
   alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
   require Mint.HTTP
 
-  @endpoint "wss://api.openai.com/v1/realtime"
   @closed "OpenAI Realtime disconnected before completing the turn."
   @max_rounds 16
 
   def run(key, model, setup, history, pcm, on_calls)
       when byte_size(pcm) > 0 and rem(byte_size(pcm), 2) == 0 do
-    endpoint = Application.get_env(:dodo_router, :openai_realtime_url, @endpoint)
-    url = endpoint <> "?" <> URI.encode_query(%{"model" => model})
+    url = DodoRouter.Proxy.VoiceEngine.endpoint(:openai, model)
 
     case RealtimeConnection.connect(url, [{"authorization", "Bearer " <> key}]) do
       {:ok, conn} ->

@@ -3,14 +3,13 @@ defmodule DodoRouter.Proxy.GeminiReplay do
   alias DodoRouter.Proxy.{GeminiAudio, GeminiLiveTimeline, RealtimeConnection, VoiceTranscript}
   require Mint.HTTP
 
-  @url "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   @chunk_bytes 1280
   @timeout 90_000
   @closed "Gemini Live disconnected before completing the turn."
 
   def run(api_key, model, setup, history, pcm, on_calls)
       when byte_size(pcm) > 0 and rem(byte_size(pcm), 2) == 0 do
-    url = Application.get_env(:dodo_router, :gemini_live_url, @url)
+    url = DodoRouter.Proxy.VoiceEngine.endpoint(:gemini, model)
     # History mode seals the initial context without triggering generation.
     setup = Map.drop(setup, ~w(historyConfig history_config sessionResumption session_resumption))
 
@@ -21,7 +20,7 @@ defmodule DodoRouter.Proxy.GeminiReplay do
 
     with {:ok, conn} <- RealtimeConnection.connect(url, [{"x-goog-api-key", api_key}]),
          {:ok, conn, [_setup_ack | rest]} <-
-           DodoRouterWeb.GeminiLiveSocket.setup(conn, model, setup, :text) do
+           DodoRouter.Proxy.VoiceEngine.setup(conn, model, setup, :text) do
       try do
         manual =
           get_in(setup, ["realtimeInputConfig", "automaticActivityDetection", "disabled"]) == true
