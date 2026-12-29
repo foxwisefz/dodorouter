@@ -113,6 +113,10 @@ defmodule DodoRouterWeb.ConversationLive do
         memory_quote: nil,
         memory_busy: false,
         memory_error: nil,
+        session_run: nil,
+        session_result: nil,
+        session_error: nil,
+        session_form: to_form(%{}, as: :session_replay),
         voice_run: nil,
         voice_result: nil,
         voice_error: nil,
@@ -263,6 +267,23 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   @impl true
+  def handle_info({:poll_session, id}, %{assigns: %{session_run: id} = a} = socket) do
+    case VoiceReplay.get(a.current_scope, a.router_ids, id) do
+      {:ok, %{status: "running"}} ->
+        Process.send_after(self(), {:poll_session, id}, 1000)
+        {:noreply, socket}
+
+      {:ok, %{status: "completed"} = result} ->
+        {:noreply, assign(socket, session_run: nil, session_result: result)}
+
+      {:ok, result} ->
+        {:noreply, assign(socket, session_run: nil, session_error: result.error)}
+
+      {:error, msg} ->
+        {:noreply, assign(socket, session_run: nil, session_error: msg)}
+    end
+  end
+
   def handle_info({:poll_voice, id}, %{assigns: %{voice_run: id}} = socket) when is_binary(id) do
     case VoiceReplay.get(socket.assigns.current_scope, socket.assigns.router_ids, id) do
       {:ok, %{status: status}} when status in ["running", "waiting_for_tools"] ->
@@ -426,6 +447,35 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   def handle_event("configure_turn", _, socket), do: {:noreply, socket}
+
+  def handle_event(
+        "replay_session",
+        %{"session_replay" => params},
+        %{assigns: %{session_run: nil} = a} = socket
+      )
+      when is_map(params) do
+    args =
+      Map.take(params, ~w(provider_key_id model))
+      |> Map.merge(%{"session_id" => a.session_id, "tool_mode" => "disabled"})
+
+    socket =
+      assign(socket,
+        session_form: to_form(params, as: :session_replay),
+        session_result: nil,
+        session_error: nil
+      )
+
+    case VoiceReplay.start_session(a.current_scope, a.router_ids, args) do
+      {:ok, %{replay_id: id}} ->
+        Process.send_after(self(), {:poll_session, id}, 500)
+        {:noreply, assign(socket, session_run: id)}
+
+      {:error, msg} ->
+        {:noreply, assign(socket, session_error: msg)}
+    end
+  end
+
+  def handle_event("replay_session", _, socket), do: {:noreply, socket}
 
   def handle_event("replay_turn", %{"turn" => params}, %{assigns: %{voice_run: nil}} = socket)
       when is_map(params) do
@@ -1122,6 +1172,81 @@ defmodule DodoRouterWeb.ConversationLive do
               {get_in(@voice_result, [:transcript, "output"])}
             </p>
           </div>
+        </details>
+        <details
+          :if={@microphone && !@trace.truncated}
+          id="voice-session-panel"
+          open={!!(@session_run || @session_error || @session_result)}
+          class="rounded-2xl border border-base-300 bg-base-100 p-5"
+        >
+          <summary class="cursor-pointer font-semibold">Replay the whole conversation</summary>
+          <p class="my-3 text-sm">
+            Hear how a different model responds to the same pauses and interruptions.
+            The provider receives the recorded microphone track and original instructions. It builds its own history with tools off.
+            Use a complete 16 kHz recording from one listener and route, up to ten minutes.
+          </p>
+          <p :if={@turn_keys == []}>Add a Google or OpenAI connection to run a replay.</p>
+          <.form
+            :if={@turn_keys != []}
+            for={@session_form}
+            id="voice-session-form"
+            phx-submit="replay_session"
+          >
+            <fieldset disabled={@session_run != nil} class="grid gap-3 sm:grid-cols-2">
+              <.input
+                type="select"
+                field={@session_form[:provider_key_id]}
+                label="Connection"
+                options={@turn_keys}
+                prompt="Choose a connection"
+                required
+              />
+              <.input
+                type="select"
+                field={@session_form[:model]}
+                label="Voice model"
+                prompt="Choose a matching model"
+                required
+                options={
+                  ~w(gemini-live-1 gemini-live-duplex-1 gemini-4-live gpt-realtime-2.1 gpt-live-1.2)
+                }
+              />
+              <p class="text-sm sm:col-span-2">
+                Provider charges apply. Duplex and GPT-Live bill connected time including silence. Production routing stays unchanged.
+              </p>
+              <button
+                class="btn btn-primary"
+                id="run-voice-session"
+                type="submit"
+                phx-disable-with="Starting…"
+              >
+                {if @session_run, do: "Replaying in real time…", else: "Run paid session replay"}
+              </button>
+            </fieldset>
+          </.form>
+          <p :if={@session_error} id="voice-session-error" class="mt-3 text-error" role="alert">
+            {@session_error}
+          </p>
+          <div :if={@session_result} id="voice-session-result" class="mt-3 space-y-2 text-sm">
+            <strong>{@session_result.model}</strong>
+            <span :if={@session_result.ttfb_ms}>
+              First audio · {seconds(@session_result.ttfb_ms)}
+            </span>
+            <p :if={@session_result.turn_status == "no_audio"}>
+              No speech returned. Check the recorded microphone track before retrying.
+            </p>
+            <p :for={warning <- @session_result.warnings}>{warning}</p>
+            <.link
+              class="link link-primary"
+              navigate={~p"/sessions/#{"voice-replay-" <> @session_result.replay_id}/timeline"}
+            >
+              Inspect replay and listen
+            </.link>
+          </div>
+          <p class="mt-3 text-sm text-base-content/70">
+            For live tools or simulated listener decisions, use <code>replay_voice_session</code>
+            through MCP.
+          </p>
         </details>
         <details
           :if={@microphone && !@trace.truncated}

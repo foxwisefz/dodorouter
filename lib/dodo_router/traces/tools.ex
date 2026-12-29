@@ -146,10 +146,16 @@ defmodule DodoRouter.Traces.Tools do
      "Paid replay of an original Gemini Live log_id with complete saved 16 kHz microphone input. Choose a Google key and Gemini Live model or an OpenAI API or openai-codex OAuth connection and GPT Realtime model. The target receives audio, instructions, history and tool data. Reconstruct preceding same-router transcript and tool context. Poll get_voice_replay. Recorded matches exact names and arguments. Live requires your experimental backend to submit results through MCP within 30 seconds per round.",
      @voice_write, ~w(session_id log_id provider_key_id model), @voice_args},
     {"replay_voice_session", "Replay a continuous voice session",
-     "Paid. Stream up to ten minutes of saved Gemini microphone clips with original timing into one fresh Gemini Live or OpenAI Realtime session per call. Sends audio, setup and new tool results to the chosen provider. No original answers or history. Poll get_voice_replay during live searches and submit each current round within 30 seconds. Speech may cancel pending rounds. Use an isolated application backend. Historical mode keeps recorded input. For counterfactual mode supply listener rules to choose recorded follow-ups based on simulated playout. No device playback evidence.",
+     "Paid. Stream up to ten minutes of saved 16 kHz Live microphone clips with original timing into a fresh Gemini Live, gemini-live-duplex-1, OpenAI Realtime or gpt-live-1.2 session. Full duplex bills silence, estimates turns and accepts system_prompt but no voice, thinking_level or setup overrides. Sends audio, setup and new tool results to the chosen provider. No original answers or history. Poll get_voice_replay during live searches and submit each current round within 30 seconds. Speech may cancel pending rounds. Use an isolated application backend. Historical mode keeps recorded input. For counterfactual mode supply listener rules to choose recorded follow-ups based on simulated playout. No device playback evidence.",
      @voice_write, ~w(session_id provider_key_id model),
      @voice_args
      |> Map.delete("log_id")
+     |> Map.put("gpt_live_backend", %{
+       "type" => "string",
+       "maxLength" => 128,
+       "description" =>
+         "Required separately billed Responses model for GPT-Live live tools only. Never inherited from production."
+     })
      |> Map.put("mode", %{
        "type" => "string",
        "enum" => ~w(historical counterfactual),

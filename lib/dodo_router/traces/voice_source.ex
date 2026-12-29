@@ -8,7 +8,8 @@ defmodule DodoRouter.Traces.VoiceSource do
 
   def load(%Scope{user: user} = scope, session_id, log_id, allowed)
       when is_binary(session_id) and session_id != "" and is_list(allowed) do
-    originals = originals(user, session_id, allowed)
+    originals =
+      from l in originals(user, session_id, allowed), where: l.final_provider == "google"
 
     with {:ok, id} <- Ecto.UUID.cast(log_id),
          %RequestLog{} = log <- Repo.one(from l in originals, where: l.id == ^id),
@@ -48,13 +49,13 @@ defmodule DodoRouter.Traces.VoiceSource do
       on: r.id == l.router_id,
       where:
         r.user_id == ^user.id and l.router_id in ^allowed and l.session_id == ^session_id and
-          l.call_type == "realtime" and l.final_provider == "google" and
+          l.call_type == "realtime" and l.final_provider in ["google", "openai"] and
           is_nil(l.replayed_from_id) and l.traffic_type == "proxy"
   end
 
   @max_turns 512
   @max_ms 600_000
-  @invalid "Choose a complete Gemini Live session with timed, saved 16 kHz microphone clips from one router and listener."
+  @invalid "Choose a complete Live voice session with timed, saved 16 kHz microphone clips from one router and listener."
 
   def load_session(%Scope{user: user}, session_id, allowed)
       when is_binary(session_id) and session_id != "" and is_list(allowed) do
@@ -81,7 +82,7 @@ defmodule DodoRouter.Traces.VoiceSource do
   def load_session(_, _, _), do: {:error, @invalid}
 
   defp add_clip({_, @max_turns}, _),
-    do: {:halt, {:error, "Replay supports at most 512 Gemini Live turns."}}
+    do: {:halt, {:error, "Replay supports at most 512 Live voice turns."}}
 
   defp add_clip({{log, at, wav}, _}, acc) do
     first = acc.first || log
@@ -102,13 +103,21 @@ defmodule DodoRouter.Traces.VoiceSource do
       status == "saved" and is_integer(at) and at > 0 ->
         append_pcm(acc, log, at, wav)
 
-      is_nil(status) and is_nil(wav) and tool_continuation?(body) ->
+      is_nil(status) and is_nil(wav) and (tool_continuation?(body) or close_record?(body)) ->
         {:cont, %{acc | first: first}}
 
       true ->
         {:halt, {:error, @invalid}}
     end
   end
+
+  defp close_record?(
+         %{"bridge" => "gemini_live_to_gpt_live", "usage" => %{"boundary" => "socket_close"}} =
+           body
+       ),
+       do: is_nil(body["transcript"]) and body["timeline"] in [nil, []]
+
+  defp close_record?(_), do: false
 
   # A tool response can generate another completion without new microphone input.
   defp tool_continuation?(body) do

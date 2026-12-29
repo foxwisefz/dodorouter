@@ -211,6 +211,10 @@ Open **Routing → Try it** for a conversation thread you can point at any confi
 
 Attach up to four images to a turn to try a model's image support. The picker shows what the [model catalog](/docs/models/) says the selected model can do — images, tools, reasoning, prompt caching, context window, list prices — and warns when you attach an image to a model the catalog says doesn't take them; it sends anyway, because the provider's own answer is the point. A model the catalog doesn't know can still be typed in by id.
 
+## Replay the whole conversation
+
+Open a conversation with saved microphone audio and expand **Replay the whole conversation**. Choose a matching connection and model and select **Run paid session replay**. The provider receives microphone clips and initial instructions. Tools are disabled. Inspect the new timeline for audio and timing. For experimental tools or simulated listener behavior use [continuous MCP replay](/docs/conversation-replay/#continuous-replay-with-live-tools).
+
 ### Try a live voice model
 
 Choose a **Google Gemini** key with `gemini-live-1`, `gemini-live-duplex-1` or `gemini-4-live`, an **OpenAI** key with `gpt-live-1.2`, or an **OpenAI** key or eligible **OpenAI Codex** connection with `gpt-realtime-2.1`. Duplex and GPT-Live charge for connected time, including silence. Choose **Start conversation**, allow microphone access, and speak. Your browser plays the reply as it arrives. You can interrupt by speaking again. Choose **End conversation** to release the microphone. Microphone access requires HTTPS or localhost. [Gemini Live setup](/docs/api/gemini-live/) · [OpenAI Realtime setup](/docs/api/realtime/).

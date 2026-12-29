@@ -136,7 +136,7 @@ defmodule DodoRouter.MCP.Tools do
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
           "Realtime rows include /v1/live and /v1/realtime turns and setup failures. GPT-Live and Gemini Live Duplex 1 infer boundaries after 900 ms without nonzero audio or model captions. Duplex usage snapshots are cumulative. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
-          "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
+          "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay on Gemini Live, Gemini Duplex, GPT Realtime or GPT-Live with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
           "answer. This is also the drill-down for every aggregate tool: feed a spend " <>

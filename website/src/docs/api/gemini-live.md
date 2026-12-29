@@ -24,7 +24,7 @@ In **Routing**, select the provider connection and model. Use **Custom…** for 
 
 Dodo connects to [Google Live Interactions](https://aistudio.google.com/docs/live-api/duplex) with storage disabled. Send continuous 16 kHz mono PCM16, including silence during tool calls. Stream the 24 kHz output to a shallow playback buffer. **Silence counts toward billable time.** Close the socket promptly when finished.
 
-Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD, forced function selection, replay and session resumption are unavailable. A `goAway` requires a fresh session.
+Use text system instructions, audio and function declarations. Return each `toolResponse` with its original call ID and name. Google handles background reasoning. Dodo uses the provider's default voice and timing. Video, text turns, manual VAD, forced function selection and session resumption are unavailable. A `goAway` requires a fresh session.
 
 Dodo estimates `turnComplete` after a 900 ms gap in nonzero audio and model captions. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
 
@@ -36,7 +36,7 @@ For functions, first open **Edit → GPT-Live tool backend** on the route. Enter
 
 Stream continuous mono PCM16 at 16 or 24 kHz, including silence. Output uses Marin at 24 kHz. Dodo maps transcript deltas and treats text messages as context, without forcing speech. Keep context appends under 500 tokens. GPT-Live controls speech timing. Manual turn triggers, Gemini VAD settings, provider resumption, video and native OpenAI Live clients are unsupported.
 
-[GPT-Live has no per-response end signal](https://developers.openai.com/api/docs/guides/live-migration). Dodo sends a compatibility `turnComplete` after 900 ms without nonzero output audio or model captions. A long pause can split one answer. Track playback and interruptions in your application. Check `response_body.usage.boundary` for `output_gap` or `socket_close`. Seconds are incremental, and a final accounting record may contain no speech. A missing final usage event leaves totals provisional. Tool-enabled costs are unpriced. GPT-Live is not a replay target.
+[GPT-Live has no per-response end signal](https://developers.openai.com/api/docs/guides/live-migration). Dodo sends a compatibility `turnComplete` after 900 ms without nonzero output audio or model captions. A long pause can split one answer. Track playback and interruptions in your application. Check `response_body.usage.boundary` for `output_gap` or `socket_close`. Seconds are incremental, and a final accounting record may contain no speech. A missing final usage event leaves totals provisional. Tool-enabled costs are unpriced. Use [continuous replay](/docs/conversation-replay/#continuous-replay-with-live-tools) for GPT-Live and Duplex. Single-turn replay is unavailable on both.
 
 ## Switch to OpenAI Realtime
 

@@ -25,6 +25,19 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
       start_supervised!({Bandit, plug: plug, port: 0, ip: {127, 0, 0, 1}, startup_log: false})
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
+
+    for k <- [:duplex_url, :gpt_live_url] do
+      previous = Application.fetch_env(:dodo_router, k)
+      Application.put_env(:dodo_router, k, "ws://127.0.0.1:#{port}/#{k}")
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:dodo_router, k, value)
+          :error -> Application.delete_env(:dodo_router, k)
+        end
+      end)
+    end
+
     old = Application.get_env(:dodo_router, :openai_realtime_url)
     Application.put_env(:dodo_router, :openai_realtime_url, "ws://127.0.0.1:#{port}/live")
 
@@ -89,10 +102,10 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
     replay_through_socket("openai-codex", "codex-access")
   end
 
-  defp continuous_fixture do
+  defp continuous_fixture(slug \\ "openai") do
     user = AccountsFixtures.user_fixture()
     {router, _} = RoutersFixtures.router_fixture(user)
-    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: "openai"})
+    key = ProvidersFixtures.provider_key_fixture(user, %{provider_slug: slug})
 
     p =
       Principal.from_oauth(
@@ -142,6 +155,63 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
       end
 
     {p, args, ids}
+  end
+
+  test "continuous GPT-Live requires an explicit backend and reports final seconds once" do
+    {p, args, _} = continuous_fixture()
+    args = Map.put(args, "model", "gpt-live-1.2")
+    assert {:error, message} = Tools.call(p, "replay_voice_session", args)
+    assert message =~ "gpt_live_backend"
+    refute_received {:key, _, _}
+    args = Map.put(args, "gpt_live_backend", "writer")
+    result = full_duplex(p, args)
+    assert result.usage["seconds"] == 4
+    assert result.cost_usd == nil
+
+    assert_received %{
+      "type" => "session.start",
+      "session" => %{"delegation" => %{"responses" => %{"model" => "writer"}}}
+    }
+
+    assert_received %{"type" => "response.item.create", "item" => %{"call_id" => "search"}}
+    assert_received %{"type" => "session.close"}
+  end
+
+  test "Duplex simulation ignores silent output and keeps playing audio during tools" do
+    {p, args, [_, repeat]} = continuous_fixture("google")
+
+    args =
+      Map.merge(args, %{
+        "model" => "gemini-live-duplex-1",
+        "mode" => "counterfactual",
+        "listener" => %{"steps" => [%{"patience_ms" => 200, "if_waiting" => repeat}]}
+      })
+
+    result = full_duplex(p, args)
+    assert result.usage["seconds"] == 5
+    assert Enum.any?(result.timeline, &(&1["type"] == "microphone" and &1["log_id"] == repeat))
+    assert_received %{"event_type" => "function_result", "call_id" => "search"}
+    assert_received %{"event_type" => "interaction.complete"}
+  end
+
+  defp full_duplex(p, args) do
+    assert {:ok, %{replay_id: id}, _} = Tools.call(p, "replay_voice_session", args)
+    run = wait_for(p, id, &(&1.status == "waiting_for_tools"))
+    Process.sleep(400)
+
+    assert {:ok, _, _} =
+             Tools.call(p, "submit_voice_tool_results", %{
+               "replay_id" => id,
+               "round_id" => run.round_id,
+               "results" => [%{"id" => "search", "response" => %{"value" => 1}}]
+             })
+
+    result = wait_for(p, id, &(&1.status == "completed"))
+    assert result.audio == "saved"
+    assert result.transcript["output"] == "answer"
+    assert result.ttfb_ms >= 400
+    assert Enum.any?(result.timeline, &(&1["type"] == "turn_completed"))
+    result
   end
 
   test "counterfactual selects silence or a repeat from actual response timing" do
@@ -454,6 +524,50 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
     send(parent, msg)
 
     case msg do
+      %{"type" => "session.start"} ->
+        push(parent, [
+          %{type: "session.started"},
+          %{type: "session.output_audio.delta", delta: "AAAAAA=="},
+          %{
+            type: "response.event",
+            event: %{
+              type: "response.output_item.done",
+              item: %{type: "function_call", name: "lookup", call_id: "search", arguments: "{}"}
+            }
+          }
+        ])
+
+      %{"type" => "response.item.create"} ->
+        push(parent, [
+          %{type: "session.output_transcript.delta", delta: "answer"},
+          %{type: "session.output_audio.delta", delta: "AAE="}
+        ])
+
+      %{"type" => "session.close"} ->
+        push(parent, [%{type: "session.closed", usage: %{seconds: 4}}])
+
+      %{"type" => "session.input_audio.append"} ->
+        {:ok, parent}
+
+      %{"event_type" => "interaction.create"} ->
+        push(parent, [
+          %{event_type: "interaction.created", interaction_id: "i"},
+          %{event_type: "output.audio.append", data: Base.encode64(:binary.copy(<<0>>, 48000))},
+          %{event_type: "function_call", call_id: "search", name: "lookup", arguments: %{}}
+        ])
+
+      %{"event_type" => "function_result"} ->
+        push(parent, [
+          %{event_type: "output.transcript.delta", source: "model", text: "answer"},
+          %{event_type: "output.audio.append", data: "AAE="}
+        ])
+
+      %{"event_type" => "interaction.complete"} ->
+        push(parent, [%{event_type: "interaction.completed", usage: %{seconds: 5}}])
+
+      %{"event_type" => "input.audio.append"} ->
+        {:ok, parent}
+
       %{"type" => "session.update", "session" => %{"instructions" => "reject"}} ->
         push(parent, [%{type: "error", error: %{message: "secret"}}])
 
