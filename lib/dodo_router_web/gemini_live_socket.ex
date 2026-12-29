@@ -86,6 +86,8 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     end
   end
 
+  def handle_in(_, %{end_deadline: _} = state), do: {:ok, state}
+
   def handle_in({data, opcode: opcode}, state) do
     state = GeminiStreamTiming.flush(state)
 
@@ -94,8 +96,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:stop, :normal, {1008, "Gemini Live setup has already completed."}, state}
 
       {:ok, %{"dodoEnd" => true} = msg} when map_size(msg) == 1 and is_map(state.target) ->
-        {:stop, :normal, {1000, "Ended"},
-         %{state | target: Map.delete(state.target, :duplex_resume)}}
+        end_session(%{state | target: Map.delete(state.target, :duplex_resume)})
 
       {:ok, msg} when is_map(msg) ->
         if match?(%{target: %{bridge: _}}, state) do
@@ -110,6 +111,18 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         {:stop, :normal, {1007, "Expected a Gemini Live JSON message."}, state}
     end
   end
+
+  # Keep the downstream socket open while the provider flushes audio and usage.
+  defp end_session(%{target: %{bridge: bridge}} = state)
+       when is_struct(bridge, GPTLive) or is_struct(bridge, GeminiDuplex) do
+    with {:ok, state} <- RealtimeRelay.forward(VoiceEngine.end_frame(bridge), state) do
+      timeout = 3000
+      Process.send_after(self(), :voice_end_timeout, timeout)
+      {:ok, Map.put(state, :end_deadline, System.monotonic_time(:millisecond) + timeout)}
+    end
+  end
+
+  defp end_session(state), do: {:stop, :normal, {1000, "Ended"}, state}
 
   defp forwarded(state, msg) do
     state = if client_turn_frame?(msg), do: start_turn(state), else: state
@@ -170,6 +183,9 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(_message, %{connect: _} = state), do: {:ok, state}
   def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
 
+  def handle_info(:voice_end_timeout, %{end_deadline: _} = state),
+    do: {:stop, :normal, {1011, "Voice provider did not confirm session end."}, state}
+
   def handle_info({:timeout, ref, kind}, %{target: %{bridge: %{timer: ref} = live}} = state)
       when kind in [:gpt_live_gap, :duplex_gap] and is_reference(ref) do
     state = GeminiStreamTiming.begin_batch(state)
@@ -182,11 +198,24 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     do: {:ok, state}
 
   def handle_info(message, %{timing: _} = state) do
-    RealtimeRelay.handle_info(message, GeminiStreamTiming.begin_batch(state), &on_data/2)
+    relay(message, GeminiStreamTiming.begin_batch(state))
     |> GeminiStreamTiming.dispatch()
   end
 
-  def handle_info(message, state), do: RealtimeRelay.handle_info(message, state, &on_data/2)
+  def handle_info(message, state), do: relay(message, state)
+
+  defp relay(message, state) do
+    case RealtimeRelay.handle_info(message, state, &on_data/2) do
+      {:ok, %{end_deadline: _, target: %{bridge: %{closed: true}}} = done} ->
+        {:stop, :normal, {1000, "Ended"}, done}
+
+      {:push, frames, %{end_deadline: _, target: %{bridge: %{closed: true}}} = done} ->
+        {:stop, :normal, {1000, "Ended"}, frames, done}
+
+      result ->
+        result
+    end
+  end
 
   # Pre-upgrade sockets without timing still skip unobserved audio chunks.
   @observed_fields [
@@ -424,8 +453,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         on_turn.(
           usage,
           status,
-          VoiceGap,
-    VoiceTranscript.finish(transcript),
+          VoiceTranscript.finish(transcript),
           GeminiLiveTimeline.finish(timeline, at)
         )
     end
@@ -446,6 +474,13 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp normalize_keys(list) when is_list(list), do: Enum.map(list, &normalize_keys/1)
   defp normalize_keys(value), do: value
 
+  # A caller may disconnect before the provider acknowledges dodoEnd.
+  # Wait only for the remaining grace period without sending another end.
+  defp final_bridge(%{end_deadline: deadline} = state),
+    do: VoiceEngine.await_usage(state.upstream, state.target.bridge, deadline)
+
+  defp final_bridge(state), do: VoiceEngine.finalize(state.upstream, state.target.bridge)
+
   @impl true
   def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
     state = GeminiStreamTiming.flush(state)
@@ -459,10 +494,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
         state.target.bridge
       else
-        VoiceEngine.finalize(state.upstream, state.target.bridge)
+        final_bridge(state)
       end
 
-    if state[:request_id] do
+    if state[:request_id] || (live.closed and is_map(live.usage)) do
       {_, frame} = GeminiDuplex.boundary(live, "socket_close")
       observe_turn(frame, Map.delete(state, :timing), GeminiLiveTimeline.clock(), 0)
     end
@@ -472,7 +507,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
   def terminate(reason, %{target: %{bridge: %GPTLive{}}} = state) do
     state = GeminiStreamTiming.flush(state)
-    live = VoiceEngine.finalize(state.upstream, state.target.bridge)
+    live = final_bridge(state)
 
     if state[:request_id] || live.seconds > live.reported || map_size(live.tokens) > 0 do
       {_, frame} = GPTLive.boundary(live, "socket_close")

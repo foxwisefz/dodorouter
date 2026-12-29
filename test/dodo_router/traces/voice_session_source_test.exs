@@ -84,6 +84,23 @@ defmodule DodoRouter.Traces.VoiceSessionSourceTest do
     assert {:ok, %{pcm: [%{log_id: ^id}]}} = VoiceSource.load_session(s, "kids", [r.id])
   end
 
+  test "Duplex final usage alone does not require a microphone clip", %{scope: s, router: r} do
+    id = clip(r, 1000)
+
+    LogsFixtures.log_with_session(r, "kids", %{
+      call_type: "realtime",
+      final_provider: "google",
+      final_model: "gemini-live-duplex-1",
+      response_body:
+        Jason.encode!(%{
+          usageMetadata: %{boundary: "socket_close", cumulativeUsage: %{totalAudioSeconds: 7}},
+          timeline: [%{type: "session_closed"}]
+        })
+    })
+
+    assert {:ok, %{pcm: [%{log_id: ^id}]}} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
   test "uses first microphone timestamps, preserves gaps and starts with empty context", %{
     scope: s,
     router: r

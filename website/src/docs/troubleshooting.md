@@ -213,6 +213,10 @@ different from the initial provider's rejection. A final `developer`-role error
 does not explain an earlier Responses `invalid_type` error. A fallback to a
 different API format may still be incompatible with native Responses items.
 
+## Full-duplex audio ends early
+
+For a permanent end, send [`dodoEnd` and keep reading](/docs/api/gemini-live/#finish-a-full-duplex-call). An immediate client disconnect prevents Dodo from delivering remaining provider audio. If the provider does not confirm shutdown within three seconds, Dodo returns 1011. Check the final usage report before drawing billing conclusions.
+
 ## A voice reconnect lost context
 
 Check **Conversation** in the first log after the reconnect. The same session ID groups the calls even if the provider started fresh. For [transcript recovery](/docs/api/gemini-live/#keep-context-after-reconnecting), keep the latest usable checkpoint on your backend, enable transcription and reuse the same route, session ID and end-user identity. A rejected checkpoint can close the socket with code 1008. Check its one-hour expiry and omit any native handle when restoring it. Starting over without either loses earlier context.

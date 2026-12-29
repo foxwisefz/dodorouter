@@ -65,6 +65,116 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     %{user: user, principal: principal, router: router, router_key: router_key, url: url}
   end
 
+  test "Duplex ignores startup noise in the timeline and records binary usage on disconnect",
+       ctx do
+    add_step(ctx, "gemini-live-duplex-1", "d-key")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    c = send_json(c, %{setup: %{}})
+    assert_receive {:upstream_frame, pid, :text, _}, 2000
+    reply(pid, %{event_type: "interaction.created", interaction_id: "abc"})
+    {c, _} = read_json(c, "setupComplete")
+    reply(pid, %{event_type: "output.audio.append", data: Base.encode64(<<9, 0>>)})
+    reply(pid, %{event_type: "output.transcript.delta", source: "user", text: "Hi"})
+    reply(pid, %{event_type: "output.audio.append", data: "AwQFBg=="})
+    {c, _} = read_json(c, "turnComplete")
+    assert_receive {:log_created, turn}, 2000
+    RealtimeConnection.close(c)
+    assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+
+    send(
+      pid,
+      {:reply,
+       {:binary,
+        Jason.encode!(%{event_type: "interaction.completed", usage: %{total_audio_seconds: 7}})}}
+    )
+
+    assert_receive {:log_created, final}, 2500
+    assert [%{"type" => "session_closed"}] = Jason.decode!(final.response_body)["timeline"]
+
+    assert Jason.decode!(final.response_body)["usageMetadata"]["cumulativeUsage"][
+             "totalAudioSeconds"
+           ] == 7
+
+    assert Enum.map(Jason.decode!(turn.response_body)["timeline"], & &1["type"]) == [
+             "input_transcript",
+             "first_reply_audio",
+             "turn_completed"
+           ]
+  end
+
+  for {model, provider, setup_event, audio, complete} <- [
+        {"gemini-live-duplex-1", "google",
+         %{event_type: "interaction.created", interaction_id: "abc"},
+         %{event_type: "output.audio.append", data: "AwQFBg=="},
+         %{event_type: "interaction.completed", usage: %{total_audio_seconds: 7}}},
+        {"gpt-live-1.2", "openai", %{type: "session.started"},
+         %{type: "session.output_audio.delta", delta: "AwQFBg=="},
+         %{type: "session.closed", usage: %{seconds: 7}}}
+      ] do
+    test "#{model} drains pending audio before closing on dodoEnd", ctx do
+      add_step(ctx, unquote(model), "key", unquote(provider))
+      DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+      {:ok, c} =
+        RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+      c = send_json(c, %{setup: %{}})
+      assert_receive {:upstream_frame, pid, :text, _}, 2000
+      reply(pid, unquote(Macro.escape(setup_event)))
+      {c, _} = read_json(c, "setupComplete")
+      c = send_json(c, %{dodoEnd: true})
+      assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+      reply(pid, unquote(Macro.escape(audio)))
+      reply(pid, unquote(Macro.escape(complete)))
+      {_, frames} = receive_frames(c, :close)
+      assert [{:text, data}, {:close, 1000, _}] = frames
+      assert Jason.decode!(data) == Jason.decode!(@output)
+      assert_receive {:log_created, log}, 2000
+      body = Jason.decode!(log.response_body)
+
+      assert (body["usage"]["seconds"] ||
+                body["usageMetadata"]["cumulativeUsage"]["totalAudioSeconds"]) == 7
+
+      refute_received {:upstream_frame, ^pid, :text, _}
+    end
+  end
+
+  test "client disconnect during explicit shutdown still collects final billing once", ctx do
+    add_step(ctx, "gemini-live-duplex-1", "d-key")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    c = send_json(c, %{setup: %{}})
+    assert_receive {:upstream_frame, pid, :text, _}, 2000
+    reply(pid, %{event_type: "interaction.created", interaction_id: "abc"})
+    {c, _} = read_json(c, "setupComplete")
+    c = send_json(c, %{dodoEnd: true})
+    assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+    RealtimeConnection.close(c)
+
+    Process.send_after(
+      pid,
+      {:reply,
+       {:text,
+        Jason.encode!(%{event_type: "interaction.completed", usage: %{total_audio_seconds: 2}})}},
+      100
+    )
+
+    assert_receive {:log_created, final}, 2000
+
+    assert Jason.decode!(final.response_body)["usageMetadata"]["cumulativeUsage"][
+             "totalAudioSeconds"
+           ] == 2
+
+    refute_received {:upstream_frame, ^pid, :text, _}
+  end
+
   test "Duplex detaches, pins reconnect to the original session and completes explicitly", ctx do
     add_step(ctx, "gemini-live-duplex-1", "d-key")
     headers = [{"authorization", "Bearer " <> ctx.router_key}, {"x-session-id", "learn"}]
@@ -1030,6 +1140,7 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert Jason.decode!(close)["type"] == "session.close"
     reply(pid, %{"type" => "session.closed", "usage" => %{"seconds" => 5}})
     assert_receive {:log_created, final}, 2000
+    assert [%{"type" => "session_closed"}] = Jason.decode!(final.response_body)["timeline"]
     assert Jason.decode!(final.response_body)["usage"]["seconds"] == 1
   end
 

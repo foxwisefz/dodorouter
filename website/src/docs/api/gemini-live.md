@@ -28,6 +28,12 @@ Use text system instructions, audio and function declarations. Return each `tool
 
 Dodo estimates `turnComplete` after a 900 ms gap in active audio and model captions. Duplex frames at or below −54 dBFS RMS do not start or extend a reply. Dodo still forwards every sample. Very quiet speech can fall below this threshold. A pause can split an answer. No native interruption marker is available. In logs, `usageMetadata.cumulativeUsage` is a session snapshot when supplied. Never add snapshots together. A missing price means the cost is unknown.
 
+## Finish a full-duplex call
+
+On Gemini Duplex or GPT-Live, stop sending input and send `{"dodoEnd":true}` once when the conversation ends. Keep reading until Dodo closes the socket. Play any remaining audio in order. Dodo waits up to three seconds for provider completion and closes with 1011 on timeout. Closing the client socket first can cut off buffered audio. For a temporary Duplex disconnect with resumption enabled, omit `dodoEnd`.
+
+Open the last log in **Conversation → View log** or use MCP `get_log`. For Duplex, read `response_body.usageMetadata.cumulativeUsage.totalAudioSeconds` once from the final report. GPT-Live reports incremental `response_body.usage.seconds`. Include the final entry in the sum. Missing duration means unknown usage.
+
 ## Keep context after reconnecting
 
 Choose the recovery method before the first call. Use the same router, a stable `X-Session-ID` (or the route's configured session header) and the same `X-Dodo-User-Id` across connections. A session ID groups logs. It never loads earlier messages by itself.
@@ -88,7 +94,7 @@ An empty `sessionResumption` is accepted. A valid Google checkpoint still target
 
 ## Send speech and save the reply
 
-Install `python -m pip install websocket-client`. Set `DODO_ROUTER_API_KEY` and `DODO_LIVE_URL` to your router key and full WebSocket URL. This example streams up to 12 seconds of a mono 16 kHz PCM16 question, padding with silence, and saves the first 12 seconds of received audio. It opens a billable connection. Choose a model with voice activity detection or continuous audio.
+Install `python -m pip install websocket-client`. Set `DODO_ROUTER_API_KEY` and `DODO_LIVE_URL` to your router key and full WebSocket URL. This example streams up to 12 seconds of a mono 16 kHz PCM16 question, padding with silence, and saves the received audio through shutdown. It opens a billable connection. Choose a model with voice activity detection or continuous audio.
 
 ```python
 import base64, json, os, threading, time, wave
@@ -118,9 +124,20 @@ with closing(create_connection(os.environ["DODO_LIVE_URL"], header=headers, time
     ws.settimeout(0.5)
     with wave.open("reply.wav", "wb") as reply:
         reply.setparams((1, 2, 24000, 0, "NONE", "PCM"))
-        while time.monotonic() - start < 12:
+        ending = False
+        while True:
+            elapsed = time.monotonic() - start
+            if elapsed >= 12 and not ending:
+                sender.join()
+                ws.send(json.dumps({"dodoEnd": True}))
+                ending = True
+            if elapsed >= 16:
+                raise TimeoutError("Live shutdown timed out")
             try:
-                event = json.loads(ws.recv())
+                message = ws.recv()
+                if not message:
+                    break
+                event = json.loads(message)
             except WebSocketTimeoutException:
                 continue
             turn = event.get("serverContent", {}).get("modelTurn", {})
@@ -202,7 +219,8 @@ Open **Conversations** and select the conversation to see when events occurred a
 | `tool_call` | Gemini requested a function. Inspect its name, arguments and call ID when supplied. |
 | `tool_response` | The client sent a function result. Match it to the call by ID when available. |
 | `tool_call_cancellation` | Gemini cancelled the call with this ID. |
-| `turn_completed` | Dodo closed a log entry. On native Gemini this follows `turnComplete`. On GPT-Live check `usage.boundary`, and on Duplex check `usageMetadata.boundary`. A pause is inferred. A billing-only `socket_close` entry can have this marker without any speech. |
+| `turn_completed` | Dodo closed a log entry. On native Gemini this follows `turnComplete`. On GPT-Live check `usage.boundary`, and on Duplex check `usageMetadata.boundary`. A pause is inferred. Older billing-only entries can also have this marker. |
+| `session_closed` | The session ended without another observed turn event. Include final usage and exclude this marker from reply counts. |
 
 To measure how long before the reply the client sent text, subtract the forwarded event’s `offset_ms` from the first audio event’s `offset_ms` in the same turn. Events observed in the same frame can share a timestamp. The router can measure when it received a reply. Microphone capture, client playback and the model’s decision to answer happen outside its view.
 

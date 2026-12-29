@@ -112,15 +112,26 @@ defmodule DodoRouter.Traces.VoiceSource do
   end
 
   defp close_record?(
+         %{"usageMetadata" => %{"boundary" => "socket_close", "cumulativeUsage" => usage}} = body
+       )
+       when is_map(usage), do: accounting_only?(body)
+
+  defp close_record?(
          %{"bridge" => "gemini_live_to_gpt_live", "usage" => %{"boundary" => "socket_close"}} =
            body
        ),
-       do:
-         is_nil(body["transcript"]) and
-           (body["timeline"] in [nil, []] or
-              match?([%{"type" => "turn_completed"}], body["timeline"]))
+       do: accounting_only?(body)
 
   defp close_record?(_), do: false
+
+  defp accounting_only?(body),
+    do:
+      is_nil(body["transcript"]) and
+        (body["timeline"] in [nil, []] or
+           match?(
+             [%{"type" => name}] when name in ["turn_completed", "session_closed"],
+             body["timeline"]
+           ))
 
   # A tool response can generate another completion without new microphone input.
   defp tool_continuation?(body) do
