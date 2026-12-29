@@ -12,6 +12,10 @@ Start with the HTTP status and the endpoint your client called. If the request r
 
 ## Connection and authentication
 
+### Voice stopped connecting after choosing GPT-Live
+
+DodoRouter cannot open OpenAI’s `/v1/live/sessions` endpoint. An existing route with only `gpt-live-1.2` returns HTTP 400 before reaching OpenAI. In **Routing**, edit the step, select `gpt-realtime-2.1` on a connection with Realtime access, review the change and apply it. Reconnect the voice client. See [Realtime](/docs/api/realtime/).
+
 ### MCP refresh returns `invalid_grant`
 
 [Reconnect the MCP client](/docs/agent-access/#reconnecting-after-the-oauth-upgrade)

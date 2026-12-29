@@ -339,7 +339,8 @@ defmodule DodoRouterWeb.RouterLive.Show do
 
         undo =
           if version == hd(socket.assigns.history) and
-               RoutingVersion.after_snapshot(version) == socket.assigns.baseline, do: version.id
+               RoutingVersion.after_snapshot(version) == socket.assigns.baseline,
+             do: version.id
 
         {:noreply, assign(staged, :restoring, undo)}
     end
@@ -861,6 +862,13 @@ defmodule DodoRouterWeb.RouterLive.Show do
                     </div>
                     <p class="mt-1 text-xs text-base-content/60">
                       {@prices[{step.provider, step.model}]}
+                    </p>
+                    <p
+                      :if={warning = RoutingStep.live_transport_warning(step.provider, step.model)}
+                      id={"unsupported-live-#{step.id}"}
+                      class="alert alert-warning mt-2 text-sm"
+                    >
+                      {warning}
                     </p>
                     <.step_traffic_indicator
                       :if={is_nil(@draft)}
@@ -1818,6 +1826,7 @@ defmodule DodoRouterWeb.RouterLive.Show do
     provider
     |> normalize_models_provider()
     |> Models.offerable_model_ids(Registry.available_models(provider))
+    |> Enum.reject(&RoutingStep.live_transport_warning(provider, &1))
     |> Enum.uniq()
   end
 

@@ -7,6 +7,32 @@ defmodule DodoRouterWeb.RouterLiveTest do
 
   setup :register_and_log_in_user
 
+  test "warns on existing GPT-Live steps and prevents selecting the incompatible transport", %{
+    conn: conn,
+    user: user
+  } do
+    alias DodoRouter.Routers.RoutingStep
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    step =
+      DodoRouter.Repo.insert!(%RoutingStep{
+        router_id: router.id,
+        provider: "openai-codex",
+        model: "gpt-live-1.2",
+        position: 0
+      })
+
+    {:ok, view, _} = live(conn, ~p"/routers/#{router}")
+    assert has_element?(view, "#unsupported-live-#{step.id}", "gpt-realtime-2.1")
+
+    for provider <- ["openai", "openai-codex"] do
+      cs = RoutingStep.changeset(%RoutingStep{}, %{provider: provider, model: "gpt-live-1.2"})
+      assert {"GPT-Live" <> _, _} = cs.errors[:model]
+    end
+
+    assert RoutingStep.changeset(step, %{model: "gpt-realtime-2.1"}).valid?
+  end
+
   describe "Index" do
     test "legacy index opens application routing", %{conn: conn, user: user} do
       {router, _} = RoutersFixtures.router_fixture(user)

@@ -50,6 +50,7 @@ defmodule DodoRouter.Routers.RoutingStep do
     |> validate_required([:provider, :model])
     |> validate_inclusion(:provider, Registry.providers())
     |> validate_inclusion(:plan_type, @plan_types)
+    |> validate_live_transport()
     |> validate_number(:position, greater_than_or_equal_to: 0)
     |> validate_number(:temperature, greater_than_or_equal_to: 0.0, less_than_or_equal_to: 2.0)
     |> validate_number(:max_tokens, greater_than: 0)
@@ -57,6 +58,22 @@ defmodule DodoRouter.Routers.RoutingStep do
     |> foreign_key_constraint(:router_id)
     |> foreign_key_constraint(:provider_key_id)
     |> unique_constraint([:router_id, :position])
+  end
+
+  def live_transport_warning(provider, model)
+      when provider in ["openai", "openai-codex"] and is_binary(model) do
+    if String.starts_with?(String.trim(model), "gpt-live-") do
+      "GPT-Live requires /v1/live/sessions, which DodoRouter does not support. For OpenAI Realtime or the Gemini Live bridge, choose gpt-realtime-2.1."
+    end
+  end
+
+  def live_transport_warning(_, _), do: nil
+
+  defp validate_live_transport(changeset) do
+    case live_transport_warning(get_field(changeset, :provider), get_field(changeset, :model)) do
+      nil -> changeset
+      warning -> add_error(changeset, :model, warning)
+    end
   end
 
   def create_changeset(step, attrs, router_id, position) do
