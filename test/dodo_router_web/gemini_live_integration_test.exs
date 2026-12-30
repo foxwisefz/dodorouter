@@ -67,13 +67,51 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
   for {label, frame, expected} <- [
         {"closed", :close, %{"reason" => "provider_closed", "close_code" => 1008}},
+        {"full rejection",
+         %{
+           type: "error",
+           error: %{
+             code: "invalid_value",
+             type: "invalid_request_error",
+             status: "INVALID_ARGUMENT",
+             param: "session.audio.format.rate",
+             message: "private"
+           }
+         },
+         %{
+           "reason" => "provider_error",
+           "provider_code" => "invalid_value",
+           "provider_type" => "invalid_request_error",
+           "provider_status" => "INVALID_ARGUMENT",
+           "provider_param" => "session.audio.format.rate"
+         }},
+        {"type only",
+         %{type: "error", error: %{type: "invalid_request_error", message: "private"}},
+         %{
+           "reason" => "provider_error",
+           "provider_type" => "invalid_request_error",
+           "provider_code_state" => "absent"
+         }},
         {"rejected",
          %{type: "error", error: %{code: "invalid_request_error", message: "private"}},
          %{"reason" => "provider_error", "provider_code" => "invalid_request_error"}},
         {"fault", %{type: "error", error: %{code: "server_error"}},
          %{"reason" => "provider_error", "provider_code" => "server_error"}},
-        {"unknown", %{type: "error", error: %{code: "private", message: "private"}},
-         %{"reason" => "provider_error"}}
+        {"unknown",
+         %{
+           type: "error",
+           error: %{
+             code: "private",
+             message: "private",
+             param: "session.private",
+             type: "invalid_request_error"
+           }
+         },
+         %{
+           "reason" => "provider_error",
+           "provider_type" => "invalid_request_error",
+           "provider_code_state" => "unlisted"
+         }}
       ] do
     test "GPT-Live before setupComplete: #{label}", ctx do
       add_step(ctx, "gpt-live-1.2", "key", "openai")
@@ -200,13 +238,19 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       %{
         "stage" => "active_session",
         "reason" => "provider_error",
-        "provider_code" => "RESOURCE_EXHAUSTED"
+        "provider_status" => "RESOURCE_EXHAUSTED",
+        "provider_code_state" => "absent"
       },
       "unavailable"
     )
   end
 
   defp assert_voice_failure(ctx, log, failure, usage) do
+    failure =
+      if failure["provider_code"],
+        do: Map.put(failure, "provider_code_state", "reported"),
+        else: failure
+
     row = Repo.get!(RequestLog, log.id)
     assert row.status == "error"
     assert [%{"voice_failure" => ^failure, "status" => "error"}] = row.attempted_steps

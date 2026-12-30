@@ -27,15 +27,20 @@ defmodule DodoRouterWeb.LogLive.RequestEvidence do
           end}
         </span>
       </div>
-      <div :for={failure <- @voice.failures} class="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span class="text-xs text-base-content/65">Attempt {failure["attempt"]}</span>
-        <span class="font-medium">{voice_stage(failure["stage"])}</span>
-        <span>· {failure["reason"] |> String.replace("_", " ") |> String.capitalize()}</span>
-        <code :if={failure["provider_code"]} class="break-all text-xs">
-          {failure["provider_code"]}
-        </code>
-        <code :if={failure["http_status"]}>HTTP {failure["http_status"]}</code>
-        <code :if={failure["close_code"]}>WebSocket {failure["close_code"]}</code>
+      <div :for={failure <- @voice.failures} class="space-y-2 border-t border-base-content/10 pt-2">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="text-xs text-base-content/65">Attempt {failure["attempt"]}</span>
+          <span class="font-medium">{voice_stage(failure["stage"])}</span>
+          <span>· {failure["reason"] |> String.replace("_", " ") |> String.capitalize()}</span>
+          <code :if={failure["http_status"]}>HTTP {failure["http_status"]}</code>
+          <code :if={failure["close_code"]}>WebSocket {failure["close_code"]}</code>
+        </div>
+        <dl class="flex flex-wrap gap-x-6 gap-y-2 empty:hidden">
+          <div :for={{label, value} <- provider_fields(failure)} class="min-w-0">
+            <dt class="text-xs text-base-content/65">{label}</dt>
+            <dd class="break-all font-mono text-xs">{value}</dd>
+          </div>
+        </dl>
       </div>
       <p
         :if={@voice.outcome in ["error", "timeout", "unconfirmed"] and @voice.usage == "final"}
@@ -45,6 +50,24 @@ defmodule DodoRouterWeb.LogLive.RequestEvidence do
       </p>
     </section>
     """
+  end
+
+  defp provider_fields(failure) do
+    code =
+      case failure["provider_code_state"] do
+        "legacy" -> {"Code, type or status (older log)", failure["provider_code"]}
+        "absent" -> {"Code", "Not supplied"}
+        "unlisted" -> {"Code", "Withheld"}
+        _ -> {"Code", failure["provider_code"]}
+      end
+
+    [
+      {"Parameter", failure["provider_param"]},
+      code,
+      {"Type", failure["provider_type"]},
+      {"Status", failure["provider_status"]}
+    ]
+    |> Enum.reject(fn {_, value} -> is_nil(value) end)
   end
 
   defp voice_title(%{outcome: "error", failures: failures}) do

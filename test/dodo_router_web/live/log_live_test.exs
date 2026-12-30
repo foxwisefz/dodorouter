@@ -28,7 +28,11 @@ defmodule DodoRouterWeb.LogLiveTest do
             "voice_failure" => %{
               "stage" => "active_session",
               "reason" => "provider_error",
-              "provider_code" => "model_not_found"
+              "provider_code" => "model_not_found",
+              "provider_code_state" => "reported",
+              "provider_type" => "invalid_request_error",
+              "provider_param" => "session.model",
+              "provider_status" => 404
             }
           }
         ]
@@ -38,9 +42,51 @@ defmodule DodoRouterWeb.LogLiveTest do
     panel = element(view, "#voice-diagnostics") |> render()
     assert panel =~ "Conversation failed"
     assert panel =~ "Active session"
-    assert panel =~ "model_not_found"
+
+    for {label, value} <- [
+          {"Code", "model_not_found"},
+          {"Type", "invalid_request_error"},
+          {"Parameter", "session.model"},
+          {"Status", "404"}
+        ] do
+      assert has_element?(view, "#voice-diagnostics dt", label)
+      assert has_element?(view, "#voice-diagnostics dd", value)
+    end
+
     assert panel =~ "Usage finalized"
     refute has_element?(view, "#request-failure-panel")
+  end
+
+  test "older setup rejections visibly distinguish ambiguous evidence from new codes",
+       %{conn: conn, user: user} do
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    attempt = %{
+      "provider" => "openai",
+      "model" => "gpt-live-1.2",
+      "status" => "error",
+      "voice_outcome" => "error",
+      "voice_usage" => "unavailable",
+      "voice_failure" => %{
+        "stage" => "provider_ack",
+        "reason" => "provider_error",
+        "provider_code" => "invalid_request_error"
+      }
+    }
+
+    log =
+      LogsFixtures.log_fixture(router, %{
+        call_type: "realtime",
+        status: "error",
+        final_provider: "openai",
+        final_model: "gpt-live-1.2",
+        attempted_steps: [attempt]
+      })
+
+    {:ok, view, _} = live(conn, ~p"/logs/#{log.id}")
+    assert has_element?(view, "#voice-diagnostics dt", "Code, type or status (older log)")
+    assert has_element?(view, "#voice-diagnostics dd", "invalid_request_error")
+    refute has_element?(view, "#voice-diagnostics dt", "Parameter")
   end
 
   describe "Index" do

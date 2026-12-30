@@ -38,6 +38,11 @@ defmodule DodoRouter.MCP.Tools do
       "Exact ID from the proxy request’s X-Dodo-User-Id header. Pass null for untagged traffic. Omit for every user."
   }
 
+  @voice_diagnostics "With logs:read, voice.failures lists attempt, stage, reason and optional http_status or close_code. " <>
+                       "Read provider_param for a recognized rejected field, provider_type and provider_status independently. " <>
+                       "provider_code_state is reported for an explicit provider_code, absent for missing or null, unlisted for withheld, or legacy for an older ambiguous code, type or status. " <>
+                       "Only allowlisted values are retained. Check voice.outcome separately from voice.usage, which describes billing only. "
+
   @pipeline_tools DodoRouter.Pipelines.Tools.names()
   @trace_tools DodoRouter.Traces.Tools.names()
   @definitions [
@@ -135,7 +140,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "For voice diagnostics, voice.failures lists attempt, stage, reason and any allowlisted provider_code, http_status or close_code. Read voice.outcome separately from voice.usage. " <>
+          @voice_diagnostics <>
           "Realtime rows include /v1/live and /v1/realtime turns and setup failures. GPT-Live and Gemini Live Duplex 1 infer boundaries after 900 ms without active audio or model captions. Duplex ignores low-level noise for timing. Its usage snapshots are cumulative. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
           "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay on Gemini Live, Gemini Duplex, GPT Realtime or GPT-Live with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
@@ -349,7 +354,7 @@ defmodule DodoRouter.MCP.Tools do
           "With logs:read_bodies, new Gemini Live turns and voice replays include response_body.timeline in router-observed order. " <>
           "Optional Gemini and replay response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
-          "With logs:read, voice.failures lists attempt, stage, reason and optional provider_code, close_code or http_status. voice.usage final confirms billing only. Check voice.outcome for completion. " <>
+          @voice_diagnostics <>
           "For explicit full-duplex shutdown inspect response_body.dodoEnded.outcome (completed, cancelled, unconfirmed, error, timeout) and usage (final, provisional, unavailable audio duration). Absent means unknown. Close code 1000 alone cannot confirm success. " <>
           "Events carry a UTC at timestamp and offset_ms from the first event in the turn. For GPT-Live and Gemini Duplex, turn_completed can mark an inferred pause or socket_close. Check usage.boundary or usageMetadata.boundary. Exclude session_closed from spoken turn counts. For Duplex use the final usageMetadata.cumulativeUsage.totalAudioSeconds once. Missing means unknown. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
