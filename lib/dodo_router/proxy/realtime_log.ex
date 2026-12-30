@@ -275,7 +275,11 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       end
 
     submit.(fn ->
-      model = Models.get_model_by_id(context.final_provider, context.final_model)
+      model =
+        if format != :gpt_live,
+          do: Models.get_model_by_id(context.final_provider, context.final_model)
+
+      attrs = if format == :gpt_live, do: backend_tokens(attrs, usage), else: attrs
       cost = AudioCost.estimate(model, format, usage)
 
       context
@@ -296,6 +300,18 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       |> create_log(context)
     end)
   end
+
+  defp backend_tokens(attrs, %{"backend_tokens" => tokens}) when is_map(tokens) do
+    %{
+      attrs
+      | prompt_tokens: tokens["input_tokens"],
+        completion_tokens: tokens["output_tokens"],
+        total_tokens: tokens["total_tokens"],
+        cache_read_tokens: tokens["cached_tokens"]
+    }
+  end
+
+  defp backend_tokens(attrs, _), do: attrs
 
   defp attributes(context, at) do
     attempts = Map.get(context, :attempted_steps, [])

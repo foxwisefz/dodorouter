@@ -9,7 +9,7 @@ order: 10
 
 Use [Live voice](/docs/api/gemini-live/) for Google `gemini-live-1` and `gemini-live-duplex-1`. Duplex is duration billed, including silence. A missing estimate means unknown cost.
 
-Choose `gpt-live-1.2` for [GPT-Live audio over the Gemini protocol](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Audio uses duration pricing. Tool-enabled sessions have separate Responses charges and no combined estimate.
+Choose `gpt-live-1.2` for [GPT-Live audio over the Gemini protocol](/docs/api/gemini-live/#switch-to-gpt-live-1-2). Audio uses duration pricing. The timeline adds reported Responses token charges to connected time and shows each component separately.
 
 ## Choose a model
 

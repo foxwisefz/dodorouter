@@ -2,7 +2,7 @@ defmodule DodoRouter.Traces.Timeline do
   @moduledoc "A router-independent projection of recorded requests, media and application evidence."
   import Ecto.Query
   alias DodoRouter.{Accounts.Scope, Logs.RequestLog, Logs.VoiceClip, Repo, Routers.Router}
-  alias DodoRouter.Traces.{Event, Headers}
+  alias DodoRouter.Traces.{Event, GPTLivePricing, Headers}
   alias DodoRouter.Logs.XAIResponses
 
   @max_requests 500
@@ -85,7 +85,9 @@ defmodule DodoRouter.Traces.Timeline do
               (log.call_type == "realtime" and is_nil(log.response_body) and log.status != "error")
           end)
 
-      logs = Enum.take(logs, @max_requests)
+      {logs, pricing} =
+        logs |> Enum.take(@max_requests) |> Enum.map(&decode_body/1) |> GPTLivePricing.price()
+
       app = Enum.take(app, @max_events)
       clips = clips(Enum.map(logs, & &1.id))
       by_request = Map.new(logs, &{&1.request_id, &1.id})
@@ -118,7 +120,7 @@ defmodule DodoRouter.Traces.Timeline do
          duration_ms: duration,
          routers: Enum.uniq(Enum.map(normalized, & &1.router)),
          events: normalized,
-         summary: summary(normalized, logs, app),
+         summary: summary(normalized, logs, app, pricing),
          truncated: truncated,
          next_offset: nil
        }}
@@ -141,15 +143,20 @@ defmodule DodoRouter.Traces.Timeline do
     |> Enum.group_by(& &1.id)
   end
 
-  defp log_events(l, router, clips, bodies, dashboard) do
-    headers = Headers.read(l.request_headers)
-
+  defp decode_body(l) do
     body =
       case l.call_type in ["realtime", "speech"] && Jason.decode(l.response_body || "") do
         {:ok, obj} when is_map(obj) -> obj
         _ -> %{}
       end
 
+    Map.put(l, :body, body)
+  end
+
+  defp log_events(l, router, clips, bodies, dashboard) do
+    headers = Headers.read(l.request_headers)
+
+    body = l.body
     finish = DateTime.to_unix(l.inserted_at, :millisecond)
 
     track =
@@ -389,10 +396,16 @@ defmodule DodoRouter.Traces.Timeline do
   defp money(nil), do: nil
   defp money(amount), do: Decimal.to_float(amount)
 
-  defp summary(events, logs, app) do
+  defp summary(events, logs, app, {live, partial}) do
     costs = Enum.reject(Enum.map(logs, & &1.cost), &is_nil/1)
 
-    %{
+    known = if partial, do: [partial | costs], else: costs
+    total = if known != [], do: money(Enum.reduce(known, &Decimal.add/2))
+    # A provisional connection with no usage yet has no price, even if all
+    # its incremental counters start at zero.
+    total = if live && live.provisional && total == 0, do: nil, else: total
+
+    summary = %{
       requests: length(logs),
       application_events: length(app),
       first_playback_ms:
@@ -400,8 +413,10 @@ defmodule DodoRouter.Traces.Timeline do
           if e.name == "playback.started" and Map.has_key?(e, :event_id), do: e.offset_ms
         end),
       interruptions: Enum.count(events, &interruption?/1),
-      cost_usd: if(costs != [], do: money(Enum.reduce(costs, &Decimal.add/2))),
+      cost_usd: total,
       unpriced_requests: length(logs) - length(costs)
     }
+
+    if live, do: Map.put(summary, :gpt_live, live), else: summary
   end
 end

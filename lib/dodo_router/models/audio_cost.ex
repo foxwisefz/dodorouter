@@ -4,11 +4,27 @@ defmodule DodoRouter.Models.AudioCost do
   Returns nil when the provider or catalog omits a necessary breakdown.
   """
 
-  # GPT-Live 1.2 audio is $0.05 per minute. Delegated Responses work has
-  # a separate bill, so leave the combined estimate unknown.
-  def estimate(_, :gpt_live, %{"seconds" => seconds, "backend" => nil})
-      when is_number(seconds) and seconds > 0 do
-    Decimal.div(Decimal.new(to_string(seconds)), Decimal.new(1200))
+  # The audio model bills connected time. Its optional Responses backend
+  # uses the OpenAI text catalog, even on turns with no new audio seconds.
+  def estimate(_, :gpt_live, %{
+        "seconds" => secs,
+        "finalized" => false,
+        "backend_tokens" => tokens
+      })
+      when secs == 0 and tokens == %{}, do: nil
+
+  def estimate(_, :gpt_live, %{} = usage) do
+    model =
+      case usage do
+        %{"backend" => id, "backend_tokens" => %{"input_tokens" => _, "output_tokens" => _}}
+        when is_binary(id) ->
+          DodoRouter.Models.get_model_by_id("openai", id)
+
+        _ ->
+          nil
+      end
+
+    gpt_live_parts(usage, model).total
   end
 
   def estimate(model, :realtime, usage) when is_map(usage) do
@@ -68,6 +84,41 @@ defmodule DodoRouter.Models.AudioCost do
   end
 
   def estimate(_model, _format, _usage), do: nil
+
+  @doc "Prices one incremental GPT-Live usage record. Missing delegation rates never imply free tokens."
+  def gpt_live_parts(%{"seconds" => seconds} = usage, model)
+      when is_number(seconds) and seconds >= 0 do
+    audio = Decimal.div(Decimal.new(to_string(seconds)), 1200)
+    delegation = backend_cost(usage, model)
+    total = if delegation, do: Decimal.add(audio, delegation)
+    %{audio: audio, delegation: delegation, total: total}
+  end
+
+  def gpt_live_parts(_, _), do: %{audio: nil, delegation: nil, total: nil}
+
+  defp backend_cost(%{"backend_tokens" => %{"incomplete" => true}}, _), do: nil
+
+  defp backend_cost(%{"backend_tokens" => tokens}, _) when tokens == %{}, do: Decimal.new(0)
+  defp backend_cost(%{"backend" => nil}, _), do: Decimal.new(0)
+
+  defp backend_cost(
+         %{"backend_tokens" => %{"input_tokens" => i, "output_tokens" => o} = tokens},
+         %{} = model
+       )
+       when is_integer(i) and i >= 0 and is_integer(o) and o >= 0 do
+    cached = tokens["cached_tokens"] || 0
+
+    if is_integer(cached) and cached >= 0 and cached <= i and
+         tokens["total_tokens"] in [nil, i + o] do
+      total_cost([
+        {i - cached, model.input_price_per_million},
+        {cached, model.cache_read_price_per_million},
+        {o, model.output_price_per_million}
+      ])
+    end
+  end
+
+  defp backend_cost(_, _), do: nil
 
   defp modality_counts(nil, 0), do: {:ok, 0, 0}
 

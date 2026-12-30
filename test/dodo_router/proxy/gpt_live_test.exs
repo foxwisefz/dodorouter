@@ -22,6 +22,22 @@ defmodule DodoRouter.Proxy.GPTLiveTest do
       "toolResponse" => %{"functionResponses" => [%{"id" => id, "response" => %{"ok" => true}}]}
     }
 
+  test "unconfirmed zero duration and missing tool usage cannot imply a free call" do
+    {:ok, session} =
+      LiveSetup.convert(%{"tools" => [%{"functionDeclarations" => [%{"name" => "lookup"}]}]})
+
+    s = GPTLive.new(session, "writer")
+    {_, gap} = GPTLive.boundary(s, "output_gap")
+    assert DodoRouter.Models.AudioCost.estimate(nil, :gpt_live, gap["_openai_usage"]) == nil
+    {:ok, s, [], _} = GPTLive.server(s, call("lookup", "c1"))
+
+    {:ok, s, [], []} =
+      GPTLive.server(s, %{"type" => "session.closed", "usage" => %{"seconds" => 10}})
+
+    {_, close} = GPTLive.boundary(s, "socket_close")
+    assert DodoRouter.Models.AudioCost.estimate(nil, :gpt_live, close["_openai_usage"]) == nil
+  end
+
   test "session.closed without a final duration keeps earlier seconds provisional" do
     {:ok, session} = LiveSetup.convert(%{})
     s = GPTLive.new(session, nil)

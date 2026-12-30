@@ -24,6 +24,50 @@ defmodule DodoRouterWeb.ConversationLiveTest do
     %{voice: voice, writer: writer, log: log}
   end
 
+  test "historical GPT-Live costs include zero-second delegation and refresh on final usage",
+       ctx do
+    DodoRouter.Repo.insert!(%DodoRouter.Models.Model{
+      provider_slug: "openai",
+      model_id: "gpt-6-luna",
+      display_name: "Luna",
+      input_price_per_million: Decimal.new("0.1"),
+      output_price_per_million: Decimal.new("0.5")
+    })
+
+    record = fn seconds, tokens, final ->
+      usage = %{
+        seconds: seconds,
+        backend: "gpt-6-luna",
+        backend_tokens: tokens,
+        finalized: final,
+        boundary: if(final, do: "socket_close", else: "output_gap")
+      }
+
+      LogsFixtures.log_with_session(ctx.voice, "live-cost", %{
+        final_provider: "openai",
+        final_model: "gpt-live-1.2",
+        call_type: "realtime",
+        response_body: Jason.encode!(%{bridge: "gemini_live_to_gpt_live", usage: usage})
+      })
+    end
+
+    record.(216, %{}, false)
+    record.(15, %{input_tokens: 14263, output_tokens: 90}, false)
+    record.(0, %{input_tokens: 28985, output_tokens: 281}, false)
+    {:ok, v, _} = live(ctx.conn, ~p"/sessions/live-cost/timeline")
+    assert has_element?(v, "#session-cost", "$0.197")
+    assert has_element?(v, "#session-cost", "Provisional")
+    assert has_element?(v, "#session-cost", "$0.1925")
+    assert has_element?(v, "#session-cost", "$0.0045")
+    assert has_element?(v, "#session-cost", "gpt-6-luna")
+    record.(0, %{}, true)
+    v |> element("#refresh-trace") |> render_click()
+    refute has_element?(v, "#session-cost", "Provisional")
+    assert has_element?(v, "#session-cost", "$0.197")
+    refute has_element?(v, "span", "unpriced")
+    assert has_element?(v, "#session-cost", "Estimated session cost")
+  end
+
   test "workspace groups the two routers and refreshes only on demand", ctx do
     {:ok, view, _} = live(ctx.conn, redirected_to(get(ctx.conn, ~p"/conversations")))
     assert has_element?(view, "#replay-lab[phx-hook=ReplayLab]")

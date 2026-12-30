@@ -6,6 +6,7 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   defstruct [
     :input,
+    :connection_id,
     :allowed,
     :timer,
     :backend,
@@ -14,6 +15,7 @@ defmodule DodoRouter.Proxy.GPTLive do
     seconds: 0,
     reported: 0,
     tokens: %{},
+    delegation_reported: false,
     end_result: nil,
     closed: false
   ]
@@ -24,6 +26,7 @@ defmodule DodoRouter.Proxy.GPTLive do
   def new(session, backend) do
     %__MODULE__{
       input: LiveBridge.new(session),
+      connection_id: Ecto.UUID.generate(),
       backend: if(tools(session) == [], do: nil, else: backend),
       allowed: MapSet.new(tools(session), & &1["name"])
     }
@@ -185,16 +188,16 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   def server(s, %{
         "type" => "response.event",
-        "event" => %{"type" => "response.completed", "response" => %{"usage" => usage}}
-      })
-      when is_map(usage) do
-    tokens =
-      for k <- ~w(input_tokens output_tokens total_tokens),
-          is_integer(usage[k]),
-          into: s.tokens,
-          do: {k, Map.get(s.tokens, k, 0) + usage[k]}
+        "event" => %{"type" => "response.completed"} = event
+      }) do
+    usage =
+      case event["response"] do
+        %{"usage" => usage} -> usage
+        _ -> nil
+      end
 
-    ok(%{s | tokens: tokens})
+    tokens = add_usage(s.tokens, usage)
+    ok(Map.put(%{s | tokens: tokens}, :delegation_reported, true))
   end
 
   def server(s, %{"type" => type} = msg)
@@ -225,18 +228,47 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   def server(s, _), do: ok(s)
 
+  defp add_usage(tokens, %{"input_tokens" => i, "output_tokens" => o} = usage)
+       when is_integer(i) and i >= 0 and is_integer(o) and o >= 0 do
+    cached =
+      case usage["input_tokens_details"] do
+        %{"cached_tokens" => n} -> n
+        _ -> 0
+      end
+
+    if is_integer(cached) and cached >= 0 and cached <= i and
+         usage["total_tokens"] in [nil, i + o] do
+      counts = %{"input_tokens" => i, "output_tokens" => o, "total_tokens" => i + o}
+      counts = if cached > 0, do: Map.put(counts, "cached_tokens", cached), else: counts
+      Map.merge(tokens, counts, fn _, a, b -> a + b end)
+    else
+      Map.put(tokens, "incomplete", true)
+    end
+  end
+
+  defp add_usage(tokens, _), do: Map.put(tokens, "incomplete", true)
+
   def usage_status(%{seconds: n}) when n > 0, do: "provisional"
   def usage_status(_), do: "unavailable"
 
   # GPT-Live doesn't signal utterance boundaries. Only split on output gaps,
   # never cancel speech or a delegated action based on microphone activity.
   def boundary(s, reason) do
+    tokens =
+      if reason == "socket_close" and MapSet.size(s.seen) > 0 and
+           not Map.get(s, :delegation_reported, false) do
+        Map.put(s.tokens, "incomplete", true)
+      else
+        s.tokens
+      end
+
     usage = %{
       "seconds" => s.seconds - s.reported,
+      "connection_id" => Map.get(s, :connection_id),
       "boundary" => reason,
       "finalized" => match?(%{"usage" => "final"}, Map.get(s, :end_result)),
       "backend" => s.backend,
-      "backend_tokens" => s.tokens
+      "backend_tokens" => tokens
     }
 
     frame = %{

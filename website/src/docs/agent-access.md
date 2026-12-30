@@ -8,7 +8,9 @@ order: 17
 
 # Agent access over MCP
 
-For GPT-Live 1.2, inspect `get_log` with body access. The `gemini_live_to_gpt_live` bridge reports incremental seconds, inferred boundaries and delegated token counts in `response_body.usage`. See [GPT-Live](/docs/api/gemini-live/#switch-to-gpt-live-1-2).
+For GPT-Live 1.2, use `get_session_timeline` with the session ID. Read `summary.cost_usd` once for the known session estimate. Its `summary.gpt_live` breakdown shows `audio_usd`, `delegation_usd` and `other_usd`. Check `provisional` for an unconfirmed final duration and `delegation_incomplete` for missing token usage or prices. Historical estimates use current rates where log prices are missing.
+
+For individual GPT-Live records, inspect `get_log` with body access. The `gemini_live_to_gpt_live` bridge reports incremental seconds, inferred boundaries and delegated token counts in `response_body.usage`. See [GPT-Live](/docs/api/gemini-live/#switch-to-gpt-live-1-2).
 
 The dashboard groups automated reviews, blind comparisons and replays under **Experiments**. The API keeps its existing tool names. Create custom stage definitions through MCP and open the returned private review URL. [Compare experiences](/docs/pipeline-experiments/) covers both dashboard and agent workflows.
 
