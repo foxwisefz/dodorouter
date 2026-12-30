@@ -115,10 +115,14 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   # Keep the downstream socket open while the provider flushes audio and usage.
   defp end_session(%{target: %{bridge: bridge}} = state)
        when is_struct(bridge, GPTLive) or is_struct(bridge, GeminiDuplex) do
-    with {:ok, state} <- RealtimeRelay.forward(VoiceEngine.end_frame(bridge), state) do
-      timeout = 3000
-      Process.send_after(self(), :voice_end_timeout, timeout)
-      {:ok, Map.put(state, :end_deadline, System.monotonic_time(:millisecond) + timeout)}
+    case RealtimeRelay.forward(VoiceEngine.end_frame(bridge), state) do
+      {:ok, state} ->
+        timeout = 3000
+        Process.send_after(self(), :voice_end_timeout, timeout)
+        {:ok, Map.put(state, :end_deadline, System.monotonic_time(:millisecond) + timeout)}
+
+      {:stop, :normal, code, state} ->
+        ended(state, [], code, "error")
     end
   end
 
@@ -184,7 +188,7 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   def handle_info(:flush_gemini_timing, state), do: {:ok, GeminiStreamTiming.flush(state)}
 
   def handle_info(:voice_end_timeout, %{end_deadline: _} = state),
-    do: {:stop, :normal, {1011, "Voice provider did not confirm session end."}, state}
+    do: ended(state, [], {1011, "Voice provider did not confirm session end."}, "timeout")
 
   def handle_info({:timeout, ref, kind}, %{target: %{bridge: %{timer: ref} = live}} = state)
       when kind in [:gpt_live_gap, :duplex_gap] and is_reference(ref) do
@@ -207,14 +211,35 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
   defp relay(message, state) do
     case RealtimeRelay.handle_info(message, state, &on_data/2) do
       {:ok, %{end_deadline: _, target: %{bridge: %{closed: true}}} = done} ->
-        {:stop, :normal, {1000, "Ended"}, done}
+        ended(done, [], {1000, "Ended"}, "unconfirmed")
 
       {:push, frames, %{end_deadline: _, target: %{bridge: %{closed: true}}} = done} ->
-        {:stop, :normal, {1000, "Ended"}, frames, done}
+        ended(done, frames, {1000, "Ended"}, "unconfirmed")
+
+      {:stop, :normal, code, frames, %{end_deadline: _} = done} ->
+        ended(done, frames, code, close_outcome(code))
+
+      {:stop, :normal, code, %{end_deadline: _} = done} ->
+        ended(done, [], code, close_outcome(code))
 
       result ->
         result
     end
+  end
+
+  defp close_outcome({1000, _}), do: "unconfirmed"
+  defp close_outcome(_), do: "error"
+
+  # A clean WebSocket close alone cannot confirm the provider completed the session.
+  defp ended(state, frames, code, fallback) do
+    %{bridge: bridge, opcode: opcode} = state.target
+
+    result =
+      Map.get(bridge, :end_result) ||
+        %{"outcome" => fallback, "usage" => bridge.__struct__.usage_status(bridge)}
+
+    event = {opcode, Jason.encode!(%{"dodoEnded" => result})}
+    {:stop, :normal, code, frames ++ [event], Map.put(state, :end_result, result)}
   end
 
   # Pre-upgrade sockets without timing still skip unobserved audio chunks.
@@ -387,8 +412,19 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
       end
 
     if complete? do
-      usage = if raw, do: {:openai, usage, raw}, else: normalize_keys(usage)
-      status = if interrupted, do: "interrupted", else: "completed"
+      usage = if raw, do: usage, else: normalize_keys(usage)
+
+      usage =
+        if state[:end_result], do: Map.put(usage, :dodo_ended, state.end_result), else: usage
+
+      usage = if raw, do: {:openai, usage, raw}, else: usage
+
+      status =
+        case state[:end_result] do
+          %{"outcome" => outcome} when outcome in ["error", "timeout"] -> "failed"
+          %{"outcome" => outcome} when outcome in ["cancelled", "unconfirmed"] -> outcome
+          _ -> if interrupted, do: "interrupted", else: "completed"
+        end
 
       state =
         case report_turn(state, usage, status, transcript, timeline, at) do
@@ -481,6 +517,16 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
 
   defp final_bridge(state), do: VoiceEngine.finalize(state.upstream, state.target.bridge)
 
+  # If the client left early, a later provider acknowledgement is still loggable.
+  defp record_end(%{end_deadline: _} = state, live) do
+    Map.put_new_lazy(state, :end_result, fn ->
+      Map.get(live, :end_result) ||
+        %{"outcome" => "unconfirmed", "usage" => live.__struct__.usage_status(live)}
+    end)
+  end
+
+  defp record_end(state, _), do: state
+
   @impl true
   def terminate(reason, %{target: %{bridge: %GeminiDuplex{}}} = state) do
     state = GeminiStreamTiming.flush(state)
@@ -497,7 +543,9 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
         final_bridge(state)
       end
 
-    if state[:request_id] || (live.closed and is_map(live.usage)) do
+    state = record_end(state, live)
+
+    if state[:end_result] || state[:request_id] || (live.closed and is_map(live.usage)) do
       {_, frame} = GeminiDuplex.boundary(live, "socket_close")
       observe_turn(frame, Map.delete(state, :timing), GeminiLiveTimeline.clock(), 0)
     end
@@ -509,7 +557,10 @@ defmodule DodoRouterWeb.GeminiLiveSocket do
     state = GeminiStreamTiming.flush(state)
     live = final_bridge(state)
 
-    if state[:request_id] || live.seconds > live.reported || map_size(live.tokens) > 0 do
+    state = record_end(state, live)
+
+    if state[:end_result] || state[:request_id] || live.seconds > live.reported ||
+         map_size(live.tokens) > 0 do
       {_, frame} = GPTLive.boundary(live, "socket_close")
       # This is a log boundary only. Do not report a dispatch to a closed client.
       observe_turn(

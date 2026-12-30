@@ -22,6 +22,19 @@ defmodule DodoRouter.Proxy.GPTLiveTest do
       "toolResponse" => %{"functionResponses" => [%{"id" => id, "response" => %{"ok" => true}}]}
     }
 
+  test "session.closed without a final duration keeps earlier seconds provisional" do
+    {:ok, session} = LiveSetup.convert(%{})
+    s = GPTLive.new(session, nil)
+
+    assert {:ok, s, [], []} =
+             GPTLive.server(s, %{"type" => "session.usage.updated", "usage" => %{"seconds" => 4}})
+
+    assert {:ok, s, [], []} = GPTLive.server(s, %{"type" => "session.closed"})
+    assert s.end_result == %{"outcome" => "completed", "usage" => "provisional"}
+    {_, frame} = GPTLive.boundary(s, "socket_close")
+    assert %{"seconds" => 4, "finalized" => false} = frame["_openai_usage"]
+  end
+
   test "continuous silence is forwarded but does not start or postpone a turn" do
     {:ok, session} = LiveSetup.convert(%{})
     s = GPTLive.new(session, nil)

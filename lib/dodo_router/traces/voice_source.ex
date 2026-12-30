@@ -112,6 +112,10 @@ defmodule DodoRouter.Traces.VoiceSource do
   end
 
   defp close_record?(
+         %{"dodoEnded" => %{}, "usageMetadata" => %{"boundary" => "socket_close"}} = body
+       ), do: accounting_only?(body)
+
+  defp close_record?(
          %{"usageMetadata" => %{"boundary" => "socket_close", "cumulativeUsage" => usage}} = body
        )
        when is_map(usage), do: accounting_only?(body)

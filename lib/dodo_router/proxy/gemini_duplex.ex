@@ -1,7 +1,14 @@
 defmodule DodoRouter.Proxy.GeminiDuplex do
   @moduledoc "Translate the Live audio contract to Google's full-duplex Live Interactions socket."
   alias DodoRouter.Proxy.VoiceGap
-  defstruct allowed: [], pending: %{}, speakers: %{}, timer: nil, usage: nil, closed: false
+
+  defstruct allowed: [],
+            pending: %{},
+            speakers: %{},
+            timer: nil,
+            usage: nil,
+            closed: false,
+            end_result: nil
 
   defp tools(%{"tool_choice" => "none"}), do: []
   defp tools(session), do: session["tools"]
@@ -142,14 +149,35 @@ defmodule DodoRouter.Proxy.GeminiDuplex do
 
   def server(s, %{"event_type" => type} = event)
       when type in ["interaction.status_update", "interaction.completed", "interaction.cancelled"] do
-    usage = if is_map(event["usage"]), do: event["usage"], else: s.usage
-    ok(%{s | usage: usage, closed: type != "interaction.status_update"})
+    usage =
+      if is_map(event["usage"]), do: Map.merge(s.usage || %{}, event["usage"]), else: s.usage
+
+    state = %{s | usage: usage}
+
+    if type == "interaction.status_update" do
+      ok(state)
+    else
+      outcome = if type == "interaction.cancelled", do: "cancelled", else: "completed"
+      final = is_map(event["usage"]) && event["usage"]["total_audio_seconds"]
+
+      result = %{
+        "outcome" => outcome,
+        "usage" => if(is_number(final) and final >= 0, do: "final", else: usage_status(state))
+      }
+
+      ok(Map.put(%{state | closed: true}, :end_result, result))
+    end
   end
 
   def server(_, %{"event_type" => "error"}), do: :error
   def server(s, _), do: ok(s)
 
   defp content(s, fields), do: ok(s, [], [%{"serverContent" => fields}])
+
+  def usage_status(%{usage: %{"total_audio_seconds" => n}}) when is_number(n) and n >= 0,
+    do: "provisional"
+
+  def usage_status(_), do: "unavailable"
 
   def boundary(s, reason) do
     usage = %{"boundary" => reason, "cumulativeUsage" => s.usage}

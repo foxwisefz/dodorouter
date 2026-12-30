@@ -101,6 +101,27 @@ defmodule DodoRouter.Traces.VoiceSessionSourceTest do
     assert {:ok, %{pcm: [%{log_id: ^id}]}} = VoiceSource.load_session(s, "kids", [r.id])
   end
 
+  test "an explicit end with missing usage is not a missing microphone turn", %{
+    scope: s,
+    router: r
+  } do
+    id = clip(r, 1000)
+
+    LogsFixtures.log_with_session(r, "kids", %{
+      call_type: "realtime",
+      final_provider: "google",
+      final_model: "gemini-live-duplex-1",
+      response_body:
+        Jason.encode!(%{
+          dodoEnded: %{outcome: "unconfirmed", usage: "unavailable"},
+          usageMetadata: %{boundary: "socket_close", cumulativeUsage: nil},
+          timeline: [%{type: "session_closed"}]
+        })
+    })
+
+    assert {:ok, %{pcm: [%{log_id: ^id}]}} = VoiceSource.load_session(s, "kids", [r.id])
+  end
+
   test "uses first microphone timestamps, preserves gaps and starts with empty context", %{
     scope: s,
     router: r

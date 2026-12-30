@@ -169,7 +169,9 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       truncation_flags: flags ++ timeline_flags ++ setup_flags
     }
 
+    {ended, usage} = if is_map(usage), do: Map.pop(usage, :dodo_ended), else: {nil, usage}
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
+    summary = if ended, do: Map.put(summary, "dodoEnded", ended), else: summary
 
     summary =
       if context[:continuity],

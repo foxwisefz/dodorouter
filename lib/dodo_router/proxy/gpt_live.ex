@@ -14,6 +14,7 @@ defmodule DodoRouter.Proxy.GPTLive do
     seconds: 0,
     reported: 0,
     tokens: %{},
+    end_result: nil,
     closed: false
   ]
 
@@ -198,9 +199,23 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   def server(s, %{"type" => type} = msg)
       when type in ["session.usage.updated", "session.closed"] do
-    seconds = get_in(msg, ["usage", "seconds"])
+    seconds = if is_map(msg["usage"]), do: msg["usage"]["seconds"]
     total = if is_number(seconds), do: max(s.seconds, seconds), else: s.seconds
-    ok(%{s | seconds: total, closed: type == "session.closed"})
+    state = %{s | seconds: total}
+
+    if type == "session.closed" do
+      usage =
+        if is_number(seconds) and seconds >= s.seconds, do: "final", else: usage_status(state)
+
+      ok(
+        Map.put(%{state | closed: true}, :end_result, %{
+          "outcome" => "completed",
+          "usage" => usage
+        })
+      )
+    else
+      ok(state)
+    end
   end
 
   def server(_, %{"type" => "error"}), do: :error
@@ -210,13 +225,16 @@ defmodule DodoRouter.Proxy.GPTLive do
 
   def server(s, _), do: ok(s)
 
+  def usage_status(%{seconds: n}) when n > 0, do: "provisional"
+  def usage_status(_), do: "unavailable"
+
   # GPT-Live doesn't signal utterance boundaries. Only split on output gaps,
   # never cancel speech or a delegated action based on microphone activity.
   def boundary(s, reason) do
     usage = %{
       "seconds" => s.seconds - s.reported,
       "boundary" => reason,
-      "finalized" => s.closed,
+      "finalized" => match?(%{"usage" => "final"}, Map.get(s, :end_result)),
       "backend" => s.backend,
       "backend_tokens" => s.tokens
     }
