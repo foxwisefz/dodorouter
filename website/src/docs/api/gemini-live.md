@@ -216,11 +216,21 @@ For a [1011 close](/docs/troubleshooting/#live-voice-closes-with-1011), open the
     "outcome": "error",
     "usage": "final",
     "failures": [
-      {"attempt": 1, "stage": "active_session", "reason": "provider_error", "provider_code": "model_not_found"}
+      {
+        "attempt": 1,
+        "stage": "active_session",
+        "reason": "provider_error",
+        "provider_code_state": "reported",
+        "provider_code": "model_not_found",
+        "provider_type": "invalid_request_error",
+        "provider_param": "session.model"
+      }
     ]
   }
 }
 ```
+
+The optional `provider_param` identifies a recognized protocol field. Dodo never infers it from a message. `provider_status` comes from the error object and `http_status` comes from the WebSocket upgrade. See [agent access](/docs/agent-access/) for the code states.
 
 The WebSocket protocol is unchanged. The summary can be available even when the client never sent `dodoEnd`. A receipt collected during cleanup alone leaves completion unconfirmed.
 
