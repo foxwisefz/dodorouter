@@ -627,6 +627,59 @@ defmodule DodoRouterWeb.ConversationLive do
   defp price(nil), do: "—"
   defp price(cost), do: format_usd(cost)
 
+  defp component_price(nil), do: "Unavailable"
+  defp component_price(n) when n > 0 and n < 0.0001, do: "<$0.0001"
+  defp component_price(n), do: "$" <> :erlang.float_to_binary(n, decimals: 4)
+
+  defp session_cost(%{summary: %{gpt_live: live}} = assigns) do
+    assigns = assign(assigns, :live, live)
+
+    ~H"""
+    <section id="session-cost" class="rounded-xl border border-base-300 bg-base-100 px-4 py-3 text-sm">
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-3 tabular-nums">
+        <div>
+          <div class="flex items-center gap-2 text-xs text-base-content/65">
+            {if @summary.unpriced_requests > 0 or @truncated,
+              do: "Partial estimate",
+              else: "Estimated session cost"}
+            <span :if={@live.provisional} class="badge badge-sm badge-soft badge-warning">
+              Provisional
+            </span>
+          </div>
+          <strong class="text-xl font-semibold tracking-tight">
+            {if @summary.cost_usd, do: price(@summary.cost_usd), else: "Awaiting usage"}
+          </strong>
+        </div>
+        <div class="border-l border-base-300 pl-4">
+          <p class="text-xs text-base-content/65">
+            GPT-Live · {seconds(round(@live.seconds * 1000))} connected
+          </p>
+          <span class="font-medium">{component_price(@live.audio_usd)}</span>
+        </div>
+        <div :if={@live.backends != []} class="min-w-0 border-l border-base-300 pl-4">
+          <p class="break-all text-xs text-base-content/65">
+            {Enum.join(@live.backends, ", ")} · {@live.input_tokens} in / {@live.output_tokens} out tokens
+          </p>
+          <span class="font-medium">{component_price(@live.delegation_usd)}</span>
+          <span :if={@live.delegation_incomplete && @live.delegation_usd}> known</span>
+        </div>
+        <div :if={@live.other_usd} class="border-l border-base-300 pl-4">
+          <p class="text-xs text-base-content/65">Other requests</p>
+          <span class="font-medium">{component_price(@live.other_usd)}</span>
+        </div>
+      </div>
+      <p :if={@live.delegation_incomplete} class="mt-2 text-xs text-base-content/70">
+        Some tool usage or pricing is missing. The estimate includes connected time and any priced tokens.
+      </p>
+      <p :if={@live.provisional} class="mt-2 text-xs text-base-content/70">
+        Based on usage reported so far. OpenAI hasn’t confirmed the final duration for every connection.
+      </p>
+    </section>
+    """
+  end
+
+  defp session_cost(assigns), do: ~H""
+
   @impl true
   def render(%{waiting: params} = assigns) when is_map(params) do
     ~H"""
@@ -736,7 +789,7 @@ defmodule DodoRouterWeb.ConversationLive do
             </strong>
             to first app playback
           </span>
-          <span :if={@trace.summary.cost_usd}>
+          <span :if={@trace.summary.cost_usd && !@trace.summary[:gpt_live]}>
             <strong class="font-semibold tabular-nums text-base-content">
               {price(@trace.summary.cost_usd)}
             </strong>
@@ -752,6 +805,7 @@ defmodule DodoRouterWeb.ConversationLive do
               else: "interruptions and cancellations"}
           </span>
         </div>
+        <.session_cost summary={@trace.summary} truncated={@trace.truncated} />
         <div :if={@trace.truncated} class="alert alert-warning">
           This is a partial trace. Totals reflect only the loaded events.
         </div>

@@ -519,10 +519,17 @@ defmodule DodoRouter.Traces.VoiceReplay do
           {nil, ["Duplex usage is cumulative. Duration pricing unavailable."]}
 
         :gpt_live ->
-          if usage["finalized"] && is_nil(usage["backend"]) do
-            {AudioCost.estimate(nil, :gpt_live, usage), []}
+          cost = AudioCost.estimate(nil, :gpt_live, usage)
+          warnings = if usage["finalized"], do: [], else: ["GPT-Live duration is provisional."]
+
+          if cost do
+            {cost, warnings}
           else
-            {nil, ["GPT-Live usage is provisional or includes separately billed delegation."]}
+            {nil,
+             [
+               "Missing GPT-Live usage or backend pricing. Check the timeline for known costs."
+               | warnings
+             ]}
           end
 
         _ ->
@@ -530,6 +537,7 @@ defmodule DodoRouter.Traces.VoiceReplay do
       end
 
     openai? = run.provider == "openai"
+    tokens = usage["backend_tokens"] || usage
 
     summary = %{
       if(openai?, do: :usage, else: :usageMetadata) => usage,
@@ -565,11 +573,11 @@ defmodule DodoRouter.Traces.VoiceReplay do
       estimated_cost_usd:
         if(slug == "openai-codex" and run.model != "gpt-live-1.2", do: Decimal.new(0), else: cost),
       list_cost_usd: cost,
-      prompt_tokens: usage["promptTokenCount"] || usage["input_tokens"],
-      completion_tokens: usage["responseTokenCount"] || usage["output_tokens"],
-      total_tokens: usage["totalTokenCount"] || usage["total_tokens"],
+      prompt_tokens: usage["promptTokenCount"] || tokens["input_tokens"],
+      completion_tokens: usage["responseTokenCount"] || tokens["output_tokens"],
+      total_tokens: usage["totalTokenCount"] || tokens["total_tokens"],
       cache_read_tokens:
-        usage["cachedContentTokenCount"] ||
+        usage["cachedContentTokenCount"] || tokens["cached_tokens"] ||
           get_in(usage, ["input_token_details", "cached_tokens"]),
       latency_ms: result.latency_ms,
       ttfb_ms: result.ttfb_ms,

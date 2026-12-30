@@ -1334,6 +1334,14 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
   test "Gemini client reaches GPT-Live over the sessions protocol with audio, functions and accounting",
        ctx do
+    DodoRouter.Repo.insert!(%DodoRouter.Models.Model{
+      provider_slug: "openai",
+      model_id: "gpt-6-luna",
+      display_name: "Luna",
+      input_price_per_million: Decimal.new("0.1"),
+      output_price_per_million: Decimal.new("0.5")
+    })
+
     {:ok, _} = Routers.update_router(ctx.router, %{gpt_live_backend: "gpt-6-luna"})
     add_step(ctx, "gpt-live-1.2", "live-secret", "openai")
     assert [] == DodoRouter.Proxy.Realtime.steps(ctx.router, :openai)
@@ -1418,6 +1426,17 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert Jason.decode!(resume)["type"] == "response.create"
     reply(pid, %{"type" => "session.output_audio.delta", "delta" => "AwQFBg=="})
     reply(pid, %{"type" => "session.output_transcript.delta", "delta" => "Once upon a time"})
+
+    reply(pid, %{
+      "type" => "response.event",
+      "event" => %{
+        "type" => "response.completed",
+        "response" => %{
+          "usage" => %{"input_tokens" => 1000, "output_tokens" => 200, "total_tokens" => 1200}
+        }
+      }
+    })
+
     reply(pid, %{"type" => "session.usage.updated", "usage" => %{"seconds" => 4}})
     {client, [audio, caption, done]} = read_json(client, "turnComplete")
     assert audio == Jason.decode!(@output)
@@ -1427,6 +1446,9 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     assert_receive {:log_created, log}, 2000
     assert log.final_model == "gpt-live-1.2"
     assert log.session_id == "bedtime"
+    assert Decimal.equal?(Decimal.round(log.estimated_cost_usd, 8), Decimal.new("0.00353333"))
+    assert Decimal.equal?(log.estimated_cost_usd, log.list_cost_usd)
+    assert log.total_tokens == 1200
     assert "tell_story" in log.tools_invoked
     assert Jason.decode!(log.response_body)["usage"]["seconds"] == 4
     RealtimeConnection.close(client)

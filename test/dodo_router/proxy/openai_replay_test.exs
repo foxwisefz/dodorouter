@@ -177,6 +177,28 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
     assert_received %{"type" => "session.close"}
   end
 
+  test "GPT-Live replay prices the final seconds and delegated tokens including cached input" do
+    DodoRouter.Repo.insert!(%DodoRouter.Models.Model{
+      provider_slug: "openai",
+      model_id: "writer",
+      display_name: "Writer",
+      input_price_per_million: Decimal.new("1"),
+      output_price_per_million: Decimal.new("2"),
+      cache_read_price_per_million: Decimal.new("0.1")
+    })
+
+    {p, args, _} = continuous_fixture()
+
+    result =
+      full_duplex(
+        p,
+        Map.merge(args, %{"model" => "gpt-live-1.2", "gpt_live_backend" => "writer"})
+      )
+
+    assert result.usage["backend_tokens"]["cached_tokens"] == 500
+    assert_in_delta result.cost_usd, 4 / 1200 + 0.00075, 0.00000001
+  end
+
   test "Duplex simulation ignores silent output and keeps playing audio during tools" do
     {p, args, [_, repeat]} = continuous_fixture("google")
 
@@ -539,6 +561,19 @@ defmodule DodoRouter.Proxy.OpenAIReplayTest do
 
       %{"type" => "response.item.create"} ->
         push(parent, [
+          %{
+            type: "response.event",
+            event: %{
+              type: "response.completed",
+              response: %{
+                usage: %{
+                  input_tokens: 1000,
+                  input_tokens_details: %{cached_tokens: 500},
+                  output_tokens: 100
+                }
+              }
+            }
+          },
           %{type: "session.output_transcript.delta", delta: "answer"},
           %{type: "session.output_audio.delta", delta: "AAE="}
         ])

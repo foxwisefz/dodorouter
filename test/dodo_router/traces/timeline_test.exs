@@ -50,6 +50,63 @@ defmodule DodoRouter.Traces.TimelineTest do
     %{a: a, b: b, user: user, scope: Scope.for_user(user), log: log}
   end
 
+  test "MCP keeps known audio when the backend has no price and separates other requests", ctx do
+    LogsFixtures.log_with_session(ctx.a, "partial", %{
+      call_type: "realtime",
+      final_provider: "openai",
+      final_model: "gpt-live-1.2",
+      response_body:
+        Jason.encode!(%{
+          usage: %{
+            seconds: 60,
+            backend: "missing-rate",
+            backend_tokens: %{input_tokens: 30, output_tokens: 5},
+            finalized: true
+          }
+        })
+    })
+
+    LogsFixtures.log_with_session(ctx.b, "partial", %{estimated_cost_usd: Decimal.new("0.01")})
+    p = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
+
+    assert {:ok, %{summary: summary}, _} =
+             Tools.call(p, "get_session_timeline", %{"session_id" => "partial"})
+
+    assert summary.cost_usd == 0.06
+    assert summary.unpriced_requests == 1
+    assert %{audio_usd: 0.05, delegation_usd: nil, provisional: false} = summary.gpt_live
+  end
+
+  test "stored totals survive catalog removal and a second connection cannot finalize the first",
+       ctx do
+    for {id, final, amount, tokens} <- [
+          {"first", false, "0.07", %{"input_tokens" => 300, "output_tokens" => 40}},
+          {"second", true, "0.05", %{}}
+        ] do
+      LogsFixtures.log_with_session(ctx.a, "parallel", %{
+        call_type: "realtime",
+        final_provider: "openai",
+        final_model: "gpt-live-1.2",
+        estimated_cost_usd: Decimal.new(amount),
+        response_body:
+          Jason.encode!(%{
+            usage: %{
+              connection_id: id,
+              seconds: 60,
+              backend: "retired",
+              backend_tokens: tokens,
+              finalized: final
+            }
+          })
+      })
+    end
+
+    assert {:ok, %{summary: summary}} = Timeline.fetch(ctx.scope, "parallel")
+    assert summary.cost_usd == 0.12
+    assert summary.unpriced_requests == 0
+    assert %{audio_usd: 0.10, delegation_usd: 0.02, provisional: true} = summary.gpt_live
+  end
+
   test "shared conversation clock and causality exclude other owners", ctx do
     assert {:ok, t} = Timeline.fetch(ctx.scope, "kids")
     assert t.duration_ms == 3000

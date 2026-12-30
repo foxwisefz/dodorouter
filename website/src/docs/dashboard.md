@@ -19,6 +19,8 @@ Your first signed-in visit creates **My application** if you have no application
 
 Each bar shows completed requests for one minute, oldest on the left. Red marks a minute with failures. Hover for counts. Use **Live flow** to follow work across routes, or select a connected session from Applications, Overview or Conversations. Its timeline opens immediately and displays the first saved turn or event automatically. Use **New activity** to refresh subsequent turns without interrupting your review.
 
+On a GPT-Live timeline, **Estimated session cost** combines connected time, delegated model tokens and other priced requests. **Provisional** means a connection still lacks a confirmed final duration. **Partial estimate** leaves out unavailable charges. Older sessions use today’s catalog for missing estimates without changing the original logs. These figures estimate usage and may differ from the provider invoice.
+
 One application represents one product. A voice assistant might have Conversation, Story writing and Narration routes. Use **Switch application → New application** to create another product. Existing routes can be shared.
 
 - **Overview** shows completed production requests over the last 24 hours alongside the previous day's volume. Each bar opens one hour of requests. Direct successes and requests recovered by fallback both count as successes. Choose **Investigate** to [follow an incident into a conversation](/docs/investigate/#start-with-an-incident). Recent conversations and an optional writing comparison appear below production health.
