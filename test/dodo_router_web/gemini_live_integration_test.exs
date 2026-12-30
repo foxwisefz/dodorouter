@@ -67,6 +67,21 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
 
   for {label, frame, expected} <- [
         {"closed", :close, %{"reason" => "provider_closed", "close_code" => 1008}},
+        {"exhausted OpenAI credits",
+         %{
+           type: "error",
+           error: %{
+             code: "credit_balance_exhausted",
+             type: "invalid_request_error",
+             param: nil,
+             message: "private billing details"
+           }
+         },
+         %{
+           "reason" => "provider_error",
+           "provider_code" => "credit_balance_exhausted",
+           "provider_type" => "invalid_request_error"
+         }},
         {"full rejection",
          %{
            type: "error",

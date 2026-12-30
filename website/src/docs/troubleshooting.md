@@ -226,6 +226,8 @@ Open **Conversations → Search requests** and select the failed request. The vo
 | `active_session` | The provider accepted setup. Check the provider code, or the delegated backend for `delegation_failed`. |
 | `shutdown` | Check partial audio and final usage before retrying. |
 
+**OpenAI credit balance exhausted** means OpenAI returned `credit_balance_exhausted`. Check which connection handled the failed attempt. Ask its billing owner to [restore the API organization’s prepaid balance](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing) and wait for the balance to update before retrying. Older logs that show **Withheld** cannot establish this diagnosis.
+
 For a setup rejection, check **Parameter** (`provider_param`) before changing the client or route. `invalid_request_error` can describe many different fields. If the provider omits the path or sends one outside the allowlist, the field remains unknown. Logs from v0.1.194 combined code, type and status and discarded the path.
 
 A failed call can still incur charges. A generic 1011 from an older release cannot identify the original cause.

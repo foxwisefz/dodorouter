@@ -41,6 +41,7 @@ defmodule DodoRouter.MCP.Tools do
   @voice_diagnostics "With logs:read, voice.failures lists attempt, stage, reason and optional http_status or close_code. " <>
                        "Read provider_param for a recognized rejected field, provider_type and provider_status independently. " <>
                        "provider_code_state is reported for an explicit provider_code, absent for missing or null, unlisted for withheld, or legacy for an older ambiguous code, type or status. " <>
+                       "A reported credit_balance_exhausted means the OpenAI API organization is out of prepaid credits. Pause retries until its balance is restored. " <>
                        "Only allowlisted values are retained. Check voice.outcome separately from voice.usage, which describes billing only. "
 
   @pipeline_tools DodoRouter.Pipelines.Tools.names()
