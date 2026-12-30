@@ -131,16 +131,79 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       reply(pid, unquote(Macro.escape(audio)))
       reply(pid, unquote(Macro.escape(complete)))
       {_, frames} = receive_frames(c, :close)
-      assert [{:text, data}, {:close, 1000, _}] = frames
+      assert [{:text, data}, {:text, ended}, {:close, 1000, _}] = frames
+
+      assert %{"dodoEnded" => %{"outcome" => "completed", "usage" => "final"} = result} =
+               Jason.decode!(ended)
+
       assert Jason.decode!(data) == Jason.decode!(@output)
       assert_receive {:log_created, log}, 2000
       body = Jason.decode!(log.response_body)
+
+      assert body["dodoEnded"] == result
 
       assert (body["usage"]["seconds"] ||
                 body["usageMetadata"]["cumulativeUsage"]["totalAudioSeconds"]) == 7
 
       refute_received {:upstream_frame, ^pid, :text, _}
     end
+  end
+
+  for {name, events, outcome, usage, code} <- [
+        {"bare close", [], "unconfirmed", "unavailable", 1000},
+        {"cancelled", [%{event_type: "interaction.cancelled"}], "cancelled", "unavailable", 1000},
+        {"completed with interim duration only",
+         [
+           %{event_type: "interaction.status_update", usage: %{total_audio_seconds: 4}},
+           %{event_type: "interaction.completed"}
+         ], "completed", "provisional", 1000},
+        {"error", [%{event_type: "error"}], "error", "unavailable", 1011}
+      ] do
+    test "dodoEnd distinguishes #{name} after audio and before the close", ctx do
+      add_step(ctx, "gemini-live-duplex-1", "d-key")
+      DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+      {:ok, c} =
+        RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+      c = send_json(c, %{setup: %{}})
+      assert_receive {:upstream_frame, pid, :text, _}, 2000
+      reply(pid, %{event_type: "interaction.created", interaction_id: "abc"})
+      {c, _} = read_json(c, "setupComplete")
+      c = c |> send_json(%{dodoEnd: true}) |> send_json(%{dodoEnd: true})
+      assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+
+      events = [
+        %{event_type: "output.audio.append", data: "AwQFBg=="} | unquote(Macro.escape(events))
+      ]
+
+      send(pid, {:finish, Enum.map(events, &{:text, Jason.encode!(&1)})})
+      {_, frames} = receive_frames(c, :close)
+      assert [{:text, audio}, {:text, ended}, {:close, unquote(code), _}] = frames
+      assert Jason.decode!(audio) == Jason.decode!(@output)
+
+      assert %{
+               "dodoEnded" => %{"outcome" => unquote(outcome), "usage" => unquote(usage)} = result
+             } = Jason.decode!(ended)
+
+      assert_receive {:log_created, log}, 2000
+      assert Jason.decode!(log.response_body)["dodoEnded"] == result
+      refute_received {:upstream_frame, ^pid, :text, _}
+    end
+  end
+
+  test "timeout gives an explicit end result even when the last usage was provisional" do
+    state = %{
+      end_deadline: 0,
+      target: %{opcode: :binary, bridge: %DodoRouter.Proxy.GPTLive{seconds: 2}}
+    }
+
+    assert {:stop, :normal, {1011, _}, [{:binary, bytes}], _} =
+             DodoRouterWeb.GeminiLiveSocket.handle_info(:voice_end_timeout, state)
+
+    assert Jason.decode!(bytes) == %{
+             "dodoEnded" => %{"outcome" => "timeout", "usage" => "provisional"}
+           }
   end
 
   test "client disconnect during explicit shutdown still collects final billing once", ctx do
@@ -167,6 +230,11 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     )
 
     assert_receive {:log_created, final}, 2000
+
+    assert Jason.decode!(final.response_body)["dodoEnded"] == %{
+             "outcome" => "completed",
+             "usage" => "final"
+           }
 
     assert Jason.decode!(final.response_body)["usageMetadata"]["cumulativeUsage"][
              "totalAudioSeconds"

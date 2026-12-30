@@ -215,7 +215,7 @@ different API format may still be incompatible with native Responses items.
 
 ## Full-duplex audio ends early
 
-For a permanent end, send [`dodoEnd` and keep reading](/docs/api/gemini-live/#finish-a-full-duplex-call). An immediate client disconnect prevents Dodo from delivering remaining provider audio. If the provider does not confirm shutdown within three seconds, Dodo returns 1011. Check the final usage report before drawing billing conclusions.
+For a permanent end, send [`dodoEnd` and keep reading](/docs/api/gemini-live/#finish-a-full-duplex-call). Inspect `dodoEnded.outcome` before declaring success. Gemini cancellation and an unconfirmed close can both use code 1000. Retain any partial audio even on error. An immediate client disconnect prevents Dodo from delivering remaining provider audio. If the provider does not confirm shutdown within three seconds, Dodo returns 1011. Check the final usage report before drawing billing conclusions.
 
 ## A voice reconnect lost context
 

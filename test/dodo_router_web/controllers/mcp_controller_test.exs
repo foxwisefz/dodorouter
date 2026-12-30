@@ -270,6 +270,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
              )
 
       assert by_name["get_log"]["description"] =~ "continuity.status"
+      assert by_name["get_log"]["description"] =~ "dodoEnded.outcome"
 
       %{"guide" => guide} =
         call_tool(conn, token, "get_guide") |> json_response(200) |> tool_json()
@@ -281,6 +282,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
       end
 
       assert guide =~ "gpt_live_backend"
+      assert guide =~ "response_body.dodoEnded"
       assert guide =~ "context_sent"
     end
 

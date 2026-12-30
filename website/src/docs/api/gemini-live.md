@@ -32,7 +32,25 @@ Dodo estimates `turnComplete` after a 900 ms gap in active audio and model capti
 
 On Gemini Duplex or GPT-Live, stop sending input and send `{"dodoEnd":true}` once when the conversation ends. Keep reading until Dodo closes the socket. Play any remaining audio in order. Dodo waits up to three seconds for provider completion and closes with 1011 on timeout. Closing the client socket first can cut off buffered audio. For a temporary Duplex disconnect with resumption enabled, omit `dodoEnd`.
 
-Open the last log in **Conversation → View log** or use MCP `get_log`. For Duplex, read `response_body.usageMetadata.cumulativeUsage.totalAudioSeconds` once from the final report. GPT-Live reports incremental `response_body.usage.seconds`. Include the final entry in the sum. Missing duration means unknown usage.
+After `dodoEnd`, Dodo sends one final message after the remaining decoded audio and before the WebSocket close, provided the client is still connected. Duplicate end requests are ignored. Already decoded frames keep their order even when an error follows them in the same network read.
+
+```json
+{"dodoEnded":{"outcome":"completed","usage":"final"}}
+```
+
+| `outcome` | What the provider confirmed |
+| --- | --- |
+| `completed` | Gemini sent `interaction.completed` or OpenAI sent `session.closed`. |
+| `cancelled` | Gemini sent `interaction.cancelled`. |
+| `unconfirmed` | The connection closed cleanly without a terminal provider event. |
+| `error` | A provider or transport error prevented confirmation. |
+| `timeout` | The provider did not confirm within three seconds. |
+
+Check `outcome` even on close code 1000. If the event never arrives, treat the result as unconfirmed. Keep audio already received. Only your playback system can confirm what reached the listener.
+
+The separate `usage` field describes audio duration. `final` means the terminal event included it, `provisional` means only an earlier estimate was available, and `unavailable` means there was no usable duration. A final duration does not establish a total cost for delegated tools.
+
+Open the last log in **Conversation → View log** or use MCP `get_log`. Inspect `response_body.dodoEnded` for the result, including when the client disconnected before the provider acknowledged the end. For Duplex, read `response_body.usageMetadata.cumulativeUsage.totalAudioSeconds` once from the final report. GPT-Live reports incremental `response_body.usage.seconds`. Include the final entry in the sum. Missing duration means unknown usage.
 
 ## Keep context after reconnecting
 
@@ -124,6 +142,7 @@ with closing(create_connection(os.environ["DODO_LIVE_URL"], header=headers, time
     ws.settimeout(0.5)
     with wave.open("reply.wav", "wb") as reply:
         reply.setparams((1, 2, 24000, 0, "NONE", "PCM"))
+        result = None
         ending = False
         while True:
             elapsed = time.monotonic() - start
@@ -140,11 +159,15 @@ with closing(create_connection(os.environ["DODO_LIVE_URL"], header=headers, time
                 event = json.loads(message)
             except WebSocketTimeoutException:
                 continue
+            if "dodoEnded" in event:
+                result = event["dodoEnded"]
+                continue
             turn = event.get("serverContent", {}).get("modelTurn", {})
             for part in turn.get("parts", []):
                 if "inlineData" in part:
                     reply.writeframesraw(base64.b64decode(part["inlineData"]["data"]))
     sender.join()
+    print("Full-duplex end status:", result or "unconfirmed or turn-based model")
 ```
 
 ## WebSocket clients
