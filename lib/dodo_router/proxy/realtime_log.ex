@@ -176,6 +176,17 @@ defmodule DodoRouter.Proxy.RealtimeLog do
         do: Map.put(summary, "continuity", context.continuity),
         else: summary
 
+    # Full-duplex providers can report the final bill after the last spoken turn.
+    timeline =
+      case {(raw || usage)["boundary"], timeline} do
+        {"socket_close", [%{"type" => "turn_completed"} = marker]}
+        when map_size(transcript) == 0 ->
+          [%{marker | "type" => "session_closed"}]
+
+        _ ->
+          timeline
+      end
+
     summary = if timeline == [], do: summary, else: Map.put(summary, "timeline", timeline)
 
     summary =

@@ -135,7 +135,7 @@ defmodule DodoRouter.MCP.Tools do
       description:
         "Recent requests this router served, with model, tokens, cost and latency. " <>
           "`evaluable` says whether a request can be replayed into an evaluation. " <>
-          "Realtime rows include /v1/live and /v1/realtime turns and setup failures. GPT-Live and Gemini Live Duplex 1 infer boundaries after 900 ms without nonzero audio or model captions. Duplex usage snapshots are cumulative. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
+          "Realtime rows include /v1/live and /v1/realtime turns and setup failures. GPT-Live and Gemini Live Duplex 1 infer boundaries after 900 ms without active audio or model captions. Duplex ignores low-level noise for timing. Its usage snapshots are cumulative. Gemini Live turns, including those bridged to OpenAI, appear in flight on the dashboard. Open a linked request from Conversations for saved voice transcripts. " <>
           "Use session_id and provider (openai or google) to find them. Use replay_voice_session for historical or counterfactual microphone replay on Gemini Live, Gemini Duplex, GPT Realtime or GPT-Live with live application tools. Use report_voice_playback for simulated application playback. Use replay_voice_turn for a saved Gemini microphone question on Gemini Live or OpenAI Realtime. " <>
           "Dashboard Playground calls are excluded from this list. Use get_log with their log ID. " <>
           "`total` counts every match, so a capped page is never mistaken for the whole " <>
@@ -348,7 +348,7 @@ defmodule DodoRouter.MCP.Tools do
           "With logs:read_bodies, new Gemini Live turns and voice replays include response_body.timeline in router-observed order. " <>
           "Optional Gemini and replay response_body.audio_capture reports saved, partial or unavailable per input/output side. Use get_audio with logs:read_audio for the WAV. " <>
           "Event types include text_forwarded, input_transcript, output_transcript, first_reply_audio, tool_call, tool_response, tool_call_cancellation and turn_completed. " <>
-          "Events carry a UTC at timestamp and offset_ms from the first event in the turn. For GPT-Live and Gemini Duplex, turn_completed can mark an inferred pause or socket_close. Check usage.boundary or usageMetadata.boundary. A billing-only close record is not another spoken turn. " <>
+          "Events carry a UTC at timestamp and offset_ms from the first event in the turn. For GPT-Live and Gemini Duplex, turn_completed can mark an inferred pause or socket_close. Check usage.boundary or usageMetadata.boundary. Exclude session_closed from spoken turn counts. For Duplex use the final usageMetadata.cumulativeUsage.totalAudioSeconds once. Missing means unknown. " <>
           "Check truncation_flags for timeline_truncated before inferring that an event was absent. " <>
           "Read Gemini tool definitions and options in request_body.setup.tools and toolConfig. gemini_tools_truncated flags incomplete tool settings. " <>
           "Read the Gemini Live setup prompt in request_body.setup.systemInstruction.parts[].text with body access. " <>

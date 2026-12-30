@@ -248,26 +248,25 @@ defmodule DodoRouter.Proxy.VoiceEngine do
   def finalize(_, %{closed: true} = live), do: live
 
   def finalize(conn, live) do
-    message =
-      case live do
-        %GPTLive{} -> %{"type" => "session.close"}
-        %GeminiDuplex{} -> %{"event_type" => "interaction.complete"}
-      end
-
-    case RealtimeConnection.send_frame(conn, {:text, Jason.encode!(message)}) do
-      {:ok, conn} -> drain(conn, live, System.monotonic_time(:millisecond) + 1500)
+    case RealtimeConnection.send_frame(conn, end_frame(live)) do
+      {:ok, conn} -> await_usage(conn, live, System.monotonic_time(:millisecond) + 1500)
       :error -> live
     end
   end
 
-  defp drain(conn, live, deadline) do
+  def end_frame(%GPTLive{}), do: {:text, Jason.encode!(%{type: "session.close"})}
+
+  def end_frame(%GeminiDuplex{}),
+    do: {:text, Jason.encode!(%{event_type: "interaction.complete"})}
+
+  def await_usage(conn, live, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     with true <- remaining > 0 and not live.closed,
          {:ok, conn, frames} <- RealtimeConnection.recv(conn, remaining) do
       live =
         Enum.reduce(frames, live, fn
-          {:text, bytes}, acc ->
+          {opcode, bytes}, acc when opcode in [:text, :binary] ->
             with {:ok, msg} when is_map(msg) <- Jason.decode(bytes),
                  true <- accounting?(acc, msg),
                  {:ok, next, [], []} <- acc.__struct__.server(acc, msg) do
@@ -280,7 +279,7 @@ defmodule DodoRouter.Proxy.VoiceEngine do
             acc
         end)
 
-      drain(conn, live, deadline)
+      await_usage(conn, live, deadline)
     else
       _ -> live
     end
