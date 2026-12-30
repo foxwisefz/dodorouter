@@ -6,7 +6,7 @@ defmodule DodoRouter.Traces.Conversations do
   @filters ~w(all multiple_routers errors interruptions playback)
   def filters, do: @filters
 
-  def list(%Scope{user: user}, ids, term, limit, offset, view \\ "all") do
+  def list(%Scope{user: user}, ids, term, limit, offset, view \\ "all", route_id \\ nil) do
     requests =
       from l in RequestLog,
         where: l.router_id in ^ids and not is_nil(l.session_id),
@@ -102,6 +102,7 @@ defmodule DodoRouter.Traces.Conversations do
       }
     )
     |> filter_view(view)
+    |> involving(route_id)
     |> Repo.all()
   end
 
@@ -157,6 +158,13 @@ defmodule DodoRouter.Traces.Conversations do
       {id, for(i <- 0..23, do: Map.get(points, i, {2, false}))}
     end)
   end
+
+  # Select matching sessions after grouping, so a voice route keeps the
+  # writer, tools and narration in the same conversation and cost total.
+  defp involving(query, nil), do: query
+
+  defp involving(query, id),
+    do: having(query, [c], filter(count(c.router_id), c.router_id == ^id) > 0)
 
   defp filter_view(q, {:sessions, ids}), do: where(q, [c], c.session_id in ^ids)
   defp filter_view(q, "all"), do: q

@@ -13,6 +13,102 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
     %{a: a, b: b, other: other, foreign: foreign, scope: Scope.for_user(user)}
   end
 
+  test "Sessions on a shared route opens the selected application's complete matching conversations",
+       c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id, c.b.id])
+    {:ok, _} = Applications.save(c.scope, nil, "Other", [c.a.id, c.other.id])
+    for r <- [c.a, c.b, c.other], do: LogsFixtures.log_with_session(r, "lesson")
+    LogsFixtures.log_with_session(c.b, "unrelated")
+    url = "/applications/#{app.id}/conversations?router_id=#{c.a.id}"
+    {:ok, route, _} = live(c.conn, "/routers/#{c.a.id}?application_id=#{app.id}")
+    assert has_element?(route, "#router-header a[href='#{url}']", "Sessions")
+    {:ok, routing, _} = live(c.conn, "/applications/#{app.id}/routing")
+    assert has_element?(routing, "a[href='#{url}']", "Sessions")
+    {:ok, v, _} = live(c.conn, url)
+    assert has_element?(v, "#session-route-filter", c.a.name)
+    assert has_element?(v, "#app-conversations", "2 requests")
+    refute has_element?(v, "#app-conversations", "unrelated")
+
+    assert has_element?(
+             v,
+             "#app-conversations a[data-entry-id=lesson][href*='router_id=#{c.a.id}']"
+           )
+
+    {:ok, timeline, _} =
+      live(c.conn, "/sessions/lesson/timeline?application_id=#{app.id}&router_id=#{c.a.id}")
+
+    assert has_element?(timeline, "#conversation-back[href='#{url}']")
+    v |> element("#app-search") |> render_submit(%{"q" => "lesson"})
+    assert has_element?(v, "#view-errors[href*='router_id=#{c.a.id}']")
+    v |> element("#toggle-excerpts") |> render_click()
+    assert has_element?(v, "#session-route-filter", c.a.name)
+    v |> element("#clear-session-route") |> render_click()
+    refute has_element?(v, "#session-route-filter")
+    v |> element("#app-search") |> render_submit(%{"q" => ""})
+    assert has_element?(v, "#app-conversations", "unrelated")
+  end
+
+  test "route filter covers connected sessions and rejects routes outside this app", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id, c.b.id])
+    path = "/applications/#{app.id}/conversations?router_id="
+    assert {:error, {:redirect, _}} = live(c.conn, path <> c.other.id)
+    {:ok, v, _} = live(c.conn, path <> c.a.id)
+
+    DodoRouter.Activity.voice_connected(%{
+      router_id: c.b.id,
+      session_id: "elsewhere",
+      final_model: "live",
+      final_provider: "google"
+    })
+
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        DodoRouter.Activity.voice_connected(%{
+          router_id: c.a.id,
+          session_id: "wanted",
+          final_model: "live",
+          final_provider: "google"
+        })
+
+        send(parent, :connected)
+        Process.sleep(5000)
+      end)
+
+    assert_receive :connected, 1000
+    eventually(fn -> has_element?(v, "#live-now", "wanted") end)
+    refute has_element?(v, "#live-now", "elsewhere")
+    v |> element("#clear-session-route") |> render_click()
+    assert has_element?(v, "#live-now", "elsewhere")
+    Process.exit(pid, :kill)
+  end
+
+  test "a shared route without an app opens a scoped chooser and pagination keeps the route", c do
+    {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id, c.b.id])
+    {:ok, second} = Applications.save(c.scope, nil, "Other", [c.a.id])
+    {:ok, route, _} = live(c.conn, "/routers/#{c.a.id}")
+
+    {:ok, chooser, _} =
+      route |> element("#router-sessions-link") |> render_click() |> follow_redirect(c.conn)
+
+    for a <- [app, second] do
+      assert has_element?(
+               chooser,
+               "#applications a[href='/applications/#{a.id}/conversations?router_id=#{c.a.id}']"
+             )
+    end
+
+    for n <- 1..21, do: LogsFixtures.log_with_session(c.a, "session-#{n}")
+    LogsFixtures.log_with_session(c.b, "another-route")
+    {:ok, v, _} = live(c.conn, "/applications/#{app.id}/conversations?router_id=#{c.a.id}")
+    v |> element("a", "Older") |> render_click()
+    assert has_element?(v, "#session-route-filter", c.a.name)
+    assert has_element?(v, "a[href*='router_id=#{c.a.id}']", "Newer")
+    assert has_element?(v, "#app-conversations a[data-entry-id][href*='page=2']")
+    refute has_element?(v, "#app-conversations", "another-route")
+  end
+
   test "home follows voice sockets across silence, overlapping reconnects and the first saved turn",
        c do
     {:ok, app} = Applications.save(c.scope, nil, "Walkbot", [c.a.id])
@@ -194,7 +290,7 @@ defmodule DodoRouterWeb.ApplicationLiveTest do
     for {path, suffix} <- [
           {"/dashboard", "/costs/details?router_id=#{c.a.id}"},
           {"/evals", "/experiments"},
-          {"/conversations", "/conversations"},
+          {"/conversations", "/conversations?router_id=#{c.a.id}"},
           {"/recordings", "/collections?filter=captures"}
         ] do
       assert redirected_to(get(c.conn, path <> "?router_id=" <> c.a.id)) ==
