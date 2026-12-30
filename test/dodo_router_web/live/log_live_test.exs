@@ -57,6 +57,39 @@ defmodule DodoRouterWeb.LogLiveTest do
     refute has_element?(view, "#request-failure-panel")
   end
 
+  test "a confirmed OpenAI credit rejection explains when to retry", %{conn: conn, user: user} do
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    log =
+      LogsFixtures.log_fixture(router, %{
+        call_type: "realtime",
+        status: "error",
+        final_provider: "openai",
+        final_model: "gpt-live-1.2",
+        attempted_steps: [
+          %{
+            "provider" => "openai",
+            "model" => "gpt-live-1.2",
+            "status" => "error",
+            "voice_outcome" => "error",
+            "voice_usage" => "unavailable",
+            "voice_failure" => %{
+              "stage" => "provider_ack",
+              "reason" => "provider_error",
+              "provider_code_state" => "reported",
+              "provider_code" => "credit_balance_exhausted",
+              "provider_type" => "invalid_request_error"
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _} = live(conn, ~p"/logs/#{log.id}")
+    assert has_element?(view, "#voice-diagnostics", "OpenAI credit balance exhausted")
+    assert has_element?(view, "#voice-diagnostics", "before retrying")
+    assert has_element?(view, "#voice-diagnostics dd", "credit_balance_exhausted")
+  end
+
   test "older setup rejections visibly distinguish ambiguous evidence from new codes",
        %{conn: conn, user: user} do
     {router, _} = RoutersFixtures.router_fixture(user)
@@ -86,6 +119,7 @@ defmodule DodoRouterWeb.LogLiveTest do
     {:ok, view, _} = live(conn, ~p"/logs/#{log.id}")
     assert has_element?(view, "#voice-diagnostics dt", "Code, type or status (older log)")
     assert has_element?(view, "#voice-diagnostics dd", "invalid_request_error")
+    refute has_element?(view, "#voice-diagnostics", "OpenAI credit balance exhausted")
     refute has_element?(view, "#voice-diagnostics dt", "Parameter")
   end
 

@@ -163,6 +163,8 @@ For a provider rejection, look for `provider_param` first. It preserves a recogn
 
 Check `provider_code_state` before acting on a code. `reported` confirms an explicit code. `absent` means missing or null. `unlisted` means a value was withheld. `legacy` marks older records where `provider_code` could have come from the code, type or status. A missing state gives no evidence about the code.
 
+If `provider_code_state` is `reported` and `provider_code` is `credit_balance_exhausted`, pause retries. Ask the billing owner to restore prepaid credits for the OpenAI API organization behind the affected connection. Wait for the balance to update before retrying. The generic type `invalid_request_error` alone cannot establish this cause.
+
 Read `voice.outcome` independently of `voice.usage`. For example, `outcome: "error"` with `usage: "final"` means the conversation failed and the provider finalized usage. A missing summary or null outcome gives no evidence of completion. Earlier releases cannot reconstruct discarded error codes.
 
 **Did the full-duplex session finish?** For an explicit `dodoEnd`, check `get_log` with body access for `response_body.dodoEnded` on the final record. Read `outcome` (`completed`, `cancelled`, `unconfirmed`, `error` or `timeout`) separately from the audio duration status `usage` (`final`, `provisional` or `unavailable`). A clean WebSocket close alone does not confirm completion. Older clients and abrupt disconnects may lack the event. Preserve partial audio and check device playback separately before recommending a retry.

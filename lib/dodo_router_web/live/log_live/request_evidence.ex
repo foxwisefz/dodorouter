@@ -31,10 +31,14 @@ defmodule DodoRouterWeb.LogLive.RequestEvidence do
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-xs text-base-content/65">Attempt {failure["attempt"]}</span>
           <span class="font-medium">{voice_stage(failure["stage"])}</span>
-          <span>· {failure["reason"] |> String.replace("_", " ") |> String.capitalize()}</span>
+          <span>· {voice_reason(failure)}</span>
           <code :if={failure["http_status"]}>HTTP {failure["http_status"]}</code>
           <code :if={failure["close_code"]}>WebSocket {failure["close_code"]}</code>
         </div>
+        <p :if={credits_exhausted?(failure)} class="text-sm text-base-content/80">
+          Ask the billing owner to add credits to the OpenAI API organization for this connection.
+          Wait for the balance to update before retrying.
+        </p>
         <dl class="flex flex-wrap gap-x-6 gap-y-2 empty:hidden">
           <div :for={{label, value} <- provider_fields(failure)} class="min-w-0">
             <dt class="text-xs text-base-content/65">{label}</dt>
@@ -50,6 +54,17 @@ defmodule DodoRouterWeb.LogLive.RequestEvidence do
       </p>
     </section>
     """
+  end
+
+  defp credits_exhausted?(failure) do
+    failure["provider_code_state"] == "reported" and
+      failure["provider_code"] == "credit_balance_exhausted"
+  end
+
+  defp voice_reason(failure) do
+    if credits_exhausted?(failure),
+      do: "OpenAI credit balance exhausted",
+      else: failure["reason"] |> String.replace("_", " ") |> String.capitalize()
   end
 
   defp provider_fields(failure) do

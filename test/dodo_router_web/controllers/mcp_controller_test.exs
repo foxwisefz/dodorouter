@@ -285,7 +285,7 @@ defmodule DodoRouterWeb.MCPControllerTest do
 
       for tool <- ~w(get_log list_logs) do
         for field <-
-              ~w(voice.failures provider_param provider_code_state provider_status provider_type) do
+              ~w(voice.failures provider_param provider_code_state provider_status provider_type credit_balance_exhausted) do
           assert by_name[tool]["description"] =~ field
           assert guide =~ field
         end

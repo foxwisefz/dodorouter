@@ -30,6 +30,7 @@ defmodule DodoRouter.Proxy.VoiceDiagnostics do
                        503,
                        504
                      ]
+  @provider_codes ["credit_balance_exhausted" | @provider_values]
 
   # Only protocol field names emitted by Live setup, never application-defined
   # tool names, schema properties, array indexes, or substrings of messages.
@@ -98,12 +99,12 @@ defmodule DodoRouter.Proxy.VoiceDiagnostics do
   defp with_provider_error(failure, _), do: failure
 
   defp code_state(nil), do: "absent"
-  defp code_state(code) when code in @provider_values, do: "reported"
+  defp code_state(code) when code in @provider_codes, do: "reported"
   defp code_state(_), do: "unlisted"
 
   defp provider_fields(map, code, type, status, param) do
     map
-    |> maybe_put("provider_code", code, @provider_values)
+    |> maybe_put("provider_code", code, @provider_codes)
     |> maybe_put("provider_type", type, @codes)
     |> maybe_put("provider_status", status, @provider_values)
     |> maybe_put("provider_param", param, @params)
