@@ -120,6 +120,8 @@ Combine **Route**, **Time range**, **Status** and **Favorites only** to investig
 
 Failed and recovered requests open directly to their **Trace**. Requests served directly open to **Conversation**. Each detail page also includes raw request and response JSON, timing, cost, and a **Try a change** action to compare another model’s result. When a provider stops mid-response and the next one continues the stream, the failed attempt is labeled **mid-stream handoff** and shows the partial text already sent to the client. In-flight rows show the backup step as it takes over.
 
+If a Live call closes unexpectedly, open **Request Details**. The voice panel shows where each affected attempt failed and any recognized provider code or upstream status. **Usage finalized** means the provider reported the final usage even if the conversation failed. Check playback before retrying. [Diagnose a 1011 close](/docs/troubleshooting/#live-voice-closes-with-1011).
+
 On a reconnected call, **Conversation** shows whether the provider resumed its session or Dodo sent transcript history to a new one. [Enable voice recovery](/docs/api/gemini-live/#keep-context-after-reconnecting).
 
 For a voice turn, open **Conversation** to read any transcript the provider supplied. **You** identifies the user’s speech and **OpenAI** or **Gemini** identifies the reply. Either speaker can appear on its own. Older turns and turns without captured text show a message explaining that no transcript was captured. [OpenAI Realtime logs](/docs/api/realtime/#routing-and-logs) · [Gemini Live logs](/docs/api/gemini-live/#routing-and-logs).

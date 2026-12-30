@@ -213,6 +213,21 @@ different from the initial provider's rejection. A final `developer`-role error
 does not explain an earlier Responses `invalid_type` error. A fallback to a
 different API format may still be incompatible with native Responses items.
 
+## Live voice closes with 1011
+
+Open **Conversations → Search requests** and select the failed request. The voice panel separates the upstream failure from the client close code. In MCP, use `get_log` with `logs:read` and inspect `voice.failures` in order.
+
+| Stage | What to check |
+| --- | --- |
+| `connect` | Check the configured connection for `missing_key`. For `connection_failed`, check reachability from the router. |
+| `upgrade` | Check the upstream HTTP status when present. A 429 indicates a provider limit. |
+| `setup_write` | Dodo could not send the setup or restored context. Check the upstream connection. |
+| `provider_ack` | The provider did not confirm setup. Compare `read_failed`, `timeout`, `provider_closed` and `provider_error` before changing configuration. |
+| `active_session` | The provider accepted setup. Check the provider code, or the delegated backend for `delegation_failed`. |
+| `shutdown` | Check partial audio and final usage before retrying. |
+
+A failed call can still incur charges. A generic 1011 from an older release cannot identify the original cause.
+
 ## Full-duplex audio ends early
 
 For a permanent end, send [`dodoEnd` and keep reading](/docs/api/gemini-live/#finish-a-full-duplex-call). Inspect `dodoEnded.outcome` before declaring success. Gemini cancellation and an unconfirmed close can both use code 1000. Retain any partial audio even on error. An immediate client disconnect prevents Dodo from delivering remaining provider audio. If the provider does not confirm shutdown within three seconds, Dodo returns 1011. Check the final usage report before drawing billing conclusions.
@@ -229,7 +244,7 @@ MCP defaults to live tools. Supply saved function declarations and an isolated h
 
 ## Gemini Live setup fails on an OpenAI step
 
-If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, check the selected provider key and model access in Logs.
+If the socket closes with code 1008, check the [bridge limits](/docs/api/gemini-live/#switch-to-openai-realtime). Use audio output, function declarations and PCM input. Clear a rejected resumption handle before retrying. For code 1011, [check the failed stage](#live-voice-closes-with-1011).
 
 ## Traffic search timed out or lost its connection
 

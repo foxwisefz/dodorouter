@@ -1,6 +1,13 @@
 defmodule DodoRouter.Proxy.VoiceEngine do
   @moduledoc "Shared provider endpoints, setup handshakes, live transitions and final usage collection."
-  alias DodoRouter.Proxy.{Fidelity, GeminiDuplex, GPTLive, LiveBridge, RealtimeConnection}
+  alias DodoRouter.Proxy.{
+    Fidelity,
+    GeminiDuplex,
+    GPTLive,
+    LiveBridge,
+    RealtimeConnection,
+    VoiceDiagnostics
+  }
 
   @setup_timeout 10_000
 
@@ -38,21 +45,42 @@ defmodule DodoRouter.Proxy.VoiceEngine do
     payload = Jason.encode!(%{"setup" => Map.put(setup, "model", model)})
     deadline = System.monotonic_time(:millisecond) + @setup_timeout
 
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {opcode, payload}),
+    with {:ok, upstream} <- write_setup(upstream, {opcode, payload}),
          {:ok, _, _} = accepted <- await_setup(upstream, deadline) do
       accepted
     else
-      _ ->
+      error ->
         RealtimeConnection.close(upstream)
-        {:error, :setup_rejected}
+        error
     end
   end
 
-  defp await_setup(upstream, deadline) do
+  defp write_setup(upstream, frame) do
+    case RealtimeConnection.send_frame(upstream, frame) do
+      :error -> {:error, VoiceDiagnostics.failure("setup_write", "write_failed")}
+      ok -> ok
+    end
+  end
+
+  defp read_setup(conn, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
-    with true <- remaining > 0,
-         {:ok, upstream, frames} <- RealtimeConnection.recv(upstream, remaining) do
+    case if(remaining > 0, do: RealtimeConnection.recv(conn, remaining), else: :timeout) do
+      {:ok, _, _} = ok -> ok
+      :timeout -> {:error, VoiceDiagnostics.failure("provider_ack", "timeout")}
+      _ -> {:error, VoiceDiagnostics.failure("provider_ack", "read_failed")}
+    end
+  end
+
+  defp rejected({:ok, event}), do: {:error, VoiceDiagnostics.event("provider_ack", event)}
+
+  defp rejected([{:close, code, _} | _]),
+    do: {:error, VoiceDiagnostics.closed("provider_ack", code)}
+
+  defp rejected(_), do: {:error, VoiceDiagnostics.failure("provider_ack", "invalid_frame")}
+
+  defp await_setup(upstream, deadline) do
+    with {:ok, upstream, frames} <- read_setup(upstream, deadline) do
       accept_setup(frames, upstream, deadline)
     end
   end
@@ -60,7 +88,7 @@ defmodule DodoRouter.Proxy.VoiceEngine do
   defp accept_setup([], upstream, deadline), do: await_setup(upstream, deadline)
 
   defp accept_setup([{:ping, ping} | rest], upstream, deadline) do
-    with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:pong, ping}) do
+    with {:ok, upstream} <- write_setup(upstream, {:pong, ping}) do
       accept_setup(rest, upstream, deadline)
     end
   end
@@ -72,11 +100,11 @@ defmodule DodoRouter.Proxy.VoiceEngine do
     case Jason.decode(data) do
       {:ok, %{"setupComplete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
       {:ok, %{"setup_complete" => ack}} when is_map(ack) -> {:ok, upstream, frames}
-      _ -> :error
+      other -> rejected(other)
     end
   end
 
-  defp accept_setup(_, _, _), do: :error
+  defp accept_setup(frames, _, _), do: rejected(frames)
 
   def target(session, opcode, :duplex, _),
     do: %{bridge: GeminiDuplex.new(session), opcode: opcode}
@@ -146,13 +174,13 @@ defmodule DodoRouter.Proxy.VoiceEngine do
       end
 
     Enum.reduce_while(writes, {:ok, {conn, frames}}, fn msg, {:ok, {active, _}} ->
-      case RealtimeConnection.send_frame(active, {:text, Jason.encode!(msg)}) do
+      case write_setup(active, {:text, Jason.encode!(msg)}) do
         {:ok, next} ->
           {:cont, {:ok, {next, frames}}}
 
-        _ ->
+        error ->
           RealtimeConnection.close(active)
-          {:halt, {:error, :setup_rejected}}
+          {:halt, error}
       end
     end)
   end
@@ -188,30 +216,27 @@ defmodule DodoRouter.Proxy.VoiceEngine do
   defp handshake(url, headers, message, ack) do
     with {:ok, upstream} <- RealtimeConnection.connect(url, headers) do
       update = Jason.encode!(message)
-      deadline = System.monotonic_time(:millisecond) + 10_000
+      deadline = System.monotonic_time(:millisecond) + @setup_timeout
 
-      with {:ok, upstream} <- RealtimeConnection.send_frame(upstream, {:text, update}),
+      with {:ok, upstream} <- write_setup(upstream, {:text, update}),
            {:ok, conn, frames} <- await_ready(upstream, [], deadline, ack) do
         {:ok, {conn, frames}}
       else
-        _ ->
+        error ->
           RealtimeConnection.close(upstream)
-          {:error, :setup_rejected}
+          error
       end
     end
   end
 
   defp await_ready(conn, [], deadline, ack) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    with true <- remaining > 0,
-         {:ok, conn, frames} <- RealtimeConnection.recv(conn, remaining) do
+    with {:ok, conn, frames} <- read_setup(conn, deadline) do
       await_ready(conn, frames, deadline, ack)
     end
   end
 
   defp await_ready(conn, [{:ping, bytes} | rest], deadline, ack) do
-    with {:ok, conn} <- RealtimeConnection.send_frame(conn, {:pong, bytes}) do
+    with {:ok, conn} <- write_setup(conn, {:pong, bytes}) do
       await_ready(conn, rest, deadline, ack)
     end
   end
@@ -238,19 +263,21 @@ defmodule DodoRouter.Proxy.VoiceEngine do
       {:ok, %{"type" => type}} when type in ["session.created", "rate_limits.updated"] ->
         await_ready(conn, rest, deadline, ack)
 
-      _ ->
-        :error
+      other ->
+        rejected(other)
     end
   end
 
-  defp await_ready(_, _, _, _), do: :error
+  defp await_ready(_, frames, _, _), do: rejected(frames)
 
-  def finalize(_, %{closed: true} = live), do: live
+  def finalize(conn, live), do: elem(finalize_with_diagnostics(conn, live), 0)
 
-  def finalize(conn, live) do
+  def finalize_with_diagnostics(_, %{closed: true} = live), do: {live, nil}
+
+  def finalize_with_diagnostics(conn, live) do
     case RealtimeConnection.send_frame(conn, end_frame(live)) do
-      {:ok, conn} -> await_usage(conn, live, System.monotonic_time(:millisecond) + 1500)
-      :error -> live
+      {:ok, conn} -> drain_usage(conn, live, System.monotonic_time(:millisecond) + 1500)
+      :error -> {live, VoiceDiagnostics.failure("shutdown", "write_failed")}
     end
   end
 
@@ -259,38 +286,55 @@ defmodule DodoRouter.Proxy.VoiceEngine do
   def end_frame(%GeminiDuplex{}),
     do: {:text, Jason.encode!(%{event_type: "interaction.complete"})}
 
-  def await_usage(conn, live, deadline) do
+  # Older sockets may still expect the live struct directly.
+  def await_usage(conn, live, deadline), do: elem(drain_usage(conn, live, deadline), 0)
+
+  def drain_usage(conn, live, deadline), do: drain(conn, {live, nil}, deadline)
+
+  defp drain(conn, {live, _} = receipt, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     with true <- remaining > 0 and not live.closed,
          {:ok, conn, frames} <- RealtimeConnection.recv(conn, remaining) do
-      live =
-        Enum.reduce(frames, live, fn
-          {opcode, bytes}, acc when opcode in [:text, :binary] ->
-            with {:ok, msg} when is_map(msg) <- Jason.decode(bytes),
-                 true <- accounting?(acc, msg),
-                 {:ok, next, [], []} <- acc.__struct__.server(acc, msg) do
-              next
-            else
-              _ -> acc
-            end
-
-          _, acc ->
-            acc
-        end)
-
-      await_usage(conn, live, deadline)
+      drain(conn, Enum.reduce(frames, receipt, &account/2), deadline)
     else
-      _ -> live
+      _ -> receipt
     end
   end
 
+  # Decoding a WebSocket read consumes every frame. Keep any receipt
+  # following a fatal event without forwarding more content to the client.
+  def trailing_usage(live, frames) when is_struct(live, GPTLive) or is_struct(live, GeminiDuplex),
+    do: elem(Enum.reduce(frames, {live, nil}, &account/2), 0)
+
+  def trailing_usage(live, _), do: live
+
+  # Ignore late content. A failure can precede the final usage in the same read.
+  defp account({opcode, bytes}, {live, failure} = receipt) when opcode in [:text, :binary] do
+    with {:ok, msg} when is_map(msg) <- Jason.decode(bytes),
+         true <- accounting?(live, msg) do
+      case server(live, msg) do
+        {:ok, next, [], []} -> {next, failure}
+        :error -> {live, failure || VoiceDiagnostics.event("shutdown", msg)}
+        _ -> receipt
+      end
+    else
+      _ -> receipt
+    end
+  end
+
+  defp account({:close, code, _}, {live, nil}) when code not in [nil, 1000],
+    do: {live, VoiceDiagnostics.closed("shutdown", code)}
+
+  defp account(_, receipt), do: receipt
+
   defp accounting?(%GPTLive{}, msg),
-    do: msg["type"] in ["session.usage.updated", "session.closed", "response.event"]
+    do: msg["type"] in ["session.usage.updated", "session.closed", "response.event", "error"]
 
   defp accounting?(%GeminiDuplex{}, msg),
     do:
       msg["event_type"] in [
+        "error",
         "interaction.status_update",
         "interaction.completed",
         "interaction.cancelled"

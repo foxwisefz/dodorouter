@@ -170,6 +170,8 @@ defmodule DodoRouter.Proxy.RealtimeLog do
     }
 
     {ended, usage} = if is_map(usage), do: Map.pop(usage, :dodo_ended), else: {nil, usage}
+    {result, usage} = if is_map(usage), do: Map.pop(usage, :voice_result), else: {nil, usage}
+    context = if result, do: Map.put(context, :voice_result, result), else: context
     summary = put_transcript(%{"status" => status, "usageMetadata" => usage}, transcript)
     summary = if ended, do: Map.put(summary, "dodoEnded", ended), else: summary
 
@@ -248,7 +250,8 @@ defmodule DodoRouter.Proxy.RealtimeLog do
       Map.merge(context, %{
         final_provider: DodoRouter.Proxy.Realtime.serving_provider(last.provider),
         final_model: last.model,
-        attempted_steps: attempts
+        attempted_steps: attempts,
+        voice_result: %{"outcome" => "error", "usage" => "unavailable"}
       })
 
     at = DateTime.utc_now()
@@ -296,6 +299,26 @@ defmodule DodoRouter.Proxy.RealtimeLog do
 
   defp attributes(context, at) do
     attempts = Map.get(context, :attempted_steps, [])
+
+    attempts =
+      if result = context[:voice_result] do
+        List.update_at(attempts, -1, fn attempt ->
+          attempt =
+            Map.merge(attempt, %{voice_outcome: result["outcome"], voice_usage: result["usage"]})
+
+          if failure = result["failure"] do
+            Map.merge(attempt, %{
+              status: "error",
+              error: failure["reason"],
+              voice_failure: failure
+            })
+          else
+            attempt
+          end
+        end)
+      else
+        attempts
+      end
 
     changes =
       Enum.flat_map(attempts, fn attempt ->

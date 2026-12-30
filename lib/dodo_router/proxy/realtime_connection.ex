@@ -39,7 +39,7 @@ defmodule DodoRouter.Proxy.RealtimeConnection do
 
         _ ->
           HTTP.close(http)
-          {:error, :unavailable}
+          {:error, :upgrade_failed}
       end
     else
       _ -> {:error, :unavailable}
@@ -117,7 +117,7 @@ defmodule DodoRouter.Proxy.RealtimeConnection do
       {:realtime_initial_data, ^ref, _} = message -> stream(conn, message)
       message when HTTP.is_connection_message(http, message) -> stream(conn, message)
     after
-      timeout -> :error
+      timeout -> :timeout
     end
   end
 

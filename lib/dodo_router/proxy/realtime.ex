@@ -2,7 +2,7 @@ defmodule DodoRouter.Proxy.Realtime do
   @moduledoc "Selects configured speech-to-speech models for native OpenAI and Gemini WebSockets."
 
   alias DodoRouter.{OpenAICodexOAuth, Providers, Routers}
-  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection, VoiceEngine}
+  alias DodoRouter.Proxy.{Adapter, Fidelity, RealtimeConnection, VoiceDiagnostics, VoiceEngine}
 
   # The audio modality also covers Chat Completions, transcription and translation
   # models. Those models cannot serve a speech-to-speech Realtime session.
@@ -164,18 +164,18 @@ defmodule DodoRouter.Proxy.Realtime do
           {:halt, {:error, reason}}
 
         {:error, reason} ->
+          failure = VoiceDiagnostics.connection(reason)
+
           failed =
             Map.merge(attempt, %{
               status: "error",
               error: "realtime_connection_failed",
-              http_status: http_status(reason)
+              voice_failure: failure,
+              http_status: failure["http_status"]
             })
 
           {:cont, {:error, previous ++ [failed]}}
       end
     end)
   end
-
-  defp http_status({:http, status}), do: status
-  defp http_status(_), do: nil
 end

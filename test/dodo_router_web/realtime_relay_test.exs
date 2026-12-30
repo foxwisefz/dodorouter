@@ -36,6 +36,29 @@ defmodule DodoRouterWeb.RealtimeRelayTest do
     end
   end
 
+  test "a failure and a final receipt in one read retain both, and discard late content" do
+    state = %{target: %{bridge: %GPTLive{}}}
+
+    events = [
+      %{type: "error", error: %{code: "model_not_found"}},
+      %{type: "session.output_transcript.delta", delta: "private"},
+      %{type: "error", error: %{code: "server_error"}},
+      %{type: "session.closed", usage: %{seconds: 7}}
+    ]
+
+    frames = Enum.map(events, &{:text, Jason.encode!(&1)})
+
+    assert {:stop, :normal, {1011, _}, final} =
+             RealtimeRelay.relay(frames, state, fn {_, bytes}, s ->
+               LiveBridgeSocket.server(s, bytes)
+             end)
+
+    assert final.voice_failure["provider_code"] == "model_not_found"
+    assert final.target.bridge.seconds == 7
+    assert final.target.bridge.closed
+    refute inspect(final) =~ "private"
+  end
+
   test "relay preserves a mixed batch before callback stops and invalid frames" do
     frames = [{:text, "first"}, {:binary, "second"}]
 
