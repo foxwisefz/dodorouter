@@ -208,6 +208,22 @@ Choose `gemini-4-live` on a Google step. In the client setup, set `generationCon
 
 ## Routing and logs
 
+For a [1011 close](/docs/troubleshooting/#live-voice-closes-with-1011), open the failed request or read MCP `get_log` with `logs:read`. The optional `voice` summary keeps the first failure per attempt, even if the provider later confirms final usage. For example, a model rejection after setup can produce this log metadata.
+
+```json
+{
+  "voice": {
+    "outcome": "error",
+    "usage": "final",
+    "failures": [
+      {"attempt": 1, "stage": "active_session", "reason": "provider_error", "provider_code": "model_not_found"}
+    ]
+  }
+}
+```
+
+The WebSocket protocol is unchanged. The summary can be available even when the client never sent `dodoEnd`. A receipt collected during cleanup alone leaves completion unconfirmed.
+
 For native Google sessions, DodoRouter tries Google Live steps in order until Google sends `setupComplete`. That step owns the conversation. To resume after a disconnect, enable Gemini’s `sessionResumption` option, save the latest resumable handle and send it in the next setup on the same router. The original model and provider key must still be configured. Reuse `X-Session-Id` across connections to keep the turns together in Logs.
 
 Open **Conversations → Search requests** to see an in-flight turn. Use **Live flow** to follow activity across routes. Gemini’s `turnComplete` creates a **Realtime** log with the serving model, session ID when supplied, terminal status and reported `usageMetadata`. A disconnect before `turnComplete` can leave that turn without a log. [Audio pricing](/docs/models/#read-token-usage).

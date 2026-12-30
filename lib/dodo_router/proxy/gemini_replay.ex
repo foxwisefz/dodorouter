@@ -57,7 +57,7 @@ defmodule DodoRouter.Proxy.GeminiReplay do
         RealtimeConnection.close(conn)
       end
     else
-      {:error, :setup_rejected} ->
+      {:error, %{"stage" => "provider_ack"}} ->
         {:error, "Gemini Live rejected replay setup. Check the model and configuration."}
 
       _ ->

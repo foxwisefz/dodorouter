@@ -101,6 +101,7 @@ defmodule DodoRouterWeb.LogLive.Show do
       |> assign(:req_params, req_params)
       |> assign(:resp_message, resp_message)
       |> assign(:voice_transcript, voice_transcript(log))
+      |> assign(:voice_diagnostics, DodoRouter.Proxy.VoiceDiagnostics.summary(log))
       |> assign(:voice_continuity, voice_continuity(log))
       |> assign(:voice_settings, if(log.call_type == "realtime", do: log.request_body))
       |> assign(:req_headers, req_headers)
@@ -822,10 +823,11 @@ defmodule DodoRouterWeb.LogLive.Show do
               aria-labelledby={"log-#{@active_tab}-tab"}
               class="min-w-0 flex-1 overflow-auto"
             >
+              <RequestEvidence.voice_diagnostics :if={@voice_diagnostics} voice={@voice_diagnostics} />
               <%= if @active_tab == "conversation" do %>
                 <div class="p-4">
                   <div
-                    :if={@log.status == "error"}
+                    :if={@log.status == "error" and is_nil(@voice_diagnostics)}
                     id="request-failure-panel"
                     class="mb-4 rounded-xl border border-error/30 bg-error/5 p-4"
                   >

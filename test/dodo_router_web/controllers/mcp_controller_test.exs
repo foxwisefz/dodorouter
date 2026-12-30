@@ -282,6 +282,13 @@ defmodule DodoRouterWeb.MCPControllerTest do
       end
 
       assert guide =~ "gpt_live_backend"
+
+      for tool <- ~w(get_log list_logs) do
+        assert by_name[tool]["description"] =~ "voice.failures"
+        assert by_name[tool]["description"] =~ "voice.outcome"
+      end
+
+      assert guide =~ "voice.failures"
       assert guide =~ "response_body.dodoEnded"
       assert guide =~ "context_sent"
     end

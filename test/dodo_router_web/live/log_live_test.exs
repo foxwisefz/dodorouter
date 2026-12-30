@@ -9,6 +9,40 @@ defmodule DodoRouterWeb.LogLiveTest do
 
   setup :register_and_log_in_user
 
+  test "voice failure is visible even if the final usage was collected", %{conn: conn, user: user} do
+    {router, _} = RoutersFixtures.router_fixture(user)
+
+    log =
+      LogsFixtures.log_fixture(router, %{
+        call_type: "realtime",
+        status: "error",
+        final_provider: "openai",
+        final_model: "gpt-live-1.2",
+        attempted_steps: [
+          %{
+            "provider" => "openai",
+            "model" => "gpt-live-1.2",
+            "status" => "error",
+            "voice_outcome" => "error",
+            "voice_usage" => "final",
+            "voice_failure" => %{
+              "stage" => "active_session",
+              "reason" => "provider_error",
+              "provider_code" => "model_not_found"
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _} = live(conn, ~p"/logs/#{log.id}")
+    panel = element(view, "#voice-diagnostics") |> render()
+    assert panel =~ "Conversation failed"
+    assert panel =~ "Active session"
+    assert panel =~ "model_not_found"
+    assert panel =~ "Usage finalized"
+    refute has_element?(view, "#request-failure-panel")
+  end
+
   describe "Index" do
     test "lists logs for all routers", %{conn: conn, user: user} do
       {router, _api_key} = RoutersFixtures.router_fixture(user)

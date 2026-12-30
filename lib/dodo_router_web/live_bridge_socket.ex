@@ -1,6 +1,6 @@
 defmodule DodoRouterWeb.LiveBridgeSocket do
   @moduledoc "Provider transports for Live clients. Owned by the downstream WebSocket process."
-  alias DodoRouter.Proxy.VoiceEngine
+  alias DodoRouter.Proxy.{VoiceDiagnostics, VoiceEngine}
   alias DodoRouterWeb.RealtimeRelay
 
   def client(state, message) do
@@ -21,7 +21,17 @@ defmodule DodoRouterWeb.LiveBridgeSocket do
   def server(state, data) do
     with {:ok, event} when is_map(event) <- Jason.decode(data) do
       bridge = state.target.bridge
-      apply_transition(state, VoiceEngine.server(bridge, event))
+
+      case VoiceEngine.server(bridge, event) do
+        :error ->
+          RealtimeRelay.failed(
+            state,
+            VoiceDiagnostics.event(VoiceDiagnostics.stage(state), event)
+          )
+
+        transition ->
+          apply_transition(state, transition)
+      end
     else
       _ -> :error
     end

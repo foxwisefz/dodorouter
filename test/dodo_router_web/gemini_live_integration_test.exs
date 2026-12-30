@@ -65,6 +65,170 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
     %{user: user, principal: principal, router: router, router_key: router_key, url: url}
   end
 
+  for {label, frame, expected} <- [
+        {"closed", :close, %{"reason" => "provider_closed", "close_code" => 1008}},
+        {"rejected",
+         %{type: "error", error: %{code: "invalid_request_error", message: "private"}},
+         %{"reason" => "provider_error", "provider_code" => "invalid_request_error"}},
+        {"fault", %{type: "error", error: %{code: "server_error"}},
+         %{"reason" => "provider_error", "provider_code" => "server_error"}},
+        {"unknown", %{type: "error", error: %{code: "private", message: "private"}},
+         %{"reason" => "provider_error"}}
+      ] do
+    test "GPT-Live before setupComplete: #{label}", ctx do
+      add_step(ctx, "gpt-live-1.2", "key", "openai")
+      DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+      {:ok, c} =
+        RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+      c = send_json(c, %{setup: %{}})
+      assert_receive {:upstream_frame, pid, :text, _}, 2000
+
+      case unquote(Macro.escape(frame)) do
+        :close -> send(pid, {:reject_setup, "private"})
+        event -> reply(pid, event)
+      end
+
+      assert {_, [{:close, 1011, _}]} = receive_frames(c, :close)
+      assert_receive {:log_created, log}, 2000
+      failure = Map.put(unquote(Macro.escape(expected)), "stage", "provider_ack")
+      assert_voice_failure(ctx, log, failure, "unavailable")
+    end
+  end
+
+  for {label, event, expected} <- [
+        {"model", %{type: "error", error: %{code: "model_not_found", message: "private"}},
+         %{"reason" => "provider_error", "provider_code" => "model_not_found"}},
+        {"provider", %{type: "error", error: %{code: "server_error"}},
+         %{"reason" => "provider_error", "provider_code" => "server_error"}},
+        {"delegation", %{type: "response.event", event: %{type: "response.failed"}},
+         %{"reason" => "delegation_failed"}}
+      ] do
+    test "GPT-Live final billing preserves the #{label} failure", ctx do
+      add_step(ctx, "gpt-live-1.2", "key", "openai")
+      DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+      {:ok, c} =
+        RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+      c = send_json(c, %{setup: %{}})
+      assert_receive {:upstream_frame, pid, :text, _}, 2000
+      reply(pid, %{type: "session.started"})
+      {c, _} = read_json(c, "setupComplete")
+      c = send_json(c, Jason.decode!(@input))
+      assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+      reply(pid, unquote(Macro.escape(event)))
+      assert_receive {:upstream_frame, ^pid, :text, close}, 2000
+      assert %{"type" => "session.close"} = Jason.decode!(close)
+      reply(pid, %{type: "session.closed", usage: %{seconds: 0}})
+      assert {_, [{:close, 1011, _}]} = receive_frames(c, :close)
+      assert_receive {:log_created, log}, 2000
+
+      assert %{"status" => "failed", "usage" => %{"finalized" => true, "seconds" => 0}} =
+               Jason.decode!(log.response_body)
+
+      failure = Map.put(unquote(Macro.escape(expected)), "stage", "active_session")
+      assert_voice_failure(ctx, log, failure, "final")
+    end
+  end
+
+  test "an error during disconnected shutdown survives a later usage receipt", ctx do
+    add_step(ctx, "gpt-live-1.2", "key", "openai")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    c = send_json(c, %{setup: %{}})
+    assert_receive {:upstream_frame, pid, :text, _}, 2000
+    reply(pid, %{type: "session.started"})
+    {c, _} = read_json(c, "setupComplete")
+    c = send_json(c, %{dodoEnd: true})
+    assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+    RealtimeConnection.close(c)
+
+    Process.send_after(
+      pid,
+      {:reply,
+       {:text,
+        Jason.encode!(%{type: "error", error: %{code: "server_error", message: "private"}})}},
+      100
+    )
+
+    Process.send_after(
+      pid,
+      {:reply, {:text, Jason.encode!(%{type: "session.closed", usage: %{seconds: 3}})}},
+      150
+    )
+
+    assert_receive {:log_created, log}, 2000
+
+    assert_voice_failure(
+      ctx,
+      log,
+      %{"stage" => "shutdown", "reason" => "provider_error", "provider_code" => "server_error"},
+      "final"
+    )
+
+    assert Jason.decode!(log.response_body)["dodoEnded"] == %{
+             "outcome" => "error",
+             "usage" => "final"
+           }
+  end
+
+  test "Duplex failure before the first input is recorded even with no final usage", ctx do
+    add_step(ctx, "gemini-live-duplex-1", "key")
+    DodoRouter.Logs.subscribe_to_logs(ctx.router.id)
+
+    {:ok, c} =
+      RealtimeConnection.connect(ctx.url, [{"authorization", "Bearer " <> ctx.router_key}])
+
+    c = send_json(c, %{setup: %{}})
+    assert_receive {:upstream_frame, pid, :text, _}, 2000
+    reply(pid, %{event_type: "interaction.created", interaction_id: "abc"})
+    {c, _} = read_json(c, "setupComplete")
+    reply(pid, %{event_type: "error", error: %{status: "RESOURCE_EXHAUSTED", message: "private"}})
+    assert_receive {:upstream_frame, ^pid, :text, _}, 2000
+    reply(pid, %{event_type: "interaction.completed"})
+    assert {_, [{:close, 1011, _}]} = receive_frames(c, :close)
+    assert_receive {:log_created, log}, 2000
+
+    assert_voice_failure(
+      ctx,
+      log,
+      %{
+        "stage" => "active_session",
+        "reason" => "provider_error",
+        "provider_code" => "RESOURCE_EXHAUSTED"
+      },
+      "unavailable"
+    )
+  end
+
+  defp assert_voice_failure(ctx, log, failure, usage) do
+    row = Repo.get!(RequestLog, log.id)
+    assert row.status == "error"
+    assert [%{"voice_failure" => ^failure, "status" => "error"}] = row.attempted_steps
+    refute inspect({row.attempted_steps, row.response_body}) =~ "private"
+    principal = Principal.from_oauth(%{scope: ["logs:read"]}, ctx.user)
+
+    assert {:ok, detail, %{returned_bodies: false}} =
+             Tools.call(principal, "get_log", %{"id" => log.id})
+
+    assert {:ok, %{logs: [summary]}, _} = Tools.call(principal, "list_logs", %{})
+    assert detail.voice == summary.voice
+
+    assert detail.voice == %{
+             outcome: "error",
+             usage: usage,
+             failures: [Map.put(failure, "attempt", 1)]
+           }
+
+    assert %{withheld: _} = detail.response_body
+    refute Map.has_key?(detail, :attempted_steps)
+  end
+
   test "Duplex ignores startup noise in the timeline and records binary usage on disconnect",
        ctx do
     add_step(ctx, "gemini-live-duplex-1", "d-key")
@@ -141,6 +305,9 @@ defmodule DodoRouterWeb.GeminiLiveIntegrationTest do
       body = Jason.decode!(log.response_body)
 
       assert body["dodoEnded"] == result
+
+      assert {:ok, %{voice: %{outcome: "completed", usage: "final", failures: []}}, _} =
+               Tools.call(ctx.principal, "get_log", %{"id" => log.id})
 
       assert (body["usage"]["seconds"] ||
                 body["usageMetadata"]["cumulativeUsage"]["totalAudioSeconds"]) == 7

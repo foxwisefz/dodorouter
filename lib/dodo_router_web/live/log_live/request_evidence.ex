@@ -2,6 +2,72 @@ defmodule DodoRouterWeb.LogLive.RequestEvidence do
   use DodoRouterWeb, :html
   alias DodoRouter.Logs.RequestComparison
 
+  attr :voice, :map, required: true
+
+  def voice_diagnostics(assigns) do
+    ~H"""
+    <section
+      id="voice-diagnostics"
+      class={[
+        "mx-4 mt-4 space-y-2 rounded-xl border p-4 text-sm",
+        if(@voice.outcome in ["error", "timeout"],
+          do: "border-error/30 bg-error/5",
+          else: "border-base-300 bg-base-200/40"
+        )
+      ]}
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <.icon name="hero-signal" class="size-4" />
+        <h3 class="mr-auto font-semibold">{voice_title(@voice)}</h3>
+        <span :if={@voice.usage} class="text-xs font-medium text-base-content/70">
+          {case @voice.usage do
+            "final" -> "Usage finalized"
+            "provisional" -> "Provisional usage"
+            "unavailable" -> "Usage unavailable"
+          end}
+        </span>
+      </div>
+      <div :for={failure <- @voice.failures} class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span class="text-xs text-base-content/65">Attempt {failure["attempt"]}</span>
+        <span class="font-medium">{voice_stage(failure["stage"])}</span>
+        <span>· {failure["reason"] |> String.replace("_", " ") |> String.capitalize()}</span>
+        <code :if={failure["provider_code"]} class="break-all text-xs">
+          {failure["provider_code"]}
+        </code>
+        <code :if={failure["http_status"]}>HTTP {failure["http_status"]}</code>
+        <code :if={failure["close_code"]}>WebSocket {failure["close_code"]}</code>
+      </div>
+      <p
+        :if={@voice.outcome in ["error", "timeout", "unconfirmed"] and @voice.usage == "final"}
+        class="text-xs text-base-content/70"
+      >
+        The provider reported final usage. Check playback before retrying any unfinished audio.
+      </p>
+    </section>
+    """
+  end
+
+  defp voice_title(%{outcome: "error", failures: failures}) do
+    case List.last(failures) do
+      %{"stage" => "shutdown"} -> "Voice shutdown failed"
+      %{"stage" => "active_session"} -> "Conversation failed"
+      _ -> "Voice setup failed"
+    end
+  end
+
+  defp voice_title(%{outcome: "timeout"}), do: "Voice shutdown timed out"
+  defp voice_title(%{outcome: "unconfirmed"}), do: "Conversation end unconfirmed"
+  defp voice_title(%{outcome: "cancelled"}), do: "Conversation cancelled"
+  defp voice_title(%{outcome: "completed"}), do: "Provider confirmed completion"
+  defp voice_title(_), do: "Connected after retry"
+
+  defp voice_stage("connect"), do: "Provider connection"
+  defp voice_stage("upgrade"), do: "WebSocket upgrade"
+  defp voice_stage("setup_write"), do: "Sending setup"
+  defp voice_stage("provider_ack"), do: "Waiting for setup confirmation"
+  defp voice_stage("active_session"), do: "Active session"
+  defp voice_stage("shutdown"), do: "Shutdown"
+
   attr :log, :map, required: true
   attr :index, :integer, required: true
 
