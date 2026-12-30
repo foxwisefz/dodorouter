@@ -29,6 +29,7 @@ defmodule DodoRouterWeb.ApplicationLive do
         socket
         |> assign(
           incident: nil,
+          session_route: nil,
           app: app,
           page_title: if(app, do: app.name, else: "Applications"),
           ids: ids,
@@ -120,7 +121,7 @@ defmodule DodoRouterWeb.ApplicationLive do
       )
       |> stream(:apps, cards, reset: true)
     else
-      current = Heartbeat.current(a.ids)
+      current = Heartbeat.current(if a.session_route, do: [a.session_route], else: a.ids)
       rows = Heartbeat.sessions(current.voice)
 
       socket =
@@ -184,7 +185,8 @@ defmodule DodoRouterWeb.ApplicationLive do
           a[:q] || "",
           limit + 1,
           ((a[:page] || 1) - 1) * limit,
-          a[:view] || "all"
+          a[:view] || "all",
+          a.session_route
         )
 
       {:noreply,
@@ -197,9 +199,12 @@ defmodule DodoRouterWeb.ApplicationLive do
   end
 
   defp voice_link(assigns) do
+    params = with_route([application_id: assigns.app.id], assigns[:session_route])
+    assigns = assign(assigns, :params, params)
+
     ~H"""
     <.link
-      navigate={~p"/sessions/#{@row.session_id}/timeline?#{[application_id: @app.id]}"}
+      navigate={~p"/sessions/#{@row.session_id}/timeline?#{@params}"}
       class="flex items-center gap-3 rounded-xl bg-emerald-500/10 p-3 hover:bg-emerald-500/15 transition-colors"
     >
       <.icon name="hero-microphone" class="size-5 shrink-0 text-emerald-600" />
@@ -333,6 +338,18 @@ defmodule DodoRouterWeb.ApplicationLive do
     {:noreply, push_navigate(socket, to: destination, replace: true)}
   end
 
+  def handle_params(
+        %{"router_id" => id},
+        _,
+        %{assigns: %{live_action: :conversations, names: names, app: app}} = socket
+      )
+      when not is_map_key(names, id) do
+    {:noreply,
+     socket
+     |> put_flash(:error, "This route is not in this application.")
+     |> redirect(to: ~p"/applications/#{app.id}/conversations")}
+  end
+
   def handle_params(params, _, socket) do
     %{current_scope: scope, ids: ids, live_action: action} = socket.assigns
 
@@ -383,7 +400,14 @@ defmodule DodoRouterWeb.ApplicationLive do
               previews: previews
             )
 
-          rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20, view)
+          route = params["router_id"]
+
+          socket =
+            if socket.assigns.session_route == route,
+              do: socket,
+              else: paint(assign(socket, session_route: route))
+
+          rows = Conversations.list(scope, ids, q, 21, (page - 1) * 20, view, route)
 
           socket
           |> assign(more: length(rows) > 20)
@@ -489,7 +513,15 @@ defmodule DodoRouterWeb.ApplicationLive do
   def handle_event("search", %{"q" => q}, socket) when is_binary(q) do
     {:noreply,
      push_patch(socket,
-       to: directory(socket.assigns.app, q, 1, socket.assigns.view, socket.assigns.previews)
+       to:
+         directory(
+           socket.assigns.app,
+           q,
+           1,
+           socket.assigns.view,
+           socket.assigns.previews,
+           socket.assigns.session_route
+         )
      )}
   end
 
@@ -498,8 +530,11 @@ defmodule DodoRouterWeb.ApplicationLive do
     |> Enum.reject(&(&1 in [{:q, ""}, {:page, 1}, {:filter, "all"}, {:previews, "on"}]))
   end
 
-  defp directory(app, q, page, view, previews) do
-    options = query(q, page, view, previews)
+  defp with_route(params, nil), do: params
+  defp with_route(params, id), do: Keyword.put(params, :router_id, id)
+
+  defp directory(app, q, page, view, previews, route) do
+    options = with_route(query(q, page, view, previews), route)
     ~p"/applications/#{app.id}/conversations?#{options}"
   end
 
@@ -521,7 +556,11 @@ defmodule DodoRouterWeb.ApplicationLive do
           true -> "Conversation"
         end
 
-    params = query(assigns.q, assigns.page, assigns.view, assigns.previews)
+    params =
+      with_route(
+        query(assigns.q, assigns.page, assigns.view, assigns.previews),
+        assigns.session_route
+      )
 
     params =
       if assigns.view == "interruptions",
@@ -853,7 +892,7 @@ defmodule DodoRouterWeb.ApplicationLive do
               <DodoRouterWeb.ReplayLab.lab :if={@live_action == :conversations} />
               <.link
                 :if={@live_action == :conversations}
-                navigate={~p"/logs?#{[application_id: @app.id]}"}
+                navigate={~p"/logs?#{with_route([application_id: @app.id], @session_route)}"}
                 class="btn btn-sm btn-outline"
               >
                 Search requests
@@ -889,6 +928,22 @@ defmodule DodoRouterWeb.ApplicationLive do
                 Application keys
               </.link>
             </div>
+            <div
+              :if={@session_route}
+              id="session-route-filter"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm"
+            >
+              <.icon name="hero-rectangle-stack" class="size-4 text-primary" />
+              <span>Sessions using <strong>{@names[@session_route]}</strong></span>
+              <span class="text-base-content/65">Includes related activity on other routes.</span>
+              <.link
+                id="clear-session-route"
+                patch={directory(@app, @q, 1, @view, @previews, nil)}
+                class="ml-auto inline-flex items-center gap-1 text-primary hover:underline"
+              >
+                All routes <.icon name="hero-x-mark" class="size-4" />
+              </.link>
+            </div>
             <section
               :if={@live_action in [:overview, :conversations]}
               id="live-now"
@@ -897,7 +952,7 @@ defmodule DodoRouterWeb.ApplicationLive do
               <h2 class="font-semibold">Connected now · {@online_count}</h2>
               <div id="voice-sessions" phx-update="stream" class="space-y-2">
                 <div :for={{id, row} <- @streams.online} id={id}>
-                  <.voice_link row={row} app={@app} names={@names} />
+                  <.voice_link row={row} app={@app} names={@names} session_route={@session_route} />
                 </div>
               </div>
             </section>
@@ -1040,14 +1095,14 @@ defmodule DodoRouterWeb.ApplicationLive do
                       "btn btn-sm",
                       if(@view == key, do: "bg-base-content text-base-100", else: "btn-ghost")
                     ]}
-                    patch={directory(@app, @q, 1, key, @previews)}
+                    patch={directory(@app, @q, 1, key, @previews, @session_route)}
                   >
                     {label}
                   </.link>
                   <.link
                     id="toggle-excerpts"
                     class="btn btn-sm btn-ghost ml-auto"
-                    patch={directory(@app, @q, @page, @view, !@previews)}
+                    patch={directory(@app, @q, @page, @view, !@previews, @session_route)}
                   >
                     {if @previews, do: "Hide previews", else: "Show previews"}
                   </.link>
@@ -1078,13 +1133,14 @@ defmodule DodoRouterWeb.ApplicationLive do
                     <.link
                       :if={c.memory}
                       class="btn btn-sm btn-outline"
-                      navigate={~p"/sessions/#{c.session_id}/timeline?#{[application_id: @app.id]}" <> "#memory"}
+                      navigate={~p"/sessions/#{c.session_id}/timeline?#{with_route([application_id: @app.id], @session_route)}" <> "#memory"}
                     >
                       <.icon name="hero-circle-stack" class="size-4" /> {c.memory}
                     </.link>
                     <.conversation
                       id={dom<>"-row"}
                       row={c}
+                      session_route={@session_route}
                       app={@app}
                       q={@q}
                       page={@page}
@@ -1100,7 +1156,7 @@ defmodule DodoRouterWeb.ApplicationLive do
                     <.link
                       :if={c.requests > 0}
                       navigate={
-                        ~p"/sessions/#{c.session_id}/timeline?#{[application_id: @app.id]}" <> "#try-change"
+                        ~p"/sessions/#{c.session_id}/timeline?#{with_route([application_id: @app.id], @session_route)}" <> "#try-change"
                       }
                       class="btn btn-ghost btn-sm text-primary"
                     >
@@ -1111,14 +1167,14 @@ defmodule DodoRouterWeb.ApplicationLive do
                 <div :if={@live_action == :conversations} class="flex gap-3">
                   <.link
                     :if={@page > 1}
-                    patch={directory(@app, @q, @page - 1, @view, @previews)}
+                    patch={directory(@app, @q, @page - 1, @view, @previews, @session_route)}
                     class="btn btn-sm"
                   >
                     Newer
                   </.link>
                   <.link
                     :if={@more}
-                    patch={directory(@app, @q, @page + 1, @view, @previews)}
+                    patch={directory(@app, @q, @page + 1, @view, @previews, @session_route)}
                     class="btn btn-sm"
                   >
                     Older
@@ -1175,6 +1231,13 @@ defmodule DodoRouterWeb.ApplicationLive do
                         No requests
                       <% end %>
                     </div>
+                    <.link
+                      :if={@live_action == :routing}
+                      navigate={~p"/applications/#{@app.id}/conversations?router_id=#{r.id}"}
+                      class="btn btn-sm btn-ghost text-primary"
+                    >
+                      Sessions
+                    </.link>
                     <.link
                       :if={@live_action == :routing}
                       navigate={~p"/playground?#{[router_id: r.id, application_id: @app.id]}"}

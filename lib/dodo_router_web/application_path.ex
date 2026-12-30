@@ -75,7 +75,8 @@ defmodule DodoRouterWeb.ApplicationPath do
         ~p"/applications/#{app.id}/collections?#{Map.put(query, "filter", "captures")}"
 
       "conversations" ->
-        ~p"/applications/#{app.id}/conversations?#{query}"
+        options = if is_binary(route), do: Map.put(query, "router_id", route), else: query
+        ~p"/applications/#{app.id}/conversations?#{options}"
 
       _ ->
         ~p"/applications/#{app.id}"

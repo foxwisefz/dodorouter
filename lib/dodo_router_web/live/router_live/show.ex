@@ -662,6 +662,18 @@ defmodule DodoRouterWeb.RouterLive.Show do
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <.link
+                :if={@affected_apps != []}
+                id="router-sessions-link"
+                navigate={
+                  if @routing_app,
+                    do: ~p"/applications/#{@routing_app}/conversations?router_id=#{@router.id}",
+                    else: ~p"/applications?#{[destination: "conversations", router_id: @router.id]}"
+                }
+                class="btn btn-sm btn-outline btn-primary gap-2"
+              >
+                <.icon name="hero-rectangle-stack" class="size-4" /> Sessions
+              </.link>
+              <.link
                 patch={~p"/routers/#{@router}/edit"}
                 class="btn btn-sm bg-base-200 border-base-300/50 hover:bg-base-300 gap-2"
               >

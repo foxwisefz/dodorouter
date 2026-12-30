@@ -146,7 +146,7 @@ defmodule DodoRouterWeb.ConversationLive do
   end
 
   defp conversation_directory(params) do
-    filters = Map.take(params, ~w(q page filter previews))
+    filters = Map.take(params, ~w(q page filter previews router_id))
 
     filters =
       if params["focus"] == "interruptions",

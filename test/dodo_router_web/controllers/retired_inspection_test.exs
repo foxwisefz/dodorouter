@@ -18,7 +18,7 @@ defmodule DodoRouterWeb.RetiredInspectionTest do
     base = "/routers/#{c.route.id}"
 
     assert redirected_to(get(c.conn, base <> "/sessions?previews=off")) ==
-             "/applications/#{c.app.id}/conversations?previews=off"
+             "/applications/#{c.app.id}/conversations?previews=off&router_id=#{c.route.id}"
 
     assert redirected_to(get(c.conn, base <> "/recordings")) ==
              "/applications/#{c.app.id}/collections?filter=captures"
